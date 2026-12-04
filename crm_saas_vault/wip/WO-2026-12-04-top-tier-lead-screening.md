@@ -196,3 +196,17 @@ Next steps, each needing Scott's go-ahead:
 `lead-notify.ts`: outside `APP_ENV=production`, the new-lead email and the daily digest no longer fall back to the admin address (`NUXT_AUTH_EMAIL`, which on Top Tier DEV is Armando's). They go only to an explicit `LEAD_NOTIFY_TO`, and are off when that is unset. Production is unchanged. Tests: `lead-notify.test.ts` covers dev, stage, unset and invalid APP_ENV. Sales tests 224/224; lint and typecheck clean. Not yet committed or deployed.
 
 Not done: having the Control Plane give non-PROD environments an operator `LEAD_NOTIFY_TO` (for example Scott's address), so DEV test emails reach Scott. Until then DEV sends no lead emails at all.
+
+**Live on DEV (2026-12-04):** committed `657fd908d`. CI run `47396142735` green. Control Plane `9c8405b82b99` → `657fd908dd8e`. Top Tier DEV backup `21420f8c-fb98-4f5b-af27-74d584a26e0a`, upgraded to `657fd908dd8e@0ea506ced422` (`pulled: true`). Proof: a Real-tier test lead on DEV (`APP_ENV=dev`, `LEAD_NOTIFY_TO` unset) was saved and screened Real. Its note reads "Email notification: not sent, because email notifications are not configured", and the DEV log has no `lead-notify` line. Top Tier PROD not touched; it is still on `6c9ca6d80065@f5e43fcd5f26`.
+
+## Added: lead email recipients in the UI (2026-12-04, Scott asked in chat)
+
+Scott: let Armando switch to a work email, let Scott add himself to confirm delivery, and test one address, several, or all.
+- The **Lead screening** settings page has a new **"Who gets lead emails"** list: add or remove up to 10 addresses. They are saved in `sales.lead_screening.alertRecipients`, and both the Real-lead email and the daily digest use them.
+- A line on the page says who gets lead emails now and why.
+- Order of recipients: the saved list; then `LEAD_NOTIFY_TO`; then the admin email, in production only. With the list empty, behavior is as before, so DEV stays silent.
+- **Test delivery:** a Test button per address, "Test selected" with checkboxes, and "Test all". One short email per address, with the result shown per address. `POST /api/settings/lead-screening/test-email` (MANAGE_SALES) sends only to addresses that already receive lead emails, so it cannot email anyone else.
+- `GET /api/settings/lead-screening` now needs MANAGE_SALES, because it shows email addresses.
+- Checks: Sales tests 229/229 (new `tests/domain/lead-email-test.test.ts`). Lint and typecheck clean. Build complete.
+
+Not committed or deployed yet.

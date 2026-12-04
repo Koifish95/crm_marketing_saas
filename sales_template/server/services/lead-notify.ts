@@ -35,9 +35,9 @@ export interface LeadNotifyResult {
   reason?: string
 }
 
-const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/
+export const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/
 
-function isEmail(value: string) {
+export function isEmail(value: string) {
   return EMAIL.test(value)
 }
 
@@ -79,13 +79,33 @@ function nonProduction(env: NodeJS.ProcessEnv) {
  * never does: its admin is often the real customer, and test leads must not reach them.
  * Outside production, only an explicit LEAD_NOTIFY_TO receives email.
  */
-export function leadNotifyConfigFromEnv(env: NodeJS.ProcessEnv = process.env): LeadNotifyConfig | null {
+export type NotifyRecipientSource = 'settings' | 'env' | 'admin' | 'none'
+
+/**
+ * Who lead emails go to, in order: the list saved on the Lead screening settings page;
+ * then LEAD_NOTIFY_TO; then, in production only, the admin email (NUXT_AUTH_EMAIL).
+ */
+export function notifyRecipients(saved: string[] = [], env: NodeJS.ProcessEnv = process.env): { to: string[], source: NotifyRecipientSource } {
+  const fromSettings = saved.map(address => address.trim()).filter(isEmail)
+  if (fromSettings.length) {
+    return { to: fromSettings, source: 'settings' }
+  }
+  const fromEnv = (env.LEAD_NOTIFY_TO ?? '').split(',').map(address => address.trim()).filter(isEmail)
+  if (fromEnv.length) {
+    return { to: fromEnv, source: 'env' }
+  }
+  const admin = nonProduction(env) ? '' : (env.NUXT_AUTH_EMAIL?.trim() ?? '')
+  return isEmail(admin) ? { to: [admin], source: 'admin' } : { to: [], source: 'none' }
+}
+
+export function emailSenderConfigured(env: NodeJS.ProcessEnv = process.env) {
+  return Boolean(env.RESEND_API_KEY?.trim())
+}
+
+/** Null when the sender or every recipient is missing: then nothing is sent. */
+export function leadNotifyConfigFromEnv(env: NodeJS.ProcessEnv = process.env, saved: string[] = []): LeadNotifyConfig | null {
   const apiKey = env.RESEND_API_KEY?.trim()
-  const adminFallback = nonProduction(env) ? '' : env.NUXT_AUTH_EMAIL?.trim()
-  const to = (env.LEAD_NOTIFY_TO?.trim() || adminFallback || '')
-    .split(',')
-    .map(address => address.trim())
-    .filter(isEmail)
+  const { to } = notifyRecipients(saved, env)
   if (!apiKey || !to.length) {
     return null
   }
@@ -227,5 +247,22 @@ export function buildSuspiciousDigestEmail(leads: DigestLead[], config: LeadNoti
     to: config.to,
     subject: `${count} suspicious ${count === 1 ? 'lead' : 'leads'} to review`,
     text: lines.join('\n'),
+  }
+}
+
+/** A short email that proves delivery to the current recipients. */
+export function buildTestEmail(config: LeadNotifyConfig): NotifyEmail {
+  return {
+    from: config.from,
+    to: config.to,
+    subject: `Test: lead emails for ${config.appName} are working`,
+    text: [
+      `This is a test from ${config.appName}.`,
+      '',
+      'New Real leads and the daily Suspicious digest are sent to:',
+      ...config.to.map(address => `- ${address}`),
+      '',
+      'If this landed in spam, mark it "Not spam" and add the sender to your contacts.',
+    ].join('\n'),
   }
 }

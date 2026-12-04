@@ -112,6 +112,11 @@ export const patchLeadScreeningSettingsSchema = z.object({
   serviceAreaStates: z.array(z.string().trim().min(2).max(40)).max(60).optional(),
   digestHour: z.coerce.number().int().min(0).max(23).optional(),
   digestTimeZone: z.string().trim().min(1).max(80).optional(),
+  alertRecipients: z.array(z.string().trim().toLowerCase().email('Enter a valid email address.')).max(10, 'Up to 10 addresses.').optional(),
+})
+
+export const testLeadEmailSchema = z.object({
+  to: z.array(z.string().trim().toLowerCase().email()).max(10).optional(),
 })
 
 export const createOpportunitySchema = z.object({

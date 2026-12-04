@@ -78,7 +78,7 @@ export async function runSuspiciousDigest(db: Database, options: {
   if (!dueDate) {
     return { ran: false, reason: 'not_due' }
   }
-  const config = options.config === undefined ? leadNotifyConfigFromEnv() : options.config
+  const config = options.config === undefined ? leadNotifyConfigFromEnv(process.env, settings.alertRecipients) : options.config
   if (!config) {
     return { ran: false, reason: 'not_configured' }
   }

@@ -12,6 +12,7 @@ import type { Database } from '../database'
 import { salesLeads, salesNotes } from '../database/schema'
 import { LEAD_SCREENING_LABELS, type LeadScreeningTier, isLeadScreeningTier } from '../../shared/utils/screening'
 import { utcNowMs } from '../../shared/utils/time'
+import { emailSenderConfigured, isEmail, leadNotifyConfigFromEnv, notifyRecipients } from './lead-notify'
 
 export const LEAD_SCREENING_SETTING_KEY = 'sales.lead_screening'
 export const LEAD_DIGEST_LAST_SENT_KEY = 'sales.lead_screening.digest_last_sent'
@@ -25,6 +26,8 @@ export interface LeadScreeningSettings {
   digestHour: number
   /** IANA time zone for the digest hour. */
   digestTimeZone: string
+  /** Who gets the Real-lead email and the digest. Empty: LEAD_NOTIFY_TO, then (production only) the admin. */
+  alertRecipients: string[]
 }
 
 export const DEFAULT_LEAD_SCREENING_SETTINGS: LeadScreeningSettings = {
@@ -32,6 +35,7 @@ export const DEFAULT_LEAD_SCREENING_SETTINGS: LeadScreeningSettings = {
   serviceAreaStates: [],
   digestHour: 7,
   digestTimeZone: 'America/Denver',
+  alertRecipients: [],
 }
 
 export interface ScreeningInput {
@@ -228,11 +232,31 @@ function normalizeSettings(source: Partial<LeadScreeningSettings>): LeadScreenin
     .filter(value => STATE_CODES.has(value))
   const hour = Number(source.digestHour)
   const zone = String(source.digestTimeZone ?? '').trim()
+  const recipients = (source.alertRecipients ?? [])
+    .map(value => String(value).trim().toLowerCase())
+    .filter(isEmail)
   return {
     serviceAreaZipPrefixes: [...new Set(zips)],
     serviceAreaStates: [...new Set(states)],
     digestHour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : DEFAULT_LEAD_SCREENING_SETTINGS.digestHour,
     digestTimeZone: validTimeZone(zone) ? zone : DEFAULT_LEAD_SCREENING_SETTINGS.digestTimeZone,
+    alertRecipients: [...new Set(recipients)].slice(0, MAX_ALERT_RECIPIENTS),
+  }
+}
+
+export const MAX_ALERT_RECIPIENTS = 10
+
+/** The email sender for lead alerts, using the recipients saved in settings. Null: nothing is sent. */
+export async function leadNotifyConfigForDb(db: Database, env: NodeJS.ProcessEnv = process.env) {
+  const settings = await readLeadScreeningSettings(db)
+  return leadNotifyConfigFromEnv(env, settings.alertRecipients)
+}
+
+/** What the settings page shows: who gets lead emails now, and why. */
+export function alertDelivery(settings: LeadScreeningSettings, env: NodeJS.ProcessEnv = process.env) {
+  return {
+    ...notifyRecipients(settings.alertRecipients, env),
+    emailConfigured: emailSenderConfigured(env),
   }
 }
 

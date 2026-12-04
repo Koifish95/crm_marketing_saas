@@ -13,6 +13,12 @@ type ScreeningSettings = {
   serviceAreaStates: string[]
   digestHour: number
   digestTimeZone: string
+  alertRecipients: string[]
+  delivery: {
+    to: string[]
+    source: 'settings' | 'env' | 'admin' | 'none'
+    emailConfigured: boolean
+  }
 }
 
 const { data: settings, error, refresh } = await useFetch<ScreeningSettings>('/api/settings/lead-screening')
@@ -20,6 +26,10 @@ const zipPrefixes = ref('')
 const states = ref('')
 const digestHour = ref(7)
 const digestTimeZone = ref('America/Denver')
+const recipients = ref<string[]>([])
+const newRecipient = ref('')
+const testing = ref(false)
+const testNotice = ref('')
 const saving = ref(false)
 const notice = ref('')
 const formError = ref('')
@@ -32,7 +42,78 @@ watch(settings, (value) => {
   states.value = value.serviceAreaStates.join(', ')
   digestHour.value = value.digestHour
   digestTimeZone.value = value.digestTimeZone
+  recipients.value = [...value.alertRecipients]
 }, { immediate: true })
+
+const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/
+
+function addRecipient() {
+  const address = newRecipient.value.trim().toLowerCase()
+  formError.value = ''
+  if (!EMAIL.test(address)) {
+    formError.value = 'Enter a valid email address.'
+    return
+  }
+  if (!recipients.value.includes(address)) {
+    recipients.value.push(address)
+  }
+  newRecipient.value = ''
+}
+
+function removeRecipient(address: string) {
+  recipients.value = recipients.value.filter(item => item !== address)
+}
+
+const deliveryNote = computed(() => {
+  const delivery = settings.value?.delivery
+  if (!delivery) {
+    return ''
+  }
+  if (!delivery.emailConfigured) {
+    return 'Email sending is not set up for this environment, so no lead emails go out.'
+  }
+  if (delivery.source === 'none') {
+    return 'No lead emails go out from this environment until an address is added here.'
+  }
+  const who = delivery.to.join(', ')
+  return delivery.source === 'settings'
+    ? `Lead emails go to: ${who}.`
+    : `The list is empty, so lead emails go to the account's default address: ${who}.`
+})
+
+// Saved addresses only: the server refuses to test anything that is not on the saved list.
+const savedRecipients = computed(() => settings.value?.delivery.to ?? [])
+const selected = ref<string[]>([])
+const unsaved = computed(() => recipients.value.join('|') !== (settings.value?.alertRecipients ?? []).join('|'))
+
+async function sendTest(to?: string[]) {
+  testNotice.value = ''
+  formError.value = ''
+  testing.value = true
+  try {
+    const result = await $fetch<{ results: Array<{ to: string, sent: boolean, reason?: string }>, reason?: string }>(
+      '/api/settings/lead-screening/test-email',
+      { method: 'POST', body: to ? { to } : {} },
+    )
+    if (result.reason === 'not_configured') {
+      formError.value = 'No test sent: there is no recipient, or email sending is not set up here.'
+      return
+    }
+    const ok = result.results.filter(row => row.sent).map(row => row.to)
+    const failed = result.results.filter(row => !row.sent).map(row => `${row.to} (${row.reason ?? 'error'})`)
+    if (ok.length) {
+      testNotice.value = `Test email accepted for ${ok.join(', ')}. Check each inbox and spam folder.`
+    }
+    if (failed.length) {
+      formError.value = `Not sent: ${failed.join(', ')}.`
+    }
+  } catch (caught: unknown) {
+    const err = caught as { data?: { message?: string } }
+    formError.value = err.data?.message || 'Could not send the test email.'
+  } finally {
+    testing.value = false
+  }
+}
 
 function list(value: string) {
   return value.split(/[,\s]+/).map(item => item.trim()).filter(Boolean)
@@ -50,6 +131,7 @@ async function save() {
         serviceAreaStates: list(states.value),
         digestHour: Number(digestHour.value),
         digestTimeZone: digestTimeZone.value,
+        alertRecipients: recipients.value,
       },
     })
     await refresh()
@@ -73,15 +155,118 @@ async function save() {
       {{ formError || 'Could not load lead screening.' }}
     </AppAlert>
     <AppAlert
-      v-if="notice"
+      v-if="notice || testNotice"
       tone="success"
     >
-      {{ notice }}
+      {{ notice || testNotice }}
     </AppAlert>
     <form
       class="form-measure space-y-4"
       @submit.prevent="save"
     >
+      <AppPanel title="Who gets lead emails">
+        <div class="space-y-4">
+          <p class="text-sm text-muted">
+            These addresses get each Real lead right away and the daily Suspicious digest. Spam is never emailed.
+          </p>
+          <ul
+            v-if="recipients.length"
+            class="space-y-2"
+          >
+            <li
+              v-for="address in recipients"
+              :key="address"
+              class="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm"
+            >
+              <span>{{ address }}</span>
+              <AppButton
+                type="button"
+                variant="ghost"
+                @click="removeRecipient(address)"
+              >
+                Remove
+              </AppButton>
+            </li>
+          </ul>
+          <div class="flex flex-wrap items-end gap-2">
+            <AppField label="Add an email address">
+              <input
+                v-model="newRecipient"
+                class="control"
+                type="email"
+                @keydown.enter.prevent="addRecipient"
+              >
+            </AppField>
+            <AppButton
+              type="button"
+              variant="secondary"
+              :disabled="recipients.length >= 10"
+              @click="addRecipient"
+            >
+              Add
+            </AppButton>
+          </div>
+          <p class="text-sm">
+            {{ deliveryNote }}
+          </p>
+          <div
+            v-if="savedRecipients.length"
+            class="space-y-2"
+          >
+            <p class="text-sm font-medium">
+              Test delivery
+            </p>
+            <p
+              v-if="unsaved"
+              class="text-xs text-muted"
+            >
+              You have unsaved changes. Tests go to the saved addresses below.
+            </p>
+            <ul class="space-y-2">
+              <li
+                v-for="address in savedRecipients"
+                :key="address"
+                class="flex flex-wrap items-center justify-between gap-2 text-sm"
+              >
+                <label class="touch-row">
+                  <input
+                    v-model="selected"
+                    type="checkbox"
+                    :value="address"
+                  >
+                  {{ address }}
+                </label>
+                <AppButton
+                  type="button"
+                  variant="ghost"
+                  :disabled="testing"
+                  @click="sendTest([address])"
+                >
+                  Test
+                </AppButton>
+              </li>
+            </ul>
+            <div class="flex flex-wrap gap-2">
+              <AppButton
+                type="button"
+                variant="secondary"
+                :disabled="testing || !selected.length"
+                @click="sendTest(selected.filter(address => savedRecipients.includes(address)))"
+              >
+                Test selected ({{ selected.length }})
+              </AppButton>
+              <AppButton
+                type="button"
+                variant="secondary"
+                :loading="testing"
+                @click="sendTest()"
+              >
+                Test all
+              </AppButton>
+            </div>
+          </div>
+        </div>
+      </AppPanel>
       <AppPanel title="Service area">
         <div class="space-y-4">
           <AppField

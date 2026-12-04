@@ -2,6 +2,7 @@ import { createError, defineEventHandler, getRequestHeader, getRequestIP, readBo
 import { publicLeadIntakeSchema } from '../../../shared/schemas/sales'
 import { LEAD_IDEMPOTENCY_HEADER, LEAD_INTAKE_KEY_HEADER, intakeKeyMatches, recordLeadNotifyOutcome, recordScreenedNotifySkip, submitKeyedLead, validIdempotencyKey } from '../../services/public-intake'
 import { notifyNewLead } from '../../services/lead-notify'
+import { leadNotifyConfigForDb } from '../../services/lead-screening'
 import { useDb } from '../../database'
 import { throwDomain } from '../../utils/api'
 import { allowPublicRequest } from '../../utils/rate-limit'
@@ -48,7 +49,8 @@ export default defineEventHandler(async (event) => {
     return { ok: true as const, id: result.id }
   }
   // Not awaited: the lead is saved, so a slow or failed email never delays or fails the response.
-  void notifyNewLead({ id: result.id, ...parsed.data })
+  void leadNotifyConfigForDb(db)
+    .then(config => notifyNewLead({ id: result.id, ...parsed.data }, { config }))
     .then(res => recordLeadNotifyOutcome(db, result.id, res))
     .catch(error => console.error(`[lead-notify] lead ${result.id} outcome not recorded: ${error instanceof Error ? error.message : 'error'}`))
   return { ok: true as const, id: result.id }

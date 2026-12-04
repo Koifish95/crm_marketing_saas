@@ -5,6 +5,8 @@ import { setUseDbForTests } from '../../server/database'
 import { salesLeads, salesNotes } from '../../server/database/schema'
 import {
   addressFromMessage,
+  alertDelivery,
+  leadNotifyConfigForDb,
   isKnownSpamSender,
   readLeadScreeningSettings,
   screenLead,
@@ -216,8 +218,20 @@ describe('lead screening with the database', () => {
       digestHour: 99,
       digestTimeZone: 'Not/AZone',
     }, null)
-    expect(saved).toEqual({ serviceAreaZipPrefixes: ['84'], serviceAreaStates: ['UT'], digestHour: 7, digestTimeZone: 'America/Denver' })
+    expect(saved).toEqual({ serviceAreaZipPrefixes: ['84'], serviceAreaStates: ['UT'], digestHour: 7, digestTimeZone: 'America/Denver', alertRecipients: [] })
     expect(await readLeadScreeningSettings(dbHandle.db)).toEqual(saved)
+  })
+
+  it('sends lead emails to the saved recipients first, in any environment', async () => {
+    const env = { APP_ENV: 'dev', RESEND_API_KEY: 'test-key', NUXT_AUTH_EMAIL: 'customer@example.com' }
+    expect(await leadNotifyConfigForDb(dbHandle.db, env)).toBeNull()
+    await writeLeadScreeningSettings(dbHandle.db, { alertRecipients: ['Owner@Work.example', 'not-an-email', 'owner@work.example', 'me@example.com'] }, null)
+    const settings = await readLeadScreeningSettings(dbHandle.db)
+    expect(settings.alertRecipients).toEqual(['owner@work.example', 'me@example.com'])
+    expect((await leadNotifyConfigForDb(dbHandle.db, env))?.to).toEqual(['owner@work.example', 'me@example.com'])
+    expect(alertDelivery(settings, env)).toEqual({ to: ['owner@work.example', 'me@example.com'], source: 'settings', emailConfigured: true })
+    expect(alertDelivery({ ...settings, alertRecipients: [] }, { ...env, APP_ENV: 'production' })).toEqual({ to: ['customer@example.com'], source: 'admin', emailConfigured: true })
+    expect(alertDelivery({ ...settings, alertRecipients: [] }, env)).toEqual({ to: [], source: 'none', emailConfigured: true })
   })
 
   describe('daily digest', () => {

@@ -1,6 +1,6 @@
 import { createError, defineEventHandler, readBody } from 'h3'
 import { patchLeadScreeningSettingsSchema } from '../../../shared/schemas/sales'
-import { validTimeZone, writeLeadScreeningSettings } from '../../services/lead-screening'
+import { alertDelivery, validTimeZone, writeLeadScreeningSettings } from '../../services/lead-screening'
 import { useDb } from '../../database'
 import { throwDomain } from '../../utils/api'
 import { requireSalesAccess } from '../../utils/auth'
@@ -15,7 +15,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'Unknown time zone.' })
   }
   try {
-    return await writeLeadScreeningSettings(useDb(), parsed.data, user.id)
+    const settings = await writeLeadScreeningSettings(useDb(), parsed.data, user.id)
+    return { ...settings, delivery: alertDelivery(settings) }
   } catch (error) {
     throwDomain(error)
   }
