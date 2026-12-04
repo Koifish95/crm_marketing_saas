@@ -6,6 +6,8 @@
  * it never throws, and it never logs the key. Prospect outreach does not use this sender.
  */
 
+import { isNonProductionAppEnv, readAppEnv } from '@crm/core/shared/utils/app-env'
+
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails'
 export const DEFAULT_NOTIFY_FROM = 'Nuxxion <notifications@nuxxion.com>'
 const TIMEOUT_MS = 10_000
@@ -62,10 +64,25 @@ function multiLine(value: string | null | undefined) {
   return stripControls(String(value ?? '').replace(/\r\n?/g, '\n'), true).trim().slice(0, MAX_FIELD)
 }
 
-/** Null when the sender or the recipient is missing: then nothing is sent. */
+/** True unless APP_ENV says production. An unreadable APP_ENV counts as non-production. */
+function nonProduction(env: NodeJS.ProcessEnv) {
+  try {
+    return isNonProductionAppEnv(readAppEnv(env))
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Null when the sender or the recipient is missing: then nothing is sent.
+ * Production falls back to the admin email (NUXT_AUTH_EMAIL). A DEV or STAGE environment
+ * never does: its admin is often the real customer, and test leads must not reach them.
+ * Outside production, only an explicit LEAD_NOTIFY_TO receives email.
+ */
 export function leadNotifyConfigFromEnv(env: NodeJS.ProcessEnv = process.env): LeadNotifyConfig | null {
   const apiKey = env.RESEND_API_KEY?.trim()
-  const to = (env.LEAD_NOTIFY_TO?.trim() || env.NUXT_AUTH_EMAIL?.trim() || '')
+  const adminFallback = nonProduction(env) ? '' : env.NUXT_AUTH_EMAIL?.trim()
+  const to = (env.LEAD_NOTIFY_TO?.trim() || adminFallback || '')
     .split(',')
     .map(address => address.trim())
     .filter(isEmail)

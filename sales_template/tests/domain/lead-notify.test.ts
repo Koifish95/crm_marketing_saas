@@ -33,9 +33,17 @@ describe('lead notify config', () => {
     expect(leadNotifyConfigFromEnv({ RESEND_API_KEY: API_KEY, NUXT_AUTH_EMAIL: 'not-an-email' })).toBeNull()
   })
 
-  it('defaults the sender and sends to the provisioning admin', () => {
-    const c = leadNotifyConfigFromEnv({ RESEND_API_KEY: API_KEY, NUXT_AUTH_EMAIL: 'admin@example.com', NUXT_PUBLIC_ORIGIN: 'https://x.nuxxion.com/', NUXT_PUBLIC_BRAND_NAME: 'Top Tier' })
+  it('defaults the sender and, in production, sends to the provisioning admin', () => {
+    const c = leadNotifyConfigFromEnv({ APP_ENV: 'production', RESEND_API_KEY: API_KEY, NUXT_AUTH_EMAIL: 'admin@example.com', NUXT_PUBLIC_ORIGIN: 'https://x.nuxxion.com/', NUXT_PUBLIC_BRAND_NAME: 'Top Tier' })
     expect(c).toMatchObject({ from: DEFAULT_NOTIFY_FROM, to: ['admin@example.com'], origin: 'https://x.nuxxion.com', appName: 'Top Tier' })
+  })
+
+  it('never emails the admin from DEV or STAGE; only an explicit LEAD_NOTIFY_TO', () => {
+    for (const APP_ENV of ['dev', 'stage', undefined, 'not-an-env']) {
+      expect(leadNotifyConfigFromEnv({ APP_ENV, RESEND_API_KEY: API_KEY, NUXT_AUTH_EMAIL: 'customer@example.com' })).toBeNull()
+    }
+    const c = leadNotifyConfigFromEnv({ APP_ENV: 'dev', RESEND_API_KEY: API_KEY, NUXT_AUTH_EMAIL: 'customer@example.com', LEAD_NOTIFY_TO: 'operator@example.com' })
+    expect(c?.to).toEqual(['operator@example.com'])
   })
 
   it('lets LEAD_NOTIFY_TO and NOTIFY_FROM override, and drops bad addresses', () => {

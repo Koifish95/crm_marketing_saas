@@ -146,4 +146,4 @@ Possible ways forward are discussed with Scott, not decided here.
 - Nuxxion: `curl -s https://top-tier-hauling.nuxxion.com/api/health`.
 - Pi deliveries: on `scottc@192.168.0.13`, `docker logs toptier_hauling 2>&1 | grep -c "Quote lead sent to Nuxxion"`; compare with `Received quote form submission`, `Nuxxion lead intake returned`, `Failed to send quote lead`.
 - PROD leads: on the VPS, pipe a script that opens `/app/data/sqlite/crm.sqlite` with `new (require('node:sqlite').DatabaseSync)(path, { readOnly: true })` into `docker exec -i top-tier-hauling-sales-prod-app node -`. Print counts and dates only.
-- Never send a test quote to PROD. Use DEV (`dev-top-tier-hauling.nuxxion.com`) with the DEV key from a non-production copy of the site.
+- Never send a test quote to PROD. Use DEV (`dev-top-tier-hauling.nuxxion.com`) with the DEV key from a non-production copy of the site. **Careful (found 2026-12-04): DEV also emails Armando.** Its admin email is his, the same as PROD, so a Real-tier test lead or a Suspicious one left for the daily digest reaches him. Until DEV gets its own `LEAD_NOTIFY_TO`, test only Spam, or keep Suspicious test leads out of the digest.

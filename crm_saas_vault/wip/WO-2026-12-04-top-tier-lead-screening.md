@@ -176,3 +176,23 @@ Next steps, each needing Scott's go-ahead:
 1. Commit and push. CI publishes the `crm-sales` image.
 2. `pnpm vps deploy`, then Top Tier DEV: back up, upgrade, save the service area, and send test leads to **DEV** only.
 3. After DEV acceptance: Top Tier PROD: back up, upgrade, save the service area.
+
+## Progress: Top Tier DEV upgraded and checked (2026-12-04, Scott's go-ahead)
+
+- Committed `9c8405b82`. CI run `47389977049` green, including `image crm-sales`. `pnpm vps deploy` moved the Control Plane from `8e39e94a0acc` to `9c8405b82b99`.
+- Top Tier DEV (`1a6845e3-d95d-4948-8382-b842ab28f038`): backup `a6ac2e62-131d-496a-ba38-65098c0c23ed`, then upgrade to `9c8405b82b99@dcbc439c48f9` (`pulled: true`), schema `0010_sales_lead_screening`. Health ok.
+- DEV service area saved directly in its database: `sales.lead_screening` = ZIP prefix `84`, state `UT`, digest 07:00 America/Denver. PROD will get the same through the Lead screening settings page.
+- **DEV emails Armando too.** Its `NUXT_AUTH_EMAIL` is his Yahoo address and `LEAD_NOTIFY_TO` is unset, the same as PROD. So only no-email paths were tested on DEV. Three keyed test leads (names start with `TEST`):
+  - a receptionist pitch → **Spam (S1)**, no email;
+  - the same sender with no pitch words → **Spam (S2)**, no email;
+  - a Wyoming ZIP with "kindly" → **Suspicious (U1, U2)**, no immediate email.
+
+  That lead was then marked as already in a digest, with a note, so no test email reaches Armando. Pending digest: 0. No `lead-notify` lines in the DEV log.
+- Not tested live: the immediate email for a Real lead. It is unchanged code and covered by tests. Testing it on DEV would email Armando.
+- Top Tier PROD not touched.
+
+## Fix: DEV and STAGE never email the customer (2026-12-04, Scott: "We do not want false positives")
+
+`lead-notify.ts`: outside `APP_ENV=production`, the new-lead email and the daily digest no longer fall back to the admin address (`NUXT_AUTH_EMAIL`, which on Top Tier DEV is Armando's). They go only to an explicit `LEAD_NOTIFY_TO`, and are off when that is unset. Production is unchanged. Tests: `lead-notify.test.ts` covers dev, stage, unset and invalid APP_ENV. Sales tests 224/224; lint and typecheck clean. Not yet committed or deployed.
+
+Not done: having the Control Plane give non-PROD environments an operator `LEAD_NOTIFY_TO` (for example Scott's address), so DEV test emails reach Scott. Until then DEV sends no lead emails at all.
