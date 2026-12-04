@@ -114,15 +114,21 @@ function redact(text: string, apiKey: string) {
   return apiKey ? text.split(apiKey).join('[redacted]') : text
 }
 
-/** Sends the new-lead email. Never throws; the result says whether Resend accepted it. */
-export async function notifyNewLead(
-  lead: NewLeadSummary,
-  options: { config?: LeadNotifyConfig | null, fetchImpl?: typeof fetch, timeoutMs?: number } = {},
+export interface NotifyEmail {
+  from: string
+  to: string[]
+  subject: string
+  text: string
+  reply_to?: string
+}
+
+/** Sends one transactional email through Resend. Never throws; never logs the key. */
+export async function sendNotifyEmail(
+  payload: NotifyEmail,
+  label: string,
+  config: LeadNotifyConfig,
+  options: { fetchImpl?: typeof fetch, timeoutMs?: number } = {},
 ): Promise<LeadNotifyResult> {
-  const config = options.config === undefined ? leadNotifyConfigFromEnv() : options.config
-  if (!config) {
-    return { sent: false, reason: 'not_configured' }
-  }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? TIMEOUT_MS)
   try {
@@ -132,22 +138,77 @@ export async function notifyNewLead(
         'authorization': `Bearer ${config.apiKey}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify(buildLeadEmail(lead, config)),
+      body: JSON.stringify(payload),
       signal: controller.signal,
     })
     if (!response.ok) {
       const detail = redact((await response.text().catch(() => '')).slice(0, 300), config.apiKey)
-      console.error(`[lead-notify] lead ${lead.id} not sent: Resend returned ${response.status} ${detail}`)
+      console.error(`[lead-notify] ${label} not sent: Resend returned ${response.status} ${detail}`)
       return { sent: false, reason: `status_${response.status}` }
     }
-    console.info(`[lead-notify] lead ${lead.id} emailed to the admin`)
+    console.info(`[lead-notify] ${label} emailed to the admin`)
     return { sent: true }
   } catch (error) {
     const reason = controller.signal.aborted ? 'timeout' : 'error'
     const detail = error instanceof Error ? redact(error.message, config.apiKey) : 'unknown error'
-    console.error(`[lead-notify] lead ${lead.id} not sent (${reason}): ${detail}`)
+    console.error(`[lead-notify] ${label} not sent (${reason}): ${detail}`)
     return { sent: false, reason }
   } finally {
     clearTimeout(timer)
+  }
+}
+
+/** Sends the new-lead email. Never throws; the result says whether Resend accepted it. */
+export async function notifyNewLead(
+  lead: NewLeadSummary,
+  options: { config?: LeadNotifyConfig | null, fetchImpl?: typeof fetch, timeoutMs?: number } = {},
+): Promise<LeadNotifyResult> {
+  const config = options.config === undefined ? leadNotifyConfigFromEnv() : options.config
+  if (!config) {
+    return { sent: false, reason: 'not_configured' }
+  }
+  return sendNotifyEmail(buildLeadEmail(lead, config), `lead ${lead.id}`, config, options)
+}
+
+export interface DigestLead {
+  id: number
+  name?: string | null
+  email?: string | null
+  phone?: string | null
+  message?: string | null
+  reasons: string[]
+}
+
+/** One email listing the suspicious leads since the last digest. */
+export function buildSuspiciousDigestEmail(leads: DigestLead[], config: LeadNotifyConfig): NotifyEmail {
+  const count = leads.length
+  const lines = [
+    `${count} website ${count === 1 ? 'lead was' : 'leads were'} marked Suspicious for ${config.appName}.`,
+    'They might be real, so have a quick look. Anything clearly real can be moved to Real on the lead page.',
+  ]
+  for (const lead of leads) {
+    lines.push(
+      '',
+      '----------------------------------------',
+      `Name: ${oneLine(lead.name) || 'Someone'}`,
+      `Email: ${oneLine(lead.email) || '(none)'}`,
+      `Phone: ${oneLine(lead.phone) || '(none)'}`,
+      `Why suspicious: ${oneLine(lead.reasons.join('; '), 500) || '(not recorded)'}`,
+    )
+    const message = multiLine(lead.message).slice(0, 1_000)
+    if (message) {
+      lines.push('Message:', message)
+    }
+    if (config.origin) {
+      lines.push(`Open the lead: ${config.origin}/leads/${lead.id}`)
+    }
+  }
+  lines.push('', 'Spam is not emailed. It stays in Nuxxion under Leads, filter Spam.')
+  lines.push('You get this email because you are the admin of this Nuxxion Sales account.')
+  return {
+    from: config.from,
+    to: config.to,
+    subject: `${count} suspicious ${count === 1 ? 'lead' : 'leads'} to review`,
+    text: lines.join('\n'),
   }
 }

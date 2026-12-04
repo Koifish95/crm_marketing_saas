@@ -99,6 +99,13 @@ registerSettingsSections([
     order: 20,
   },
   {
+    id: 'sales-lead-screening',
+    to: '/settings/screening',
+    title: 'Lead screening',
+    description: 'Service area and daily digest time for screening website leads into Real, Suspicious, and Spam.',
+    order: 25,
+  },
+  {
     id: 'sales-proposals',
     to: '/settings/proposals',
     title: 'Proposal letterhead',

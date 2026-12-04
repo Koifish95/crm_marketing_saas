@@ -25,6 +25,8 @@ import {
   websiteOrganicSource,
 } from './acquisition'
 import { createLead } from './sales'
+import { applyIntakeScreening } from './lead-screening'
+import type { LeadScreeningTier } from '../../shared/utils/screening'
 
 function now() {
   return new Date(utcNowMs())
@@ -421,7 +423,7 @@ async function submitKeyedLeadUnserialized(db: Database, input: {
       if (previous.idempotencyKey !== storedKey) {
         throw new DomainError('That idempotency key was already used for a different submission.')
       }
-      return { ok: true as const, id: previous.leadId, replay: true }
+      return { ok: true as const, id: previous.leadId, replay: true, screening: null as LeadScreeningTier | null }
     }
   }
   const organic = await websiteOrganicSource(db)
@@ -443,7 +445,16 @@ async function submitKeyedLeadUnserialized(db: Database, input: {
   if (storedKey) {
     await db.insert(salesPublicSubmissions).values({ idempotencyKey: storedKey, leadId: lead.id, createdAt: now() })
   }
-  return { ok: true as const, id: lead.id, replay: false }
+  const screening = await applyIntakeScreening(db, lead.id, input)
+  return { ok: true as const, id: lead.id, replay: false, screening: screening.tier }
+}
+
+/** Note for a lead that screening kept out of the immediate email. */
+export async function recordScreenedNotifySkip(db: Database, leadId: number, tier: Exclude<LeadScreeningTier, 'real'>) {
+  const body = tier === 'suspicious'
+    ? 'Email notification: not sent now, because the lead was screened as Suspicious. It goes out in the next daily digest.'
+    : 'Email notification: not sent, because the lead was screened as Spam.'
+  await db.insert(salesNotes).values({ recordKind: 'lead', recordId: leadId, body, authorUserId: null, createdAt: now() })
 }
 
 /** Writes the lead-notification outcome as a staff-visible note. Provider acceptance is not delivery. */

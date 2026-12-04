@@ -37,7 +37,7 @@ tracks:
     d2_d4: product_owned_modified_2026-09-17
 
 authorization:
-  active_work_order: null
+  active_work_order: WO-2026-12-04-top-tier-lead-screening  # T1a, local build only; DEV and PROD deploys need separate go-ahead
   rule: "Roadmaps, ADRs, plans, ChatGPT memory, and archived prompts never authorize implementation."
 
 hard_stops:

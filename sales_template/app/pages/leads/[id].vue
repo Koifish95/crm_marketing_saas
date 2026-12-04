@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { leadStageLabel, type LeadStage } from '#shared/utils/pipeline'
+import { LEAD_SCREENING_TIERS, type LeadScreeningTier, leadScreeningLabel, leadScreeningTone, parseScreeningReasons } from '#shared/utils/screening'
 
 definePageMeta({
   layout: 'internal',
@@ -33,6 +34,9 @@ type Lead = {
   capturedAt: string | Date | null
   intakeCompanyName: string | null
   possibleDuplicateLeadId: number | null
+  screening: string
+  screeningReasons: string | null
+  screeningSetByUserId: number | null
 }
 type Company = { id: number, name: string }
 type Source = { id: number, name: string, code: string, active: boolean }
@@ -61,6 +65,9 @@ const saving = ref(false)
 const converting = ref(false)
 const notice = ref('')
 const formError = ref('')
+const screeningSaving = ref(false)
+// Re-mounts the history list so a screening move shows its note right away.
+const historyKey = ref(0)
 
 watch(lead, (value) => {
   if (!value) {
@@ -157,6 +164,25 @@ async function convert() {
   }
 }
 
+const screeningReasons = computed(() => parseScreeningReasons(lead.value?.screeningReasons))
+
+async function moveScreening(tier: LeadScreeningTier) {
+  formError.value = ''
+  notice.value = ''
+  screeningSaving.value = true
+  try {
+    await $fetch(`/api/leads/${id.value}/screening`, { method: 'POST', body: { tier } })
+    await refresh()
+    historyKey.value++
+    notice.value = `Moved to ${leadScreeningLabel(tier)}.`
+  } catch (caught: unknown) {
+    const err = caught as { data?: { message?: string } }
+    formError.value = err.data?.message || 'Could not move this lead.'
+  } finally {
+    screeningSaving.value = false
+  }
+}
+
 function companyName(accountId: number | null) {
   if (!accountId) {
     return 'No company yet'
@@ -233,6 +259,49 @@ function companyName(accountId: number | null) {
       </NuxtLink>
       . Review only — nothing was auto-merged.
     </AppAlert>
+    <div
+      v-if="lead"
+      class="mb-4 space-y-2 rounded-lg border border-line p-4"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-sm font-medium">Screening</span>
+        <AppBadge :tone="leadScreeningTone(lead.screening)">
+          {{ leadScreeningLabel(lead.screening) }}
+        </AppBadge>
+        <span class="text-xs text-muted">
+          {{ lead.screeningSetByUserId ? 'set by staff' : screeningReasons.length ? 'set by the rules' : '' }}
+        </span>
+      </div>
+      <ul
+        v-if="screeningReasons.length"
+        class="list-disc pl-5 text-sm text-muted"
+      >
+        <li
+          v-for="reason in screeningReasons"
+          :key="reason"
+        >
+          {{ reason }}
+        </li>
+      </ul>
+      <div class="flex flex-wrap gap-2">
+        <AppButton
+          v-for="tier in LEAD_SCREENING_TIERS"
+          :key="tier"
+          type="button"
+          variant="secondary"
+          :disabled="lead.screening === tier || screeningSaving"
+          @click="moveScreening(tier)"
+        >
+          Move to {{ leadScreeningLabel(tier) }}
+        </AppButton>
+      </div>
+      <p
+        v-if="lead.screening === 'spam'"
+        class="text-xs text-muted"
+      >
+        Spam is kept but hidden from the Leads list. Later leads from the same email or phone also go to Spam.
+      </p>
+    </div>
     <form
       v-if="lead"
       class="form-measure space-y-4"
@@ -376,6 +445,7 @@ function companyName(accountId: number | null) {
         class="mt-8 space-y-6"
       >
         <SalesHistory
+          :key="historyKey"
           record-kind="lead"
           :record-id="lead.id"
         />

@@ -39,6 +39,7 @@ describe('C2A registration contracts', () => {
     expect(listSettingsSections().map(section => section.to)).toEqual([
       '/settings/access',
       '/settings/intake',
+      '/settings/screening',
       '/settings/proposals',
       '/settings/prospects',
     ])

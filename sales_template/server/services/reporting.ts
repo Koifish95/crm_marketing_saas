@@ -28,7 +28,8 @@ export async function salesDashboard(db: Database, input: {
   const nowMs = input.nowMs ?? utcNowMs()
   const preset = input.preset || 'this_month'
   const range = reportingRange(preset, nowMs, input.startYmd, input.endYmd)
-  const leads = await db.select().from(salesLeads)
+  // Spam is kept for the record but never counts as a lead in reports.
+  const leads = (await db.select().from(salesLeads)).filter(row => row.screening !== 'spam')
   const opportunities = await db.select().from(salesOpportunities)
   const activities = await db.select().from(salesActivities)
   const sources = await db.select().from(salesSources)

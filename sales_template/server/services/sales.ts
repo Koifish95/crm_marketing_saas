@@ -350,10 +350,15 @@ export async function listLeads(db: Database, filters: {
   stage?: string
   ownerUserId?: number
   mine?: number
+  /** A tier, 'visible' (everything except spam), or omitted / 'all' for every lead. */
+  screening?: string
 } = {}) {
   const rows = await db.select().from(salesLeads).orderBy(desc(salesLeads.updatedAt))
   return rows.filter((row) => {
     if (filters.stage && row.stage !== filters.stage) {
+      return false
+    }
+    if (filters.screening === 'visible' ? row.screening === 'spam' : filters.screening && filters.screening !== 'all' && row.screening !== filters.screening) {
       return false
     }
     const owner = filters.mine ?? filters.ownerUserId

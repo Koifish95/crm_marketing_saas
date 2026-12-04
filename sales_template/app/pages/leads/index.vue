@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { LEAD_STAGES, leadStageLabel } from '#shared/utils/pipeline'
+import { leadScreeningLabel, leadScreeningTone } from '#shared/utils/screening'
 
 definePageMeta({
   layout: 'internal',
@@ -16,10 +17,13 @@ type Lead = {
   email: string | null
   phone: string | null
   stage: string
+  screening: string
 }
 
 const search = ref('')
 const mine = ref(false)
+// Spam is kept but hidden unless picked here.
+const screening = ref<'visible' | 'real' | 'suspicious' | 'spam' | 'all'>('visible')
 const displayName = ref('')
 const email = ref('')
 const phone = ref('')
@@ -30,6 +34,7 @@ const saving = ref(false)
 const query = computed(() => ({
   search: search.value || undefined,
   mine: mine.value ? 'true' : undefined,
+  screening: screening.value,
 }))
 const { data: leads, error, pending, refresh } = await useFetch<Lead[]>('/api/leads', { query })
 
@@ -124,6 +129,28 @@ async function create() {
           class="control"
         >
       </AppField>
+      <AppField label="Show">
+        <select
+          v-model="screening"
+          class="control"
+        >
+          <option value="visible">
+            Real and suspicious
+          </option>
+          <option value="real">
+            Real
+          </option>
+          <option value="suspicious">
+            Suspicious
+          </option>
+          <option value="spam">
+            Spam
+          </option>
+          <option value="all">
+            All, including spam
+          </option>
+        </select>
+      </AppField>
       <label class="touch-row">
         <input
           v-model="mine"
@@ -157,9 +184,17 @@ async function create() {
               {{ lead.email || lead.phone || 'Reachability on file' }}
             </p>
           </div>
-          <AppBadge tone="brand">
-            {{ leadStageLabel(lead.stage) }}
-          </AppBadge>
+          <div class="flex flex-wrap items-center gap-2">
+            <AppBadge
+              v-if="lead.screening !== 'real'"
+              :tone="leadScreeningTone(lead.screening)"
+            >
+              {{ leadScreeningLabel(lead.screening) }}
+            </AppBadge>
+            <AppBadge tone="brand">
+              {{ leadStageLabel(lead.stage) }}
+            </AppBadge>
+          </div>
         </div>
       </li>
     </ul>

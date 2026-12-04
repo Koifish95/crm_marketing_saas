@@ -17,11 +17,13 @@ Processed and superseded material lives in [[wip/archive/_index|wip/archive/]] o
 
 ## Active work order
 
-None.
+[[wip/WO-2026-12-04-top-tier-lead-screening]] — T1a for Top Tier (lead screening). Authorized 2026-12-04 for a local build and tests only.
 
 ## Current communication (not a work order)
 
-None. On 2026-10-14 every item that had been sitting here was already processed, so all of them moved to `wip/archive/`. They are listed below as evidence only.
+None besides the active work order.
+
+Earlier: on 2026-10-14 every item that had been sitting here was already processed, so all of them moved to `wip/archive/`. They are listed below as evidence only.
 
 ## Archived 2026-10-14 (evidence, not current)
 

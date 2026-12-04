@@ -5,12 +5,15 @@ import { useDb } from '../database'
 import { throwDomain } from '../utils/api'
 import { requireSalesAccess } from '../utils/auth'
 import { LEAD_STAGES } from '../../shared/utils/pipeline'
+import { LEAD_SCREENING_TIERS } from '../../shared/utils/screening'
 
 const querySchema = z.object({
   search: z.string().trim().max(200).optional(),
   stage: z.enum(LEAD_STAGES).optional(),
   ownerUserId: z.coerce.number().int().positive().optional(),
   mine: z.enum(['true', 'false']).optional(),
+  // Default 'visible': spam is kept but hidden unless asked for.
+  screening: z.enum(['visible', 'all', ...LEAD_SCREENING_TIERS]).optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -24,6 +27,7 @@ export default defineEventHandler(async (event) => {
       search: parsed.data.search,
       stage: parsed.data.stage,
       ownerUserId: parsed.data.mine === 'true' ? user.id : parsed.data.ownerUserId,
+      screening: parsed.data.screening ?? 'visible',
     })
   } catch (error) {
     throwDomain(error)

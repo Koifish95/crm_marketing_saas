@@ -125,10 +125,20 @@ export const salesLeads = sqliteTable('sales_leads', {
   capturedTrackingLinkLabel: text('captured_tracking_link_label'),
   intakeCompanyName: text('intake_company_name'),
   possibleDuplicateLeadId: integer('possible_duplicate_lead_id'),
+  /** Website lead screening tier: real | suspicious | spam. Nothing is ever dropped. */
+  screening: text('screening').notNull().default('real'),
+  /** JSON array of the rule reasons that set the tier, e.g. ["S1: \"receptionist\""]. */
+  screeningReasons: text('screening_reasons'),
+  /** Null when the rules set the tier; the staff user who moved it otherwise. */
+  screeningSetByUserId: integer('screening_set_by_user_id'),
+  screenedAt: integer('screened_at', { mode: 'timestamp_ms' }),
+  /** When a rule-screened suspicious lead went out in the daily digest. */
+  digestedAt: integer('digested_at', { mode: 'timestamp_ms' }),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
 }, table => [
   index('sales_leads_stage_idx').on(table.stage),
+  index('sales_leads_screening_idx').on(table.screening),
   index('sales_leads_owner_user_id_idx').on(table.ownerUserId),
   index('sales_leads_account_id_idx').on(table.accountId),
   index('sales_leads_source_id_idx').on(table.sourceId),

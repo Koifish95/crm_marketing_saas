@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { LEAD_SCREENING_TIERS } from '../utils/screening'
 import {
   ACTIVITY_STATUSES,
   ACTIVITY_TYPES,
@@ -100,6 +101,17 @@ export const patchLeadSchema = z.object({
   campaignId: nullableId,
   sourceDetail: z.string().trim().max(500).nullable().optional(),
   intakeCompanyName: z.string().trim().max(200).nullable().optional(),
+})
+
+export const setLeadScreeningSchema = z.object({
+  tier: z.enum(LEAD_SCREENING_TIERS),
+})
+
+export const patchLeadScreeningSettingsSchema = z.object({
+  serviceAreaZipPrefixes: z.array(z.string().trim().regex(/^\d{1,5}$/, 'ZIP prefixes are 1 to 5 digits.')).max(50).optional(),
+  serviceAreaStates: z.array(z.string().trim().min(2).max(40)).max(60).optional(),
+  digestHour: z.coerce.number().int().min(0).max(23).optional(),
+  digestTimeZone: z.string().trim().min(1).max(80).optional(),
 })
 
 export const createOpportunitySchema = z.object({
