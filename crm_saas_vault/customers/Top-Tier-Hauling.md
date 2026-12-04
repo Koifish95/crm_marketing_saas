@@ -2,7 +2,7 @@
 type: note
 status: current
 area: operations
-updated: 2026-10-14
+updated: 2026-12-04
 aliases:
   - Top Tier
   - Top Tier Hauling
@@ -25,17 +25,20 @@ This note does not authorize provisioning, website integration, or a production 
 | Field | Value |
 |---|---|
 | Customer | Top Tier Hauling |
-| Status | Pre-production / onboarding |
+| Status | Onboarding. Website leads have reached PROD since 2026-10-29; Top Tier is not yet working them in Nuxxion |
 | Product | Sales CRM |
 | Customer type | External. First committed paying customer. |
-| Revenue | Not collected |
+| Price | **$175 / month**, agreed by Armando, covering website hosting and the Nuxxion integration (Scott, recorded 2026-12-04; agreement date not recorded) |
+| Development terms | Agreed with Armando (recorded 2026-12-04): Top Tier is Nuxxion's pilot customer, so **Nuxxion development for him is not charged**. Work specific to his business outside Nuxxion is billed hourly (T&M; rate not yet set, Scott is thinking $50–75/hr) |
+| Revenue | **Collected**: two months paid ($175 × 2) as of 2026-12-04 (Scott); which months, and the payment method, not recorded |
 | Production status | Sales PROD and DEV provisioned on `nuxxion-vps-1` by Scott through the Control Plane (2026-10-16 UTC). Both public over HTTPS (see Public hostname). Host ports PROD `52202`, DEV `52203` (loopback; `pnpm vps tunnel` also reaches them) |
 | DEV status | Live at `https://dev-top-tier-hauling.nuxxion.com` (2026-10-16) |
 | Public hostname | PROD `https://top-tier-hauling.nuxxion.com` (2026-10-16 04:32 UTC, Let's Encrypt to 2027-01-14, via the GoDaddy wildcard). DEV `https://dev-top-tier-hauling.nuxxion.com` (2026-10-16 22:40 UTC, Let's Encrypt to 2027-01-14). DEV initial password changed by Scott on first sign-in; sign-in confirmed working |
 | Releases (2026-10-16 22:40 UTC) | DEV and PROD both `df1a5d3c2214@e1fdd8cbf362` (GHCR image, Designer UI cleanup 1–4). Upgraded by Scott in the Control Plane: DEV 22:37, PROD 22:40 (from `cbee2918bda0@6010e5b97402`). PROD backup `3ad5015b` taken 22:48 on the new release |
-| Website integration | Not built |
+| Releases (verified 2026-12-04) | PROD `6c9ca6d80065@f5e43fcd5f26`, schema `0008_sales_prospect_discovery_quality` (`/api/health`). DEV runs the same image. When this upgrade happened was not recorded |
+| Website integration | **Live since 2026-10-17** (first lead in PROD 2026-10-29). `toptierhauling.com` quote form → keyed lead intake → Lead in PROD, admin emailed. Details, field mapping and gaps: [[customers/Top-Tier-Hauling-Website-Integration]] |
 
-No slug, URL, credential, or environment name is recorded here because none has been created for Top Tier. Do not invent them.
+Hostnames and releases above are recorded facts. No credential or intake key belongs here.
 
 Strategic Insights remains the internal Sales dogfood user. Martial Arts Customer #1 sell-readiness is a different track ([[Martial-Arts-Customer-1-Sell-Readiness]]).
 
@@ -45,14 +48,16 @@ Strategic Insights remains the internal Sales dogfood user. Martial Arts Custome
 
 Top Tier Hauling is prepared to begin paying once their website contact/request form creates the required CRM record(s) and the resulting workflow is usable.
 
-Nuxxion has not earned this revenue. The commercial milestone is closed only when all four are true:
+**Update 2026-12-04:** Top Tier is already paying ($175 / month, two months paid). Payment started before the intake workflow was usable or accepted. Nuxxion now owes deliverables for money already received. Conditions 3 and 4 below are met; 1 and 2 are not.
+
+The original condition (2026-10-06): the commercial milestone is closed only when all four are true:
 
 1. The agreed workflow is operational.
 2. Top Tier accepts it.
 3. An invoice or subscription begins.
 4. Money is collected.
 
-No price, SLA, support hours, data-retention promise, or extra functionality is recorded. None was stated.
+Price: **$175 / month** for website hosting plus the Nuxxion integration (agreed by Armando; recorded 2026-12-04 from Scott). Not recorded: billing start date, invoice method, SLA, support hours, data-retention promise, or what extra functionality the price includes.
 
 **Customer health:** Onboarding
 
@@ -64,7 +69,7 @@ Satisfaction stays Unknown until Top Tier says they accept the workflow or other
 
 ## OPEN CUSTOMER WORKFLOW DECISION
 
-The CRM mapping is not decided.
+The CRM mapping was never recorded as a decision. **In practice (since 2026-10-17): website submission → Lead** through the keyed lead intake. Scott has not recorded whether that is the final choice.
 
 | Option | Meaning |
 |---|---|
@@ -103,14 +108,14 @@ Proof words: [[customers/_index#Proof labels]]. Every Top Tier gate below is **n
 | 7 | Backup artifact is verified | Lab-proven (S6 integrity check). Live-proven on Acme: nightly off-host job records the path only after `rclone check` (last OK `nuxxion-dr:20261015_023001`) | Not run |
 | 8 | Restore / copy-down proven on DEV | Lab-proven (PROD → DEV). DEV → PROD is forbidden | Not run for Top Tier |
 | 9 | Control Plane survives expected restart | Live-proven on Acme, 2026-10-08. Top Tier has no environment yet | Not accepted |
-| 10 | Website form submission reaches the intended CRM endpoint | Public intake is implemented and off by default. Top Tier’s site is not connected | Not built |
-| 11 | Correct CRM records are created | Blocked on the open mapping decision | Not accepted |
-| 12 | Submitted customer information is preserved | Implemented for the intake fields the product already stores | Not accepted |
-| 13 | Duplicate and retry behavior is understood | Repository-proven for intake idempotency and possible-duplicate notes | Not accepted for their form |
-| 14 | Failure behavior is understood and observable | Partial (disabled intake returns an error). No Top Tier observability note | Not accepted |
-| 15 | Top Tier staff can find the new inquiry | Leads list exists. No staff notification on submit | Not accepted |
-| 16 | Staff can perform the intended follow-up | Lead stages and Convert Lead exist. The intended path is undecided | Not accepted |
-| 17 | A complete test inquiry moves through the business process | — | Not run |
+| 10 | Website form submission reaches the intended CRM endpoint | Keyed lead intake (`/api/public/lead-intake`) | **Live-proven** 2026-12-04: Pi log 13 sent / 0 failed; 12 leads in PROD |
+| 11 | Correct CRM records are created | Lead + inquiry note, source Website / Organic | Leads created. Not accepted: mapping not recorded as decided |
+| 12 | Submitted customer information is preserved | Name, email, phone as fields; address, service, timeline, description only as note text; photos not sent | Not accepted |
+| 13 | Duplicate and retry behavior is understood | Documented: TTH sends no Idempotency-Key and the keyed path has no duplicate flag, so a resubmit creates a second Lead | Understood, not accepted |
+| 14 | Failure behavior is understood and observable | Documented in [[customers/Top-Tier-Hauling-Website-Integration]]. Email fallback on the Pi is not configured | Not accepted |
+| 15 | Top Tier staff can find the new inquiry | Leads list plus new-lead email (Resend) to the admin; 12 of 12 accepted by the provider | Not accepted: not confirmed that Top Tier reads them |
+| 16 | Staff can perform the intended follow-up | Lead stages, activities, Convert Lead, proposals exist | Not exercised: 0 activities on 12 leads (2026-12-04) |
+| 17 | A complete test inquiry moves through the business process | — | Not run. One real lead converted 2026-10-29; its opportunity is still in `decision` |
 | 18 | No customer-facing blocker remains at handoff | — | Not assessed |
 | 19 | Customer acceptance is explicitly recorded | — | Not recorded |
 
@@ -145,6 +150,10 @@ S7 is **Not started**; S8 is **In progress** (Successful once Top Tier staff sig
 | 2026-10-07 03:53 UTC | Off-host proof after reconnect. Top Tier not provisioned. | Acme DEV restore. Acme PROD nightly upload only | Close the off-host P0 | DEV backup `72f0069c-…` retrieved from Drive and restored. Nightly job OK `nuxxion-dr:20261007_035256` | Off-host P0 closed. Platform gate still not ready: upgrade, image rollback, and reboot remain | None. DEV test rows and files removed. PROD not restored | None | Separate authorization for upgrade/rollback, then an attended reboot | [[Nuxxion-Production-Acceptance]] |
 | 2026-10-07 04:35 UTC | Upgrade and rollback proof. Top Tier not provisioned. | Acme DEV first, then Acme PROD, then rollback to the previous image | Close the upgrade P0 | PROD returned to `sha256:64897047fdf3…` and backup `891a5131-…` | Upgrade P0 closed. Gate still not ready: attended reboot remains | PROD test upload removed. DEV test row removed. Both left on image A | None | Owner-attended reboot | [[Nuxxion-Production-Acceptance]] |
 | 2026-10-08 03:48 UTC | SSH-managed VPS reboot. Top Tier not provisioned. | Acme PROD and DEV on `nuxxion-vps-1` | Close the last production-acceptance P0 | New boot `7b41db47`. SSH returned. Health, digest A, and the PROD lead/upload survived | Hosting gate **READY FOR TOP TIER**. Intake and provisioning authorization remain open | None | None | A later authorization before any Top Tier environment is created | [[Nuxxion-Production-Acceptance]] |
+| 2026-10-17 | Lead intake key generated; Pi `TTH_Prod/.env` given `Nuxxion__BaseUrl` and the PROD key; `toptier_hauling` recreated 00:37 EDT; WebHosting `f56191d` makes Nuxxion the primary destination | Top Tier site (Pi) → PROD | Website intake | Pi log: first send 04:38 UTC (not found in PROD or DEV now) | Integration live | None recorded | None | — | [[customers/Top-Tier-Hauling-Website-Integration]] |
+| 2026-10-29 | First website lead in PROD; converted to an opportunity 28 min later | PROD | Website inquiry (real or test unknown) | PROD lead #1 | Opportunity still in `decision` on 2026-12-04 | Unknown | None | Ask whether it was a real job | — |
+| 2026-12-04 | Read-only status check: 13 sent / 0 failed on the Pi, 12 leads in PROD, 11 still `new`, 0 activities, at least 3 out of area, email fallback not configured | Pi + PROD (read-only) | Document the integration and find where we are | [[customers/Top-Tier-Hauling-Website-Integration#Where it stands (verified 2026-12-04 UTC, read-only)]] | Pipe works; leads are not worked | Leads waiting without follow-up | None | Discuss lead handling with Top Tier before adding traffic | [[customers/Top-Tier-Hauling-Website-Integration]] |
+| 2026-12-04 | Lead triage with Scott. #1 Scott's test; #2 Armando's own test (2026-11-03); #9 the only real customer inquiry (Syracuse, landscaping/roadbase, 2026-12-01); the other 9 are spam. Scott texted Armando about #9. Armando signed in to Nuxxion for the first time and recognized his test. The earlier new-lead email most likely went to his spam folder | PROD (read-only) | Find real leads | Lead-by-lead review of service, area and description | 1 real lead in about five weeks | Armando now knows about the real lead | Armando asked for spam filtering, a better-structured integration and a shorter home page | T1–T3 | [[#Committed to Top Tier (2026-12-04)]] |
 
 ---
 
@@ -154,7 +163,7 @@ Record requests, friction, praise, confusion, bugs, feature requests, and traini
 
 | Date | Kind | What they said | Response | Resolved by their standard |
 |---|---|---|---|---|
-| — | — | — | — | — |
+| — | 2026-12-04 | Request | Via Scott: wants spam filtered out, the website details laid out properly in Nuxxion instead of dumped into one note, and a shorter at-a-glance home page | Scott committed to T1–T3 ([[#Committed to Top Tier (2026-12-04)]]) | No |
 
 **Customer health:** Onboarding
 
@@ -171,6 +180,34 @@ For each row, say whether Top Tier needed it, and whether a later customer will 
 | Date | Category | Discovery | Top Tier only, or reusable? | Disposition |
 |---|---|---|---|---|
 | — | — | — | — | — |
+
+---
+
+## Committed to Top Tier (2026-12-04)
+
+Scott told Armando on 2026-12-04 that he will do these three things. Recording them here is not permission to start: each needs Scott to name the scope in chat or a work order ([[Work-Order-Protocol]]). Integration detail: [[customers/Top-Tier-Hauling-Website-Integration]].
+
+| # | Task | Why | Where the work lands | Status |
+|---|---|---|---|---|
+| T1 | **Sort website quote requests into three tiers (nothing dropped)** | 9 of 12 PROD leads were spam (sales pitches to Top Tier, out-of-state scams). The form has no spam protection | Top Tier site (`WebHosting/TopTierHauling`) and Sales lead intake / notification | Design decided 2026-12-04; not started. Not charged (Nuxxion) |
+| T2 | **Structure the site → Nuxxion integration** | Address, city, ZIP, service, timeline and description arrive as one block of text in a "Website inquiry" note. Staff need them as readable, separate details on the lead | Site `QuoteController` payload and Sales keyed lead intake (`publicLeadIntakeSchema`, `submitKeyedLead`) | Not started. Not charged (Nuxxion integration) |
+| T3 | **Shorten and update the website home page so it reads at a glance** | Armando wants the main page shorter and easier to scan | `WebHosting/TopTierHauling/index.html` (and `assets/css/styles.css`) | Not started. **Not charged: goodwill** (website work, normally hourly; Scott 2026-12-04) |
+
+**T1 design (decided by Scott 2026-12-04):** every submission is kept in Nuxxion. Nothing is dropped, on the site or in Nuxxion.
+
+| Tier | Meaning | Email to Armando |
+|---|---|---|
+| Spam | Obvious spam, or an offer of something Top Tier is not looking for (vendor pitches, AI receptionists, lead-gen services) | None. Kept in Nuxxion, out of the normal lead list |
+| Suspicious | Might be real, might not (for example out of area, vague, odd contact details) | One **daily digest** email listing that day's suspicious submissions, so he can review them if he wants |
+| Real lead | Looks like a genuine customer job | Immediate email, as today |
+
+**Classification (decided 2026-12-04): rules only for now.** Candidate rules: Top Tier service-area ZIP codes, phrases that mark an offer or pitch, blocked sender domains, repeat senders, bot traps (hidden field, too-fast submit). Each lead shows which rule placed it in its tier.
+
+**Roadmap, not committed:** rules plus an AI classifier (a small Claude model judges what the rules leave unclear and gives a one-line reason). Under $1 a month at current volume; needs an API key on the VPS and sends lead text to Anthropic.
+
+**Staff control (decided 2026-12-04):** Armando can move a submission between tiers himself, and can hide spam submissions. Hidden means out of sight, not deleted.
+
+**Where it runs (proposed by Claude, Scott did not object):** tiers, rules and the daily digest live in Nuxxion Sales, so the next customer gets them without site work. The site adds only bot-trap signals (hidden field, time to fill) and passes them along.
 
 ---
 
@@ -200,8 +237,9 @@ Out of scope until one of those phases needs it: Beauty, a Sales redesign, a gen
 ## Open decisions
 
 - Website submission → Lead, or Company + Contact + Opportunity.
-- How staff learn that an inquiry arrived. The product does not email them today.
-- Hostname and DNS for Top Tier. NEAR-07 is still open. `acme.nuxxion.com` is a recorded Acme name, not this customer’s hostname.
+- How staff learn that an inquiry arrived. **Decided 2026-12-04 (Scott): email for now, no SMS.** Since 2026-10-17 the admin's address (a Yahoo mailbox; `LEAD_NOTIFY_TO` unset) gets a Resend email per lead from `notifications@nuxxion.com`. At least one landed in spam. DNS checked 2026-12-04: Resend DKIM on `nuxxion.com` and a `send.nuxxion.com` return path, both aligned with DMARC `p=quarantine`; authentication looks right, so the likely causes are a new sending domain and spam-like lead bodies being forwarded.
+- **Ask Armando:** which inbox should lead alerts go to? Options: his Yahoo mailbox (the admin login, current) or `info@toptierhauling.com` (the site's email-fallback address). **Until he answers, keep Yahoo.** Also ask him to mark a Nuxxion alert "Not spam" and add `notifications@nuxxion.com` to his contacts.
+- Hostname and DNS for Top Tier: assigned 2026-10-16 (`top-tier-hauling.nuxxion.com`, `dev-top-tier-hauling.nuxxion.com`).
 - Legal and privacy groundwork before live customer data (DEF-06). Owner and legal. Not invented here.
 - Whether in-flight Martial Arts acquisition-funnel work continues. The freeze is on new unrelated features. This note does not discard that work.
 

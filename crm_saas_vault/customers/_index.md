@@ -26,7 +26,7 @@ Do not put credentials, secrets, or live sqlite excerpts in these notes.
 
 | Customer | Product | Commercial state | Note |
 |---|---|---|---|
-| Top Tier Hauling | Sales CRM | Committed. Revenue not collected. Pre-production. | [[customers/Top-Tier-Hauling]] |
+| Top Tier Hauling | Sales CRM | Paying $175 / month (two months paid by 2026-12-04). Onboarding; website leads live since 2026-10-17. | [[customers/Top-Tier-Hauling]], [[customers/Top-Tier-Hauling-Website-Integration]] |
 
 Strategic Insights is the internal Sales dogfood user, not a row here. Renzo is not a SaaS customer.
 

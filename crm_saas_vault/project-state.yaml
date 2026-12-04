@@ -108,8 +108,9 @@ notes:
   commercialization_freeze: unrelated_feature_development
   top_tier_hauling: committed_external_customer
   top_tier_hauling_product: sales
-  top_tier_hauling_revenue: not_collected
+  top_tier_hauling_revenue: collected  # $175/month website hosting + Nuxxion integration; two months paid as of 2026-12-04
   top_tier_hauling_status: pre_production_onboarding
+  top_tier_website_integration: "live since 2026-10-17; 12 PROD leads by 2026-12-04, 11 unworked; crm_saas_vault/customers/Top-Tier-Hauling-Website-Integration.md"
   top_tier_customer_record: crm_saas_vault/customers/Top-Tier-Hauling.md
   production_acceptance: ready_for_top_tier
   production_acceptance_date: 2026-10-08
@@ -187,7 +188,7 @@ notes:
   vps_deploy: "pnpm vps deploy [sha] -> deploy/hosting-node/deploy-control-plane.sh; origin/working only"
   vps_deploy_first_run: "2026-10-16 47159a0 -> cbee291 OK"
   provision_release_identity: "ghcr.io/koifish95/<product>:<commit> (or host-built <repo>:<commit>) pinned by digest, RELEASE_ID=<commit>@<12hex>"
-  top_tier_sales_envs: "PROD 52202 / DEV 52203 on ghcr.io/koifish95/crm-sales@sha256:f6558484484f, RELEASE_ID 4291ac1ab316@f6558484484f, schema 0006, new-lead email to the admin on; PROD https://top-tier-hauling.nuxxion.com, DEV https://dev-top-tier-hauling.nuxxion.com (certs to 2027-01-14); both initial passwords changed"
+  top_tier_sales_envs: "PROD 52202 / DEV 52203 on crm-sales image f5e43fcd5f26, RELEASE_ID 6c9ca6d80065@f5e43fcd5f26, schema 0008 (verified via /api/health 2026-12-04; upgrade date not recorded), new-lead email to the admin on; PROD https://top-tier-hauling.nuxxion.com, DEV https://dev-top-tier-hauling.nuxxion.com (certs to 2027-01-14); both initial passwords changed"
   strategic_insights_sales_envs: "PROD 52204 https://strategic-insights.nuxxion.com on crm-sales@sha256:bbad201505b1 (303132529387@bbad201505b1, schema 0007, upgraded 2026-10-18 by the owner after backup 5cc14b56, pinned to the DEV digest; prospect desk enabled, the 18 TX prospects back in awaiting_approval, no mailbox or postal address so nothing sends) / DEV 52205 https://dev-strategic-insights.nuxxion.com on crm-sales@sha256:bbad201505b1 (303132529387@bbad201505b1, schema 0007, approve-before-send + outreach-only mailbox reads); new-lead email on in both (dogfood: SIC sells Nuxxion)"
   public_hostnames: "S8 in progress: PUBLIC_BASE_DOMAIN=nuxxion.com wildcard; provisioning assigns {customer-slug}.nuxxion.com to PROD and dev-{customer-slug}.nuxxion.com to DEV + EDGE_AUTO_CERT Let's Encrypt; unknown names refused on 443 (ssl_reject_handshake)"
   ci_cd: "ci_checks_live + images pushed to ghcr.io/koifish95/<product>:<commit> on green pushes; provision/upgrade pull them, else build on host; deploy and PROD promotion manual"

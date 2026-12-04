@@ -48,7 +48,7 @@ Lockfile: [[project-state.yaml]].
 
 ## Commercial priority
 
-Top Tier Hauling is the immediate priority (2026-10-06). They are the first committed external paying customer and will use the Sales CRM. Payment has not started. Record: [[customers/Top-Tier-Hauling]]. Decision: [[SaaS-Decisions#2026-10-06 — Top Tier Hauling is the first committed external customer]].
+Top Tier Hauling is the immediate priority (2026-10-06). They are the first external paying customer, on the Sales CRM. They pay $175 / month for website hosting plus the Nuxxion integration; two months were paid by 2026-12-04, before the workflow was accepted. Record: [[customers/Top-Tier-Hauling]]. Website integration (verified 2026-12-04): the `toptierhauling.com` quote form has sent every request to Sales PROD since 2026-10-17; 12 leads, 11 still `new` with no activity; PROD runs `6c9ca6d80065@f5e43fcd5f26`, schema `0008` ([[customers/Top-Tier-Hauling-Website-Integration]]). Decision: [[SaaS-Decisions#2026-10-06 — Top Tier Hauling is the first committed external customer]].
 
 Work that is in scope until they are live and paying: their onboarding, defects that affect production reliability or recovery, capabilities their agreed workflow requires, and documentation that makes the next customer repeatable. Beauty, a Sales redesign, a generic CRM, and other speculative features wait.
 
