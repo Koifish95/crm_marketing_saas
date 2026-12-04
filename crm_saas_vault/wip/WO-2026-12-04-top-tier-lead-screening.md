@@ -210,3 +210,21 @@ Scott: let Armando switch to a work email, let Scott add himself to confirm deli
 - Checks: Sales tests 229/229 (new `tests/domain/lead-email-test.test.ts`). Lint and typecheck clean. Build complete.
 
 Not committed or deployed yet.
+
+**Recipients feature live on DEV (2026-12-04):** commit `1d498aef8`, CI run `47405145796` green. Control Plane `657fd908dd8e` → `1d498aef8789`. Top Tier DEV backup `709a25ac-05fd-4010-b40d-bb22af0e0804`, upgraded to `1d498aef8789@bd7366238320` (`pulled: true`), health ok. Both new API routes refuse requests without sign-in. DEV's recipient list is empty, so DEV still sends nothing until someone adds an address. PROD not touched.
+
+## Live on Top Tier PROD (2026-12-04, Scott: "Yes, do all of those, including moving the 9 old ones to spam")
+
+- Commit `934fe9d19` (digest description). CI run `47408357837` green. Control Plane `1d498aef8789` → `934fe9d19b89`.
+- DEV: backup `982b4f5f-8a01-408c-82fe-276c47451a3e`, upgraded to `934fe9d19b89@40712da29264`.
+- **PROD** (`6a652bed-3b01-45d8-b4d0-1512f54e8cc1`): backup `1051e369-d13b-4562-a010-957228a22bf3` (19:32 UTC), then upgraded from `6c9ca6d80065@f5e43fcd5f26` to `934fe9d19b89@40712da29264` (the same digest as DEV), schema `0010_sales_lead_screening`. Health ok on loopback and at `https://top-tier-hauling.nuxxion.com/api/health`.
+- PROD settings written directly in its database: service area ZIP `84`, state `UT`, digest 07:00 America/Denver, recipient list empty. So Real leads still go to the account admin address, Armando's.
+- Leads 3, 4, 5, 6, 7, 8, 10, 11 and 12 (the 9 reviewed as spam) moved to Spam, each with a note. Kept, not deleted. 1, 2 and 9 stay Real. Pending digest: 0.
+- The website's intake key still matches PROD: the fingerprints of PROD's `LEAD_INTAKE_KEY`, the Pi `.env` and the running `toptier_hauling` container agree. No test lead was sent to PROD.
+- Rollback, if ever needed: restore backup `1051e369…` together with the previous image `f5e43fcd5f26` (Release tab).
+
+Left for Scott:
+- Add Armando's address and his own to "Who gets lead emails", then Save and Test all. Once the list is non-empty, the admin fallback is no longer used.
+- Tell Armando what changed.
+
+Then close this work order: write the return, update `Current-State.md` and `project-state.yaml`, and archive it.
