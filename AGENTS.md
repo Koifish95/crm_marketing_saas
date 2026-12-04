@@ -2,6 +2,8 @@
 
 This repository is **`crm_marketing_saas`** (remote `crm_marketing_saas`, branch `working`). It is not `renzo-crm`. It is not the live Renzo gym app.
 
+Nuxxion is **bucket 1** in Scott's workspace: Top Tier Hauling pays for it (with its website), so Top Tier's environments must stay up. Workspace brief and map: `../AGENTS.md`, `../MAP.md`. Top Tier record and the committed deliverables T1–T3: `crm_saas_vault/customers/Top-Tier-Hauling.md`. Each of T1–T3 still needs Scott to name its scope before any code.
+
 Durable project knowledge lives in `crm_saas_vault/`. **The git vault is the only durable project-state system.** ChatGPT memory, ChatGPT Project sources, `wip/`, and dated handoffs are not the map.
 
 ## Read this first
@@ -57,7 +59,8 @@ Renzo notes at the vault root are **historical evidence** of the source implemen
 
 ## Hard stops
 
-- Do not touch `C:\Users\Scoy9\Projects\renzo_crm`, Koi-Pi, or `webhosting_renzo_*`.
+- Do not touch `C:\Users\Scoy9\Projects\renzo_crm` (parked) or `webhosting_renzo_*`.
+- Koi-Pi hosts Top Tier's website, which feeds Nuxxion. Read-only checks there are fine. Any change on the Pi follows `../WebHosting/AGENTS.md` and needs Scott's go-ahead.
 - Never `docker compose down -v`, never prune, never attach leftover `renzo-*` volumes.
 - Do not `git push --force` to `main` / `master`. Commit one repo at a time, only when asked.
 - Do not invent answers to `crm_saas_vault/Open-Questions.md` (Renzo) or `crm_saas_vault/SaaS-Open-Questions.md` (platform).
