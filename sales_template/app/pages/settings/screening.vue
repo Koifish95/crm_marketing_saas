@@ -290,6 +290,9 @@ async function save() {
         </div>
       </AppPanel>
       <AppPanel title="Daily Suspicious digest">
+        <p class="mb-4 text-sm text-muted">
+          Leads that might be real but have warning signs (for example an address outside the service area, scam-like wording, or a link) are not emailed one by one. Instead, once a day at the time below, one email lists every new Suspicious lead with the reason it was flagged, so you can review them in one place. No email is sent on days without Suspicious leads. Anything that turns out to be real can be moved to Real on the lead's page.
+        </p>
         <div class="grid gap-4 sm:grid-cols-2">
           <AppField label="Hour (0–23)">
             <input
