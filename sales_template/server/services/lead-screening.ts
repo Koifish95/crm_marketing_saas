@@ -43,6 +43,18 @@ export interface ScreeningInput {
   email?: string | null
   phone?: string | null
   message?: string | null
+  /** Sent as separate fields by newer forms; preferred over reading the address from the message. */
+  address?: string | null
+  zip?: string | null
+}
+
+/** The service address: the separate fields when sent, else the "Service address:" line of the message. */
+function serviceAddress(input: ScreeningInput, text: string) {
+  const fields = [input.address, input.zip].map(value => (value ?? '').trim()).filter(Boolean)
+  if (fields.length) {
+    return fields.join(' ')
+  }
+  return addressFromMessage(text)
 }
 
 export interface ScreeningResult {
@@ -176,7 +188,7 @@ export function screenLead(
   }
 
   const suspicious: string[] = []
-  const address = addressFromMessage(text)
+  const address = serviceAddress(input, text)
   if (address !== undefined) {
     if (!address || /^(n\/?a|none|-+|\.)$/i.test(address)) {
       suspicious.push('U1: no service address')

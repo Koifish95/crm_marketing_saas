@@ -380,7 +380,7 @@ export function submitKeyedLead(db: Database, input: {
   phone?: string | null
   message?: string | null
   source?: string | null
-}, requestKey?: string | null) {
+} & LeadJobDetails, requestKey?: string | null) {
   if (!requestKey) {
     return submitKeyedLeadUnserialized(db, input, requestKey)
   }
@@ -399,20 +399,47 @@ export function submitKeyedLead(db: Database, input: {
 
 const keyedLeadQueues = new Map<string, Promise<void>>()
 
+/** Optional job details a website form sends as separate fields. */
+export interface LeadJobDetails {
+  service?: string | null
+  address?: string | null
+  zip?: string | null
+  timeline?: string | null
+}
+
+/** The lead columns for the job details sent, or null when none were. */
+export function jobDetailsFrom(input: LeadJobDetails) {
+  const job = {
+    jobService: blankToNull(input.service),
+    jobAddress: blankToNull(input.address),
+    jobZip: blankToNull(input.zip),
+    jobTimeline: blankToNull(input.timeline),
+  }
+  return Object.values(job).some(value => value !== null) ? job : null
+}
+
+/** Payload parts for the idempotency hash. Job fields join only when sent, so older keys still match. */
+function fingerprintParts(input: Parameters<typeof submitKeyedLead>[1]) {
+  const parts = [input.name ?? '', input.email ?? '', input.phone ?? '', input.message ?? '', input.source ?? '']
+  return jobDetailsFrom(input)
+    ? [...parts, input.service ?? '', input.address ?? '', input.zip ?? '', input.timeline ?? '']
+    : parts
+}
+
 async function submitKeyedLeadUnserialized(db: Database, input: {
   name?: string | null
   email?: string | null
   phone?: string | null
   message?: string | null
   source?: string | null
-}, requestKey?: string | null) {
+} & LeadJobDetails, requestKey?: string | null) {
   let storedKey: string | null = null
   if (requestKey) {
     if (!IDEMPOTENCY_KEY_PATTERN.test(requestKey)) {
       throw new DomainError('That idempotency key is not valid.')
     }
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([input.name ?? '', input.email ?? '', input.phone ?? '', input.message ?? '', input.source ?? '']))
+      .update(JSON.stringify(fingerprintParts(input)))
       .digest('hex')
     const keyPrefix = `website:${requestKey}:`
     storedKey = `${keyPrefix}${fingerprint}`
@@ -434,6 +461,10 @@ async function submitKeyedLeadUnserialized(db: Database, input: {
     sourceId: organic.id,
     sourceDetail: blankToNull(input.source) ?? 'website',
   })
+  const job = jobDetailsFrom(input)
+  if (job) {
+    await db.update(salesLeads).set(job).where(eq(salesLeads.id, lead.id))
+  }
   const message = blankToNull(input.message)
   await db.insert(salesNotes).values({
     recordKind: 'lead',

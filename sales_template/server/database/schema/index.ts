@@ -134,6 +134,11 @@ export const salesLeads = sqliteTable('sales_leads', {
   screenedAt: integer('screened_at', { mode: 'timestamp_ms' }),
   /** When a rule-screened suspicious lead went out in the daily digest. */
   digestedAt: integer('digested_at', { mode: 'timestamp_ms' }),
+  /** Job details a website form sent as separate fields (all optional). */
+  jobService: text('job_service'),
+  jobAddress: text('job_address'),
+  jobZip: text('job_zip'),
+  jobTimeline: text('job_timeline'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
 }, table => [

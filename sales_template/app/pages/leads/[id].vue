@@ -37,6 +37,10 @@ type Lead = {
   screening: string
   screeningReasons: string | null
   screeningSetByUserId: number | null
+  jobService: string | null
+  jobAddress: string | null
+  jobZip: string | null
+  jobTimeline: string | null
 }
 type Company = { id: number, name: string }
 type Source = { id: number, name: string, code: string, active: boolean }
@@ -165,6 +169,12 @@ async function convert() {
 }
 
 const screeningReasons = computed(() => parseScreeningReasons(lead.value?.screeningReasons))
+const jobDetails = computed(() => [
+  ['Service', lead.value?.jobService],
+  ['Address', lead.value?.jobAddress],
+  ['ZIP', lead.value?.jobZip],
+  ['Timeline', lead.value?.jobTimeline],
+].filter((row): row is [string, string] => Boolean(row[1])))
 
 async function moveScreening(tier: LeadScreeningTier) {
   formError.value = ''
@@ -259,6 +269,25 @@ function companyName(accountId: number | null) {
       </NuxtLink>
       . Review only — nothing was auto-merged.
     </AppAlert>
+    <div
+      v-if="lead && jobDetails.length"
+      class="mb-4 rounded-lg border border-line p-4"
+    >
+      <p class="mb-2 text-sm font-medium">
+        Job details (from the website form)
+      </p>
+      <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+        <template
+          v-for="[label, value] in jobDetails"
+          :key="label"
+        >
+          <dt class="text-muted">
+            {{ label }}
+          </dt>
+          <dd>{{ value }}</dd>
+        </template>
+      </dl>
+    </div>
     <div
       v-if="lead"
       class="mb-4 space-y-2 rounded-lg border border-line p-4"

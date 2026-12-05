@@ -28,6 +28,20 @@ export interface NewLeadSummary {
   phone?: string | null
   message?: string | null
   source?: string | null
+  service?: string | null
+  address?: string | null
+  zip?: string | null
+  timeline?: string | null
+}
+
+/** "Label: value" lines for the job details that were sent. */
+function jobLines(job: { service?: string | null, address?: string | null, zip?: string | null, timeline?: string | null }) {
+  return [
+    ['Service', job.service],
+    ['Address', job.address],
+    ['ZIP', job.zip],
+    ['Timeline', job.timeline],
+  ].flatMap(([label, value]) => (oneLine(value) ? [`${label}: ${oneLine(value)}`] : []))
 }
 
 export interface LeadNotifyResult {
@@ -129,6 +143,7 @@ export function buildLeadEmail(lead: NewLeadSummary, config: LeadNotifyConfig) {
     `Email: ${email || '(none)'}`,
     `Phone: ${oneLine(lead.phone) || '(none)'}`,
     `Source: ${oneLine(lead.source) || 'website'}`,
+    ...jobLines(lead),
   ]
   const message = multiLine(lead.message)
   if (message) {
@@ -213,6 +228,10 @@ export interface DigestLead {
   email?: string | null
   phone?: string | null
   message?: string | null
+  service?: string | null
+  address?: string | null
+  zip?: string | null
+  timeline?: string | null
   reasons: string[]
 }
 
@@ -230,6 +249,7 @@ export function buildSuspiciousDigestEmail(leads: DigestLead[], config: LeadNoti
       `Name: ${oneLine(lead.name) || 'Someone'}`,
       `Email: ${oneLine(lead.email) || '(none)'}`,
       `Phone: ${oneLine(lead.phone) || '(none)'}`,
+      ...jobLines(lead),
       `Why suspicious: ${oneLine(lead.reasons.join('; '), 500) || '(not recorded)'}`,
     )
     const message = multiLine(lead.message).slice(0, 1_000)

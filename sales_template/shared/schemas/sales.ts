@@ -279,6 +279,11 @@ export const publicLeadIntakeSchema = z.object({
   phone: z.string().trim().max(80).optional(),
   message: z.string().trim().max(4000).optional(),
   source: z.string().trim().max(120).optional(),
+  /** Optional job details, sent as separate fields by a site's form. */
+  service: z.string().trim().max(120).optional(),
+  address: z.string().trim().max(300).optional(),
+  zip: z.string().trim().max(10).optional(),
+  timeline: z.string().trim().max(80).optional(),
 })
 
 export const patchPublicIntakeConfigSchema = z.object({

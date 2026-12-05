@@ -63,6 +63,14 @@ describe('lead email', () => {
     expect(mail.reply_to).toBe('pat@example.com')
   })
 
+  it('lists the job details that were sent, and only those', () => {
+    const mail = buildLeadEmail({ id: 7, name: 'Short Form', phone: '801-555-0110', zip: '84037', service: 'Excavation', timeline: '' }, config)
+    expect(mail.text).toContain('Service: Excavation')
+    expect(mail.text).toContain('ZIP: 84037')
+    expect(mail.text).not.toContain('Timeline:')
+    expect(mail.text).not.toContain('Address:')
+  })
+
   it('keeps CR and LF out of the subject and single-line fields', () => {
     const mail = buildLeadEmail({ id: 1, name: 'Eve\r\nBcc: x@example.com', email: 'bad\r\n@x', phone: '1\n2' }, config)
     expect(mail.subject).not.toMatch(/[\r\n]/)

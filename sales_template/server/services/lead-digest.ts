@@ -91,6 +91,10 @@ export async function runSuspiciousDigest(db: Database, options: {
       email: lead.email,
       phone: lead.phone,
       message: messages.get(lead.id) ?? null,
+      service: lead.jobService,
+      address: lead.jobAddress,
+      zip: lead.jobZip,
+      timeline: lead.jobTimeline,
       reasons: parseScreeningReasons(lead.screeningReasons),
     })), config)
     const result = await sendNotifyEmail(email, `suspicious digest (${leads.length})`, config, { fetchImpl: options.fetchImpl })

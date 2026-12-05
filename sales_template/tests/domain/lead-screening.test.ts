@@ -179,6 +179,21 @@ describe('lead screening with the database', () => {
     expect((await listLeads(dbHandle.db, { screening: 'all' })).length).toBeGreaterThanOrEqual(3)
   })
 
+  it('stores job details sent as fields and screens by the real ZIP', async () => {
+    const inside = await send({ name: 'Short Form', phone: '801-555-0110', zip: '84037', service: 'Excavation', timeline: 'ASAP', message: 'Dig out a small backyard area for a patio.' })
+    const row = await lead(inside)
+    expect(row).toMatchObject({ jobZip: '84037', jobService: 'Excavation', jobTimeline: 'ASAP', jobAddress: null, screening: 'real' })
+
+    const outside = await send({ name: 'Far Form', phone: '415-555-0111', zip: '94110', message: 'Need some concrete work done.' })
+    expect((await lead(outside)).screening).toBe('suspicious')
+    expect((await lead(outside)).screeningReasons).toContain('outside the service area (94110)')
+
+    // The older single-message format still works, read from the "Service address:" line.
+    const legacy = await send({ name: 'Old Form', phone: '801-555-0112', message: CASES[8]!.message })
+    expect((await lead(legacy)).jobZip).toBeNull()
+    expect((await lead(legacy)).screening).toBe('real')
+  })
+
   it('sends a repeat sender to spam, by email or phone', async () => {
     const first = await send({ name: 'Seller', email: 'Seller@Example.com', phone: '(555) 555-0199', message: CASES[3]!.message })
     expect((await lead(first)).screening).toBe('spam')
