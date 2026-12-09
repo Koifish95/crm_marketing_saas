@@ -2,7 +2,7 @@
 type: decision
 status: current
 area: process
-updated: 2026-10-14
+updated: 2026-12-08
 tags:
   - adr
   - saas
@@ -24,6 +24,19 @@ Decision: what we chose
 ```
 
 ---
+
+## 2026-12-08 — Working price for website + Sales CRM
+
+Status: working decision (Scott in chat 2026-12-08: "we'll go with that for now")
+
+Context: outreach needs a price. Direction chosen the same day: sell Nuxxion Sales with a website to local service businesses (hauling, excavation, landscaping, cleaning, contractors), the package Top Tier Hauling already pays for. Top Tier pays $175 / month. L1 and L2 in [[Customer-1-Commercial]] were blocked.
+
+Decision:
+
+- **$1,000 setup** and **$199 / month** for website + Nuxxion Sales.
+- **Founding price $175 / month** for Top Tier and the first few new customers.
+- Pitch on value: one extra job a month pays for it.
+- Open: CRM-only package price, and the hours included each month.
 
 ---
 

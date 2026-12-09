@@ -2,7 +2,7 @@
 type: note
 status: current
 area: saas
-updated: 2026-09-18
+updated: 2026-12-08
 aliases:
   - Customer 1 commercial
 tags:
@@ -14,12 +14,21 @@ tags:
 
 Repository support only. **Do not treat this as legal approval or a sold contract.**
 
+## Decided (Scott, 2026-12-08, "for now")
+
+Working prices for the **website + Nuxxion Sales** package sold to local service businesses. Decision: [[SaaS-Decisions#2026-12-08 — Working price for website + Sales CRM]].
+
+| ID | Item | Price |
+|---|---|---|
+| L1 | Monthly price | **$199 / month**. Founding customers: **$175 / month** (Top Tier Hauling's current price; also offered to the first few new customers) |
+| L2 | Setup fee | **$1,000** (site build, pages, quote form, Nuxxion setup, one round of changes) |
+
+Not yet decided: a CRM-only package for a business that keeps its own website (suggested, not approved: $300 setup, about $99 / month), and what the monthly price includes in Scott's hours.
+
 ## BLOCKED pending Scott/SIC
 
 | ID | Item |
 |---|---|
-| L1 | Monthly price |
-| L2 | Provisioning/setup fee |
 | L4 final | Customer agreement / terms acceptance |
 | L6 policy | Retention/deletion **policy** (technical procedure exists) |
 | L10 contractual | Included support commitments beyond the operational runbook |
