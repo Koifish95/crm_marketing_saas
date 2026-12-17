@@ -1,6 +1,6 @@
 ---
 type: work-order
-status: active
+status: done
 id: WO-2026-12-04-top-tier-lead-screening
 milestone: none
 decision_refs:
@@ -228,3 +228,7 @@ Left for Scott:
 - Tell Armando what changed.
 
 Then close this work order: write the return, update `Current-State.md` and `project-state.yaml`, and archive it.
+
+## Closed (2026-12-10)
+
+Closed with Scott's OK. Return: [[wip/archive/WO-2026-12-04-top-tier-lead-screening-return]].
