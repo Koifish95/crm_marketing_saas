@@ -39,7 +39,7 @@ export async function pauseProspect(db: Database, id: number) {
     throw new DomainError('Prospect not found.', 404)
   }
   if (prospect.status === 'promoted' || prospect.status === 'do_not_contact') {
-    throw new DomainError('This academy is no longer in the sending queue.')
+    throw new DomainError('This business is no longer in the sending queue.')
   }
   await db.update(salesProspects).set({
     outreachStatus: 'paused',
@@ -165,7 +165,7 @@ function renderTouch(config: ProspectDeskConfig, row: typeof salesProspects.$inf
     return null
   }
   const values = {
-    academy: row.name,
+    business: row.name,
     city: row.city ?? '',
     address: config.postalAddress,
     unsubscribe: config.unsubscribeLine,
@@ -367,7 +367,7 @@ export async function prospectDeskSummary(db: Database, nowMs = utcNowMs()) {
 export function firstEmailPreview(config: ProspectDeskConfig, row: { name: string, city: string | null }) {
   const template = config.templates[0]
   const values = {
-    academy: row.name,
+    business: row.name,
     city: row.city ?? '',
     address: config.postalAddress,
     unsubscribe: config.unsubscribeLine,

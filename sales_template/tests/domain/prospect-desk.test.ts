@@ -73,7 +73,7 @@ function academy(name: string, host: string) {
 }
 
 describe('prospect desk rules', () => {
-  it('rejects thin rows, social sites, and Utah', () => {
+  it('rejects thin rows and social sites, and accepts Utah', () => {
     expect(qualificationFailure({
       name: 'Columbus Dojo',
       city: 'Columbus',
@@ -87,7 +87,7 @@ describe('prospect desk rules', () => {
       state: 'UT',
       website: 'https://columbus-dojo.example',
       email: 'info@columbus-dojo.example',
-    })).toBe('excluded_state')
+    })).toBeNull()
     expect(qualificationFailure({
       name: 'Columbus Dojo',
       city: 'Columbus',
@@ -120,7 +120,7 @@ describe('prospect desk rules', () => {
 })
 
 describe('prospect desk queue', () => {
-  it('stores a qualified academy and does not store Utah or a directory page', async () => {
+  it('stores qualified businesses, Utah included, and not a directory page', async () => {
     dbHandle = await openTestDatabase()
     const result = await storeQualifiedProspects(dbHandle.db, [
       academy('Columbus Dojo', 'columbus-dojo.example'),
@@ -136,10 +136,10 @@ describe('prospect desk queue', () => {
         email: 'info@social-dojo.example',
       },
     ])
-    expect(result).toEqual({ stored: 1, rejected: 2 })
+    expect(result).toEqual({ stored: 2, rejected: 1 })
     const rows = await dbHandle.db.select().from(salesProspects)
-    expect(rows.map(row => row.name)).toEqual(['Columbus Dojo'])
-    expect(rows[0]?.outreachStatus).toBe('awaiting_approval')
+    expect(rows.map(row => row.name)).toEqual(['Columbus Dojo', 'Lehi Dojo'])
+    expect(rows.every(row => row.outreachStatus === 'awaiting_approval')).toBe(true)
   })
 
   it('does not return the mailbox password', async () => {
@@ -296,7 +296,7 @@ describe('prospect desk owner approval', () => {
     await createManualProspect(dbHandle.db, academy('Preview Dojo', 'preview-dojo.example'))
     const items = await listDeskProspects(dbHandle.db, 'awaiting_approval')
     expect(items).toHaveLength(1)
-    expect(items[0]?.firstEmail?.subject).toBe('A note for Preview Dojo')
+    expect(items[0]?.firstEmail?.subject).toBe('Quote requests at Preview Dojo')
     expect(items[0]?.firstEmail?.body).toContain('Preview Dojo in Columbus')
     expect(items[0]?.firstEmail?.body).not.toContain('{{')
   })

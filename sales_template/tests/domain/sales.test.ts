@@ -18,7 +18,7 @@ import {
   updateLead,
   updateOpportunity,
 } from '../../server/services/sales'
-import { listOffers } from '../../server/services/commercial'
+import { listOffers, updateOffer } from '../../server/services/commercial'
 import { salesLeads, users } from '../../server/database/schema'
 import { openTestDatabase } from '../helpers/db'
 import { activityQueueBucket } from '../../shared/utils/queue'
@@ -51,8 +51,18 @@ describe('Sales domain', () => {
     const [admin] = await dbHandle.db.select().from(users)
     expect(companies).toHaveLength(0)
     expect(leads).toHaveLength(0)
-    expect(offers.map(row => row.name).sort()).toEqual(['Martial Arts CRM', 'Provisioning / Setup'])
+    expect(offers.map(row => row.name).sort()).toEqual(['Monthly plan', 'Setup'])
     expect(admin?.email).toBe('admin@local')
+  })
+
+  it('keeps a renamed starter offer renamed instead of seeding a copy', async () => {
+    dbHandle = await openTestDatabase({ appEnv: 'production' })
+    const [first, second] = await listOffers(dbHandle.db)
+    await updateOffer(dbHandle.db, first!.id, { name: 'Website + Sales CRM' })
+    await updateOffer(dbHandle.db, second!.id, { name: 'Nuxxion setup', active: false })
+    const after = await listOffers(dbHandle.db)
+    expect(after).toHaveLength(2)
+    expect(after.map(row => row.name).sort()).toEqual(['Nuxxion setup', 'Website + Sales CRM'])
   })
 
   it('rejects a Lead without phone, email, or reachability note', async () => {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { prospectCategoryLabel } from '#shared/utils/prospect-categories'
+
 definePageMeta({
   layout: 'internal',
   middleware: ['auth', 'sales', 'prospect-desk'],
@@ -54,6 +56,7 @@ type Desk = {
   run: Run | null
   config: {
     practiceStates: string[]
+    targetCategories: string[]
   }
 }
 
@@ -79,7 +82,7 @@ let pollTimer: ReturnType<typeof setInterval> | undefined
 
 watch(data, (value) => {
   if (!state.value && value?.config.practiceStates[0]) {
-    state.value = value.config.practiceStates[0]
+    state.value = value.config.practiceStates.includes('UT') ? 'UT' : value.config.practiceStates[0]
   }
   if (value?.run && !run.value) {
     run.value = value.run
@@ -96,32 +99,32 @@ const emptyCopy = computed(() => {
   if (view.value === 'all') {
     return {
       title: 'No prospects match',
-      description: 'Run discovery for a practice state, or clear the filters.',
+      description: 'Find or import businesses, or clear the filters.',
     }
   }
   if (view.value === 'awaiting_approval') {
     return {
       title: 'Nothing is waiting for your OK',
-      description: 'Run discovery for a practice state. New academies wait here until you approve them.',
+      description: 'Find or import businesses. New ones wait here until you approve them.',
     }
   }
   if (view.value === 'ready') {
     return {
-      title: 'No approved academies are waiting',
-      description: 'Approve academies from Awaiting your OK. Approved academies wait here for the send window.',
+      title: 'No approved businesses are waiting',
+      description: 'Approve businesses from Awaiting your OK. Approved ones wait here for the send window.',
     }
   }
   if (view.value === 'sending') {
     return {
       title: 'Nothing is in the sequence',
-      description: 'Qualified academies move here when a send window and the daily cap allow a message.',
+      description: 'Approved businesses move here when a send window and the daily cap allow a message.',
     }
   }
   const waiting = data.value?.awaitingApproval ?? 0
   return {
     title: 'Nothing needs you',
     description: waiting > 0
-      ? `${waiting} ${waiting === 1 ? 'academy is' : 'academies are'} waiting for your OK. Open that list to review them. Quiet follow-ups stay in Sending.`
+      ? `${waiting} ${waiting === 1 ? 'business is' : 'businesses are'} waiting for your OK. Open that list to review them. Quiet follow-ups stay in Sending.`
       : 'Replies and the sender pause show up here. Quiet follow-ups stay in Sending.',
   }
 })
@@ -216,7 +219,7 @@ async function approve(ids: number[]) {
       method: 'POST',
       body: { ids },
     })
-    notice.value = `Approved ${result.approved.length} ${result.approved.length === 1 ? 'academy' : 'academies'}. All three touches are cleared to send.`
+    notice.value = `Approved ${result.approved.length} ${result.approved.length === 1 ? 'business' : 'businesses'}. All three touches are cleared to send.`
     confirmingBulk.value = false
     confirmingId.value = null
     await refresh()
@@ -269,9 +272,15 @@ onBeforeUnmount(() => {
     <div class="space-y-3">
       <AppPageHeader
         title="Prospects"
-        description="Academies are stored here before anyone is emailed. Nothing sends until you approve it, and the daily cap limits what goes out."
+        description="Businesses are stored here before anyone is emailed. Nothing sends until you approve it, and the daily cap limits what goes out."
       >
         <template #actions>
+          <NuxtLink
+            class="btn btn-primary"
+            to="/prospects/import"
+          >
+            Add or import
+          </NuxtLink>
           <NuxtLink
             class="btn btn-secondary"
             to="/settings/prospects"
@@ -311,7 +320,7 @@ onBeforeUnmount(() => {
         Connect the mailbox and add the postal address before anything sends.
       </AppAlert>
       <AppAlert v-else-if="data?.capReached">
-        Today's cap of {{ data.sendingCap }} is reached. Approved academies stay in the backlog.
+        Today's cap of {{ data.sendingCap }} is reached. Approved businesses stay in the backlog.
       </AppAlert>
       <AppAlert v-else-if="data?.blockReason && data.blockReason !== 'Outside the weekday send window.'">
         {{ data.blockReason }}
@@ -384,12 +393,12 @@ onBeforeUnmount(() => {
         </p>
       </button>
     </div>
-    <AppPanel title="Discovery">
+    <AppPanel title="Find businesses on the map">
       <form
         class="grid gap-4 sm:grid-cols-2"
         @submit.prevent="discover"
       >
-        <AppField label="Practice state">
+        <AppField label="State">
           <select
             v-model="state"
             class="control"
@@ -408,15 +417,19 @@ onBeforeUnmount(() => {
             type="submit"
             :loading="starting"
           >
-            Run discovery
+            Find businesses
           </AppButton>
         </div>
       </form>
+      <p class="mt-3 text-sm text-muted">
+        Searches OpenStreetMap for: {{ (data?.config.targetCategories ?? []).map(prospectCategoryLabel).join(', ') }}.
+        Change the list in Desk settings. Coverage is thin for home-based trades; import a list for those.
+      </p>
       <p
         v-if="run"
         class="mt-3 text-sm text-muted"
       >
-        {{ run.stateCode }} · {{ run.status }}
+        {{ run.stateCode === 'IMPORT' ? 'Import' : run.stateCode }} · {{ run.status }}
         · stored {{ run.storedCount }}
         · rejected {{ run.rejectedCount }}
         <span v-if="run.detail">
@@ -482,7 +495,7 @@ onBeforeUnmount(() => {
       v-if="confirmingBulk && data"
       tone="warning"
     >
-      Approve {{ data.items.length }} {{ data.items.length === 1 ? 'academy' : 'academies' }}? Each one gets all three touches without asking again.
+      Approve {{ data.items.length }} {{ data.items.length === 1 ? 'business' : 'businesses' }}? Each one gets all three touches without asking again.
       <AppButton
         class="ml-3"
         type="button"

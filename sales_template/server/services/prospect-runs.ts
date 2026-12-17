@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { and, desc, eq } from 'drizzle-orm'
 import { DomainError } from '@crm/core/server/services/errors'
 import type { Database } from '../database'
 import { salesProspectLookups, salesProspectObservations, salesProspectRuns, salesProspects } from '../database/schema'
 import { qualificationFailure } from '../../shared/utils/prospect-desk'
-import { normalizeState } from '../../shared/utils/prospect'
+import { locationIdentityKey, normalizeEmailAddress, normalizeState, registrableDomain } from '../../shared/utils/prospect'
+import { isProspectCategoryId, prospectCategoryLabel } from '../../shared/utils/prospect-categories'
+import { MAX_IMPORT_ROWS, type ProspectImportRow } from '../../shared/utils/prospect-import'
 import { utcNowMs } from '../../shared/utils/time'
 import { overpassQueryForState, prospectsFromOverpassDocument, type OverpassElement } from './prospect-discovery'
-import { chooseSiteEmail, extractPublicContacts, pageMentionsAcademy, robotsAllowsHomepage } from './prospect-enrichment'
+import { chooseSiteEmail, extractPublicContacts, pageMentionsBusiness, robotsAllowsHomepage } from './prospect-enrichment'
 import { readProspectDeskConfig } from './prospect-desk-settings'
 import { applyLookupToProspect, ingestProspect, requalifyStoredProspects, type ProspectIngestInput } from './prospects'
 
@@ -72,7 +75,7 @@ async function lookUpHomepage(input: ProspectIngestInput, fetchImpl: typeof fetc
       return lookupOutcome('failed')
     }
     const html = await pageResponse.text()
-    if (!pageMentionsAcademy(html, input.name)) {
+    if (!pageMentionsBusiness(html, input.name)) {
       return lookupOutcome('name_not_on_page')
     }
     const contacts = extractPublicContacts(html, input.name)
@@ -116,31 +119,59 @@ function needsLookup(input: Parameters<typeof qualificationFailure>[0]) {
   return Boolean(failure && LOOKUP_REASONS.includes(failure) && homepageKey(input.website))
 }
 
+export function discoveryQueryLabel(stateCode: string, categories?: string[]) {
+  return categories
+    ? `US-${stateCode} openstreetmap ${categories.join(',')}`
+    : `US-${stateCode} openstreetmap martial arts`
+}
+
 export async function ingestDiscoveryElements(
   db: Database,
   stateCode: string,
   elements: OverpassElement[],
   fetchImpl: typeof fetch = fetch,
+  categories?: string[],
 ) {
   const parsed = prospectsFromOverpassDocument({ elements }, {
-    query: `US-${stateCode} openstreetmap martial arts`,
+    query: discoveryQueryLabel(stateCode, categories),
     defaultState: stateCode,
+    categories,
   })
+  const result = await ingestCandidates(db, parsed.prospects, fetchImpl)
+  return { ...result, rejected: result.rejected + parsed.skipped.length }
+}
+
+// Stores candidates from any source: dedupes, looks up homepages for an email (capped per
+// run, robots.txt respected), and lets each one qualify or be kept with a reason.
+export async function ingestCandidates(
+  db: Database,
+  candidates: ProspectIngestInput[],
+  fetchImpl: typeof fetch = fetch,
+) {
   const lookups = new Map((await db.select().from(salesProspectLookups)).map(row => [row.homepageUrl, row]))
-  const sites = new Set(parsed.prospects.filter(needsLookup).map(prospect => homepageKey(prospect.website)!))
+  const sites = new Set(candidates.filter(needsLookup).map(prospect => homepageKey(prospect.website)!))
   let stored = 0
-  let rejected = parsed.skipped.length
+  let rejected = 0
+  let known = 0
+  let updated = 0
   let fetches = 0
-  for (const prospect of parsed.prospects) {
-    const [known] = await db.select({ prospectId: salesProspectObservations.prospectId }).from(salesProspectObservations).where(and(
+  for (const prospect of candidates) {
+    const [seen] = await db.select({ prospectId: salesProspectObservations.prospectId }).from(salesProspectObservations).where(and(
       eq(salesProspectObservations.source, prospect.source),
       eq(salesProspectObservations.externalId, prospect.externalId),
     )).limit(1)
     // An already stored candidate only needs work when its homepage was never looked up.
-    const [current] = known
-      ? await db.select().from(salesProspects).where(eq(salesProspects.id, known.prospectId)).limit(1)
+    const [current] = seen
+      ? await db.select().from(salesProspects).where(eq(salesProspects.id, seen.prospectId)).limit(1)
       : []
-    if (known && !(current && current.outreachStatus === 'rejected' && needsLookup(current))) {
+    // Imported again with an address typed in: give a stored, unsent row that had none its email.
+    if (seen && current && prospect.emailEvidence === 'manual' && prospect.email && !current.email && current.outreachStatus === 'rejected') {
+      await applyLookupToProspect(db, seen.prospectId, prospect)
+      updated += 1
+      continue
+    }
+    if (seen && !(current && current.outreachStatus === 'rejected' && needsLookup(current))) {
+      known += 1
       continue
     }
     let candidate = prospect
@@ -148,7 +179,8 @@ export async function ingestDiscoveryElements(
     if (needsLookup(subject)) {
       const key = homepageKey(subject.website)!
       let outcome: LookupOutcome | undefined = lookups.get(key)
-      if (known && outcome) {
+      if (seen && outcome) {
+        known += 1
         continue
       }
       if (!outcome && fetches < LOOKUPS_PER_RUN) {
@@ -167,9 +199,12 @@ export async function ingestDiscoveryElements(
         candidate = applyLookup(candidate, outcome)
       }
     }
-    if (known) {
+    if (seen) {
       if (candidate !== prospect) {
-        await applyLookupToProspect(db, known.prospectId, candidate)
+        await applyLookupToProspect(db, seen.prospectId, candidate)
+        updated += 1
+      } else {
+        known += 1
       }
       continue
     }
@@ -180,16 +215,138 @@ export async function ingestDiscoveryElements(
       } else {
         stored += 1
       }
+    } else {
+      known += 1
     }
   }
   const looked = [...sites].filter(key => lookups.has(key)).length
   return {
     stored,
     rejected,
+    known,
+    updated,
     lookedUp: looked,
     sites: sites.size,
     detail: looked < sites.size ? `Looked up ${looked} of ${sites.size} sites; run again to continue` : 'All sites looked up',
   }
+}
+
+// A run row whose state code is IMPORT is a pasted list, not an OpenStreetMap search.
+export const IMPORT_RUN_STATE = 'IMPORT'
+
+function blank(value: string | undefined) {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : null
+}
+
+export function importRowToCandidate(row: ProspectImportRow, defaultState?: string | null): ProspectIngestInput | null {
+  const name = row.name?.trim()
+  if (!name) {
+    return null
+  }
+  const state = normalizeState(row.state) ?? normalizeState(defaultState) ?? blank(row.state)
+  const city = blank(row.city)
+  const website = blank(row.website)
+  const email = normalizeEmailAddress(row.email)
+  const category = blank(row.category)
+  // The same business imported twice is one observation: keyed by its domain, else name + place.
+  const key = registrableDomain(website) ?? locationIdentityKey(name, city, state) ?? email
+  return {
+    name,
+    website,
+    city,
+    state,
+    email,
+    phone: blank(row.phone),
+    discipline: category ? (isProspectCategoryId(category) ? prospectCategoryLabel(category) : category) : null,
+    notes: blank(row.notes),
+    emailEvidence: email ? 'manual' : null,
+    lane: 'local',
+    source: 'import',
+    externalId: `import:${key ?? randomUUID()}`,
+    query: 'import',
+  }
+}
+
+export async function startProspectImport(
+  db: Database,
+  rows: ProspectImportRow[],
+  options: { defaultState?: string | null, fetchImpl?: typeof fetch } = {},
+) {
+  const config = await readProspectDeskConfig(db)
+  if (!config.enabled) {
+    throw new DomainError('Prospect desk is off.', 404)
+  }
+  const candidates = rows.slice(0, MAX_IMPORT_ROWS)
+    .map(row => importRowToCandidate(row, options.defaultState))
+    .filter((row): row is ProspectIngestInput => Boolean(row))
+  if (!candidates.length) {
+    throw new DomainError('There is no business to import.')
+  }
+  const busy = await runningRun(db)
+  if (busy) {
+    throw new DomainError('Another discovery or import is still running. Try again when it finishes.')
+  }
+  const [run] = await db.insert(salesProspectRuns).values({
+    stateCode: IMPORT_RUN_STATE,
+    status: 'running',
+    storedCount: 0,
+    rejectedCount: 0,
+    startedAt: stamp(),
+  }).returning()
+  if (!run) {
+    throw new DomainError('The import could not start.')
+  }
+  const task = executeImport(db, run.id, candidates, options.fetchImpl ?? fetch)
+  runningTasks.add(task)
+  void task.finally(() => runningTasks.delete(task))
+  return { run, task }
+}
+
+async function executeImport(db: Database, runId: number, candidates: ProspectIngestInput[], fetchImpl: typeof fetch) {
+  try {
+    const result = await ingestCandidates(db, candidates, fetchImpl)
+    const parts = [`${candidates.length} in the list`]
+    if (result.known) {
+      parts.push(`${result.known} already known`)
+    }
+    if (result.updated) {
+      parts.push(`${result.updated} updated`)
+    }
+    if (result.sites) {
+      parts.push(result.detail)
+    }
+    await db.update(salesProspectRuns).set({
+      status: 'done',
+      storedCount: result.stored,
+      rejectedCount: result.rejected,
+      detail: parts.join('; '),
+      finishedAt: stamp(),
+    }).where(eq(salesProspectRuns.id, runId))
+  } catch (error) {
+    await db.update(salesProspectRuns).set({
+      status: 'failed',
+      error: error instanceof Error ? error.message : 'Import failed.',
+      finishedAt: stamp(),
+    }).where(eq(salesProspectRuns.id, runId))
+  }
+}
+
+// A run younger than 15 minutes still counts as running; an older one is marked failed.
+async function runningRun(db: Database) {
+  const runs = await db.select().from(salesProspectRuns).where(eq(salesProspectRuns.status, 'running'))
+  const current = runs.find(run => utcNowMs() - run.startedAt.getTime() < 15 * 60_000)
+  if (current) {
+    return current
+  }
+  for (const stale of runs) {
+    await db.update(salesProspectRuns).set({
+      status: 'failed',
+      error: 'The previous run did not finish.',
+      finishedAt: stamp(),
+    }).where(eq(salesProspectRuns.id, stale.id))
+  }
+  return null
 }
 
 export async function fetchOverpass(query: string, options: {
@@ -254,17 +411,9 @@ export async function startProspectDiscovery(db: Database, stateCode: string) {
   if (!state || !config.practiceStates.includes(state)) {
     throw new DomainError('That state is outside the practice list.')
   }
-  const runs = await db.select().from(salesProspectRuns).where(eq(salesProspectRuns.status, 'running'))
-  const current = runs.find(run => utcNowMs() - run.startedAt.getTime() < 15 * 60_000)
+  const current = await runningRun(db)
   if (current) {
     return current
-  }
-  for (const stale of runs) {
-    await db.update(salesProspectRuns).set({
-      status: 'failed',
-      error: 'The previous discovery run did not finish.',
-      finishedAt: stamp(),
-    }).where(eq(salesProspectRuns.id, stale.id))
   }
   const startedAt = stamp()
   const [run] = await db.insert(salesProspectRuns).values({
@@ -277,17 +426,17 @@ export async function startProspectDiscovery(db: Database, stateCode: string) {
   if (!run) {
     throw new DomainError('Discovery could not start.')
   }
-  const task = executeDiscovery(db, run.id, state)
+  const task = executeDiscovery(db, run.id, state, config.targetCategories)
   runningTasks.add(task)
   void task.finally(() => runningTasks.delete(task))
   return run
 }
 
-async function executeDiscovery(db: Database, runId: number, state: string) {
+async function executeDiscovery(db: Database, runId: number, state: string, categories: string[]) {
   try {
     await requalifyStoredProspects(db)
-    const elements = await fetchOverpass(overpassQueryForState(state))
-    const result = await ingestDiscoveryElements(db, state, elements)
+    const elements = await fetchOverpass(overpassQueryForState(state, categories))
+    const result = await ingestDiscoveryElements(db, state, elements, fetch, categories)
     await db.update(salesProspectRuns).set({
       status: 'done',
       storedCount: result.stored,

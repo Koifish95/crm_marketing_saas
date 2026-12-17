@@ -29,8 +29,9 @@ import {
   type ProspectPriority,
   type ProspectStatus,
 } from '../../shared/utils/prospect'
-import { isExcludedOutreachState, qualificationFailure } from '../../shared/utils/prospect-desk'
+import { qualificationFailure } from '../../shared/utils/prospect-desk'
 import { utcNowMs } from '../../shared/utils/time'
+import { readProspectDeskConfig } from './prospect-desk-settings'
 
 const COLD_OUTREACH_CODE = 'cold_outreach'
 
@@ -185,13 +186,11 @@ async function syncOutreachReadiness(db: Database, id: number) {
   if (!['none', 'awaiting_approval', 'ready', 'rejected'].includes(current.outreachStatus)) {
     return current
   }
-  const excluded = isExcludedOutreachState(current.state)
   let failure: string | null = qualificationFailure(current)
   if (failure === 'missing_email' && current.rejectionReason?.startsWith('lookup_')) {
     failure = current.rejectionReason
   }
   await db.update(salesProspects).set({
-    lane: excluded ? 'local' : 'national',
     // A newly qualifying prospect waits for the owner. Only approveProspects sets ready.
     outreachStatus: failure ? 'rejected' : (current.outreachStatus === 'ready' ? 'ready' : 'awaiting_approval'),
     rejectionReason: failure,
@@ -393,7 +392,7 @@ export async function getProspectDetail(db: Database, id: number) {
 export async function approveProspects(db: Database, ids: number[], actorUserId: number) {
   const unique = [...new Set(ids)]
   if (!unique.length) {
-    throw new DomainError('Choose at least one academy to approve.')
+    throw new DomainError('Choose at least one business to approve.')
   }
   const approved: number[] = []
   const skipped: number[] = []
@@ -422,7 +421,7 @@ export async function approveProspects(db: Database, ids: number[], actorUserId:
 export async function approveProspect(db: Database, id: number, actorUserId: number) {
   const result = await approveProspects(db, [id], actorUserId)
   if (!result.approved.length) {
-    throw new DomainError('This academy is not waiting for approval.')
+    throw new DomainError('This business is not waiting for approval.')
   }
   return getProspectDetail(db, id)
 }
@@ -517,10 +516,11 @@ async function findOpenOpportunity(db: Database, accountId: number) {
   return rows.find(row => isActiveOpportunityStage(row.stage)) ?? null
 }
 
-function opportunityName(academyName: string) {
-  const suffix = ' — Martial Arts CRM'
+// "Business — label" when Settings, Prospects names what is being sold; else the business name.
+export function opportunityName(businessName: string, label = '') {
+  const suffix = label.trim() ? ` — ${label.trim()}` : ''
   const max = 200 - suffix.length
-  const trimmed = academyName.trim().slice(0, Math.max(max, 1))
+  const trimmed = businessName.trim().slice(0, Math.max(max, 1))
   return `${trimmed}${suffix}`.slice(0, 200)
 }
 
@@ -581,11 +581,12 @@ export async function promoteProspect(db: Database, id: number, actorUserId: num
     }
 
     const source = await getSourceByCode(writer, COLD_OUTREACH_CODE)
+    const { opportunityLabel } = await readProspectDeskConfig(writer)
     const openOpportunity = await findOpenOpportunity(writer, company.id)
     const opportunity = openOpportunity ?? await createOpportunity(writer, {
       accountId: company.id,
       primaryContactId: contactId ?? undefined,
-      name: opportunityName(prospect.name),
+      name: opportunityName(prospect.name, opportunityLabel),
       stage: 'working',
       ownerUserId: actorUserId,
       sourceId: source.id,

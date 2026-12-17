@@ -289,7 +289,7 @@ function formatWhen(value: string | Date) {
         </div>
         <div>
           <dt class="text-muted">
-            Discipline
+            Type
           </dt>
           <dd>{{ prospect.discipline || '—' }}</dd>
         </div>
@@ -325,7 +325,7 @@ function formatWhen(value: string | Date) {
       <AppEmpty
         v-if="!prospect.messages.length"
         title="No messages yet"
-        description="This academy is not in a sequence. Opens stay unavailable until a public base URL is saved."
+        description="This business is not in a sequence. Opens stay unavailable until a public base URL is saved."
       />
       <ol
         v-else

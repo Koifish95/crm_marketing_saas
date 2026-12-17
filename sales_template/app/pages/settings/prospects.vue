@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PublicProspectDeskConfig } from '#shared/utils/prospect-desk'
+import { PROSPECT_CATEGORIES } from '#shared/utils/prospect-categories'
 
 definePageMeta({
   layout: 'internal',
@@ -16,17 +17,29 @@ const password = ref('')
 const saving = ref(false)
 const notice = ref('')
 const formError = ref('')
+// Practice states as typed: two-letter codes separated by commas or spaces.
+const statesText = ref('')
 
 watch(config, (value) => {
   if (!value) {
     return
   }
+  statesText.value = value.practiceStates.length === 50 ? 'All' : value.practiceStates.join(', ')
   form.value = {
     ...value,
     practiceStates: [...value.practiceStates],
+    targetCategories: [...value.targetCategories],
     templates: value.templates.map(template => ({ ...template })) as PublicProspectDeskConfig['templates'],
   }
 }, { immediate: true })
+
+function statesFromText(text: string) {
+  const trimmed = text.trim()
+  if (!trimmed || /^all$/i.test(trimmed)) {
+    return []
+  }
+  return trimmed.split(/[\s,;]+/).map(code => code.toUpperCase()).filter(Boolean)
+}
 
 async function save() {
   if (!form.value) {
@@ -40,6 +53,7 @@ async function save() {
       method: 'PATCH',
       body: {
         ...form.value,
+        practiceStates: statesFromText(statesText.value),
         mailboxPassword: password.value,
       },
     })
@@ -59,7 +73,7 @@ async function save() {
   <section class="space-y-6">
     <AppPageHeader
       title="Prospect desk"
-      description="One mailbox, three messages, and a hard daily cap. Utah and the states around it stay out of the practice list."
+      description="Who to look for, one mailbox, three messages, and a hard daily cap. Nothing is sent to a business until you approve it."
     />
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load prospect settings.' }}
@@ -83,9 +97,41 @@ async function save() {
           >
           Prospects is on for this Sales instance
         </label>
-        <p class="mt-3 text-sm text-muted">
-          Practice states: {{ form.practiceStates.join(', ') }}
-        </p>
+        <div class="mt-4 grid gap-3">
+          <AppField label="Business types to look for">
+            <div class="grid gap-2 sm:grid-cols-2">
+              <label
+                v-for="category in PROSPECT_CATEGORIES"
+                :key="category.id"
+                class="flex items-center gap-2 text-sm"
+              >
+                <input
+                  v-model="form.targetCategories"
+                  type="checkbox"
+                  :value="category.id"
+                >
+                {{ category.label }}
+              </label>
+            </div>
+          </AppField>
+          <p class="text-sm text-muted">
+            Used by Find businesses (OpenStreetMap). Businesses you import or add yourself can be any type.
+          </p>
+          <AppField label="States to search">
+            <input
+              v-model="statesText"
+              class="control"
+              placeholder="UT, ID or All"
+            >
+          </AppField>
+          <AppField label="What you are selling (names promoted opportunities)">
+            <input
+              v-model="form.opportunityLabel"
+              class="control"
+              placeholder="Website + Sales CRM"
+            >
+          </AppField>
+        </div>
       </AppPanel>
       <AppPanel title="Pace">
         <div class="grid gap-3 sm:grid-cols-3">
@@ -197,7 +243,7 @@ async function save() {
             </AppField>
           </template>
           <p class="text-sm text-muted">
-            Placeholders: &#123;&#123;academy&#125;&#125;, &#123;&#123;city&#125;&#125;, &#123;&#123;address&#125;&#125;, &#123;&#123;unsubscribe&#125;&#125;. An open never sends the next touch.
+            Placeholders: &#123;&#123;business&#125;&#125;, &#123;&#123;city&#125;&#125;, &#123;&#123;address&#125;&#125;, &#123;&#123;unsubscribe&#125;&#125;. An open never sends the next touch.
           </p>
         </div>
       </AppPanel>

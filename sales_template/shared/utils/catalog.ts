@@ -42,18 +42,20 @@ export const OFFER_PRICING_TYPE_LABELS: Record<OfferPricingType, string> = {
   monthly: 'Monthly',
 }
 
+// Added once, to an account that has no offers at all. Rename and reprice them freely:
+// they are never re-created by name.
 export const SEEDED_OFFERS = [
   {
-    name: 'Martial Arts CRM',
+    name: 'Monthly plan',
     pricingType: 'monthly' as const,
-    defaultUnitPriceCents: 25000,
-    description: 'SIC dogfood starter offer. Edit price for other Sales tenants.',
+    defaultUnitPriceCents: 19900,
+    description: 'Starter offer. Rename it and set your own price.',
   },
   {
-    name: 'Provisioning / Setup',
+    name: 'Setup',
     pricingType: 'one_time' as const,
-    defaultUnitPriceCents: 50000,
-    description: 'SIC dogfood starter offer. Edit price for other Sales tenants.',
+    defaultUnitPriceCents: 100000,
+    description: 'Starter offer. Rename it and set your own price.',
   },
 ] as const
 

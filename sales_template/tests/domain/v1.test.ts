@@ -259,12 +259,12 @@ describe('Sales Minimum V1', () => {
       ownerUserId: await ownerId(),
     })
     const offers = await listOffers(dbHandle.db)
-    const monthly = offers.find(row => row.name === 'Martial Arts CRM')
-    const setup = offers.find(row => row.name === 'Provisioning / Setup')
+    const monthly = offers.find(row => row.name === 'Monthly plan')
+    const setup = offers.find(row => row.name === 'Setup')
     expect(monthly?.pricingType).toBe('monthly')
-    expect(monthly?.defaultUnitPriceCents).toBe(25000)
+    expect(monthly?.defaultUnitPriceCents).toBe(19900)
     expect(setup?.pricingType).toBe('one_time')
-    expect(setup?.defaultUnitPriceCents).toBe(50000)
+    expect(setup?.defaultUnitPriceCents).toBe(100000)
     await addOpportunityLine(dbHandle.db, {
       opportunityId: opportunity.id,
       offerId: monthly!.id,
@@ -281,12 +281,12 @@ describe('Sales Minimum V1', () => {
       dueAt: Date.now() + 86_400_000,
     })
     const won = await markOpportunityWon(dbHandle.db, opportunity.id)
-    expect(won.amountCents).toBe(50000)
-    expect(won.mrrCents).toBe(25000)
+    expect(won.amountCents).toBe(100000)
+    expect(won.mrrCents).toBe(19900)
     const handoff = await opportunityServeHandoff(dbHandle.db, opportunity.id)
     expect(handoff.companyName).toBe('Serve Co')
-    expect(handoff.oneTimeCents).toBe(50000)
-    expect(handoff.mrrCents).toBe(25000)
+    expect(handoff.oneTimeCents).toBe(100000)
+    expect(handoff.mrrCents).toBe(19900)
     expect(handoff.primaryContact?.name).toBe('Morgan Manager')
     expect(handoff.lines).toHaveLength(2)
     expect(handoff.nextSteps[0]).toMatch(/Control Plane/)

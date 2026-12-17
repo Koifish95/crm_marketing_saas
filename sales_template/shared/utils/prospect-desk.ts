@@ -1,9 +1,12 @@
 import { registrableDomain, normalizeEmailAddress, normalizeState } from './prospect'
 import { addCalendarDays, denverDayStartUtc, denverYmd } from './time'
+import { DEFAULT_PROSPECT_CATEGORIES, normalizeProspectCategories } from './prospect-categories'
 
 export const PROSPECT_DESK_SETTING_KEY = 'sales.prospect_desk'
 
-export const EXCLUDED_OUTREACH_STATES = ['UT', 'ID', 'WY', 'CO', 'NM', 'AZ', 'NV'] as const
+// Until 2026-12 the desk sold the martial arts CRM remotely and kept Utah and its
+// neighbours out. A saved practice list equal to that old default means "every state".
+const LEGACY_EXCLUDED_STATES = ['UT', 'ID', 'WY', 'CO', 'NM', 'AZ', 'NV']
 
 export const US_STATE_CODES = [
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
@@ -19,6 +22,7 @@ export type OutreachStatus = (typeof OUTREACH_STATUSES)[number]
 export const DESK_VIEWS = ['needs_you', 'awaiting_approval', 'ready', 'sending', 'all'] as const
 export type DeskView = (typeof DESK_VIEWS)[number]
 
+// excluded_state is no longer produced; older rows may still carry it.
 export const REJECTION_REASONS = [
   'missing_city',
   'missing_website',
@@ -34,8 +38,9 @@ export type RejectionReason = (typeof REJECTION_REASONS)[number]
 export const FREE_MAIL_DOMAINS = ['gmail.com', 'yahoo.com', 'outlook.com', 'icloud.com', 'hotmail.com', 'aol.com'] as const
 
 // Where an address was found. A free-mail address counts only from a mailto link
-// or from text next to the academy's name.
-export type EmailEvidence = 'mailto' | 'near_name' | 'page' | 'osm'
+// or from text next to the business's name. 'manual' means the owner typed or
+// imported it, and it is trusted as given.
+export type EmailEvidence = 'mailto' | 'near_name' | 'page' | 'osm' | 'manual'
 
 export function isFreeMailAddress(email: string) {
   return (FREE_MAIL_DOMAINS as readonly string[]).includes(email.split('@')[1] ?? '')
@@ -49,6 +54,8 @@ export type ProspectTemplate = {
 export type ProspectDeskConfig = {
   enabled: boolean
   practiceStates: string[]
+  targetCategories: string[]
+  opportunityLabel: string
   dailyCap: number
   sendStartHour: number
   sendEndHour: number
@@ -78,6 +85,23 @@ export type PublicProspectDeskConfig = Omit<ProspectDeskConfig, 'mailboxPassword
 
 const DEFAULT_TEMPLATES: [ProspectTemplate, ProspectTemplate, ProspectTemplate] = [
   {
+    subject: 'Quote requests at {{business}}',
+    body: 'Hello,\n\nWhen someone asks {{business}} for a quote, how fast does it reach you, and how much of it is spam? I help local businesses get every real request to their phone within a minute, sorted from the junk. If that is useful for {{business}} in {{city}}, I can show you how it works.\n\n{{address}}\n\n{{unsubscribe}}',
+  },
+  {
+    subject: 'Re: Quote requests at {{business}}',
+    body: 'Hello,\n\nFollowing up on my note last week. If your website is not bringing in the work it should, I can take a look and tell you what I would change, free. Just reply and I will send it over.\n\n{{address}}\n\n{{unsubscribe}}',
+  },
+  {
+    subject: 'Closing the loop',
+    body: 'Hello,\n\nI will not keep filling your inbox. If more leads from your website ever becomes a priority for {{business}}, reply to this email and I will pick it up from there.\n\n{{address}}\n\n{{unsubscribe}}',
+  },
+]
+
+// The martial arts emails shipped before 2026-12. Saved templates identical to these are
+// replaced by the new defaults; anything the owner edited is kept.
+const LEGACY_TEMPLATES: ProspectTemplate[] = [
+  {
     subject: 'A note for {{academy}}',
     body: 'Hello,\n\nI help martial arts academies keep track of intro classes and the follow-up after them. If that is useful for {{academy}} in {{city}}, I can show you how it works.\n\n{{address}}\n\n{{unsubscribe}}',
   },
@@ -92,12 +116,21 @@ const DEFAULT_TEMPLATES: [ProspectTemplate, ProspectTemplate, ProspectTemplate] 
 ]
 
 export function defaultPracticeStates() {
-  return US_STATE_CODES.filter(code => !isExcludedOutreachState(code))
+  return [...US_STATE_CODES] as string[]
 }
 
-export function isExcludedOutreachState(value: string | null | undefined) {
-  const state = normalizeState(value)
-  return Boolean(state && (EXCLUDED_OUTREACH_STATES as readonly string[]).includes(state))
+function isLegacyPracticeDefault(states: string[]) {
+  const legacy = US_STATE_CODES.filter(code => !LEGACY_EXCLUDED_STATES.includes(code))
+  return states.length === legacy.length && legacy.every(code => states.includes(code))
+}
+
+function isLegacyTemplateSet(templates: unknown) {
+  return Array.isArray(templates)
+    && templates.length === LEGACY_TEMPLATES.length
+    && LEGACY_TEMPLATES.every((legacy, index) => {
+      const saved = templates[index] as Partial<ProspectTemplate> | undefined
+      return saved?.subject?.trim() === legacy.subject && saved?.body?.trim() === legacy.body
+    })
 }
 
 export function isUsStateCode(value: string) {
@@ -108,6 +141,8 @@ export function baseProspectDeskConfig(): ProspectDeskConfig {
   return {
     enabled: false,
     practiceStates: defaultPracticeStates(),
+    targetCategories: [...DEFAULT_PROSPECT_CATEGORIES],
+    opportunityLabel: '',
     dailyCap: 5,
     sendStartHour: 9,
     sendEndHour: 17,
@@ -161,10 +196,14 @@ export function normalizeProspectDeskConfig(
 ): ProspectDeskConfig {
   const source = input && typeof input === 'object' ? input as Partial<ProspectDeskConfig> : {}
   const requestedStates = Array.isArray(source.practiceStates) ? source.practiceStates : defaults.practiceStates
-  const practiceStates = [...new Set(requestedStates
+  let practiceStates = [...new Set(requestedStates
     .map(state => normalizeState(String(state)) ?? '')
-    .filter(state => state && isUsStateCode(state) && !isExcludedOutreachState(state)))]
-  const templates = [0, 1, 2].map(index => cleanTemplate(source.templates?.[index], defaults.templates[index]!)) as ProspectDeskConfig['templates']
+    .filter(state => state && isUsStateCode(state)))]
+  if (isLegacyPracticeDefault(practiceStates)) {
+    practiceStates = defaultPracticeStates()
+  }
+  const savedTemplates = isLegacyTemplateSet(source.templates) ? undefined : source.templates
+  const templates = [0, 1, 2].map(index => cleanTemplate(savedTemplates?.[index], defaults.templates[index]!)) as ProspectDeskConfig['templates']
   const start = clampInt(source.sendStartHour, defaults.sendStartHour, 0, 23)
   let end = clampInt(source.sendEndHour, defaults.sendEndHour, 1, 24)
   if (end <= start) {
@@ -173,6 +212,8 @@ export function normalizeProspectDeskConfig(
   return {
     enabled: Boolean(source.enabled),
     practiceStates: practiceStates.length ? practiceStates : defaults.practiceStates,
+    targetCategories: normalizeProspectCategories(source.targetCategories, defaults.targetCategories),
+    opportunityLabel: String(source.opportunityLabel ?? '').trim().slice(0, 120),
     dailyCap: clampInt(source.dailyCap, defaults.dailyCap, 1, 50),
     sendStartHour: start,
     sendEndHour: end,
@@ -223,11 +264,13 @@ export function qualificationFailure(input: QualificationInput) {
   if (!state) {
     return 'missing_state'
   }
-  if (isExcludedOutreachState(state)) {
-    return 'excluded_state'
-  }
   if (!input.city?.trim()) {
     return 'missing_city'
+  }
+  // An address the owner typed in or imported is trusted, with or without a website:
+  // a business with no website is a fine prospect for one.
+  if (input.emailEvidence === 'manual') {
+    return normalizeEmailAddress(input.email) ? null : 'missing_email'
   }
   const domain = registrableDomain(input.website)
   if (!domain) {
@@ -248,19 +291,21 @@ export function qualificationFailure(input: QualificationInput) {
 }
 
 export function renderProspectTemplate(template: string, values: {
-  academy: string
+  business: string
   city: string
   address: string
   unsubscribe: string
 }) {
+  // {{academy}} is the placeholder's older name and still works.
   return template
-    .replaceAll('{{academy}}', values.academy)
+    .replaceAll('{{business}}', values.business)
+    .replaceAll('{{academy}}', values.business)
     .replaceAll('{{city}}', values.city)
     .replaceAll('{{address}}', values.address)
     .replaceAll('{{unsubscribe}}', values.unsubscribe)
 }
 
-const TEMPLATE_TOKENS = ['academy', 'city', 'address', 'unsubscribe']
+export const TEMPLATE_TOKENS = ['business', 'city', 'address', 'unsubscribe', 'academy']
 
 export function unknownTemplateTokens(templates: Array<Partial<ProspectTemplate> | undefined>) {
   const unknown = new Set<string>()

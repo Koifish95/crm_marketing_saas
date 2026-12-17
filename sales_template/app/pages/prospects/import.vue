@@ -1,0 +1,263 @@
+<script setup lang="ts">
+import { PROSPECT_CATEGORIES } from '#shared/utils/prospect-categories'
+
+definePageMeta({
+  layout: 'internal',
+  middleware: ['auth', 'sales', 'prospect-desk'],
+})
+
+useHead({
+  title: 'Add or import businesses',
+})
+
+type Run = {
+  id: number
+  stateCode: string
+  status: string
+  storedCount: number
+  rejectedCount: number
+  detail: string | null
+  error: string | null
+}
+
+type ImportResult = {
+  run: Run
+  rows: number
+  warnings: string[]
+}
+
+const defaultState = ref('UT')
+const one = reactive({
+  name: '',
+  website: '',
+  email: '',
+  phone: '',
+  city: '',
+  state: '',
+  category: '',
+  notes: '',
+})
+const pasted = ref('')
+const sending = ref<'one' | 'list' | null>(null)
+const formError = ref('')
+const warnings = ref<string[]>([])
+const run = ref<Run | null>(null)
+let pollTimer: ReturnType<typeof setInterval> | undefined
+
+const SAMPLE = 'name,website,email,phone,city,state,category,notes\nGreen Acres Lawn Care,greenacres.example,,801-555-0100,Lehi,UT,landscaping,Saw their truck'
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+}
+
+async function pollRun(id: number) {
+  const current = await $fetch<Run>(`/api/prospects/runs/${id}`)
+  run.value = current
+  if (current.status !== 'running') {
+    stopPolling()
+  }
+}
+
+async function send(kind: 'one' | 'list') {
+  formError.value = ''
+  warnings.value = []
+  sending.value = kind
+  try {
+    const body = kind === 'one'
+      ? { rows: [Object.fromEntries(Object.entries(one).filter(([, value]) => value.trim()))], defaultState: defaultState.value }
+      : { text: pasted.value, defaultState: defaultState.value }
+    const result = await $fetch<ImportResult>('/api/prospects/import', { method: 'POST', body })
+    warnings.value = result.warnings
+    run.value = result.run
+    if (kind === 'one') {
+      Object.assign(one, { name: '', website: '', email: '', phone: '', city: '', state: '', category: '', notes: '' })
+    } else {
+      pasted.value = ''
+    }
+    stopPolling()
+    pollTimer = setInterval(() => {
+      void pollRun(result.run.id)
+    }, 2000)
+    await pollRun(result.run.id)
+  } catch (caught: unknown) {
+    const err = caught as { data?: { message?: string } }
+    formError.value = err.data?.message || 'Nothing was imported.'
+  } finally {
+    sending.value = null
+  }
+}
+
+onBeforeUnmount(stopPolling)
+</script>
+
+<template>
+  <section class="space-y-6">
+    <AppPageHeader
+      title="Add or import businesses"
+      description="Businesses you add land in Awaiting your OK (or in All prospects with the reason they cannot be emailed yet). Nothing is sent until you approve it."
+    >
+      <template #actions>
+        <NuxtLink
+          class="btn btn-secondary"
+          to="/prospects?view=awaiting_approval"
+        >
+          Awaiting your OK
+        </NuxtLink>
+      </template>
+    </AppPageHeader>
+    <AppAlert v-if="formError">
+      {{ formError }}
+    </AppAlert>
+    <AppAlert
+      v-for="warning in warnings"
+      :key="warning"
+      tone="warning"
+    >
+      {{ warning }}
+    </AppAlert>
+    <AppAlert
+      v-if="run"
+      :tone="run.status === 'failed' ? 'warning' : (run.status === 'done' ? 'success' : 'info')"
+    >
+      <template v-if="run.status === 'running'">
+        Importing… looking up email addresses on websites can take a minute.
+      </template>
+      <template v-else-if="run.status === 'done'">
+        Done: {{ run.storedCount }} waiting for your OK, {{ run.rejectedCount }} kept without an email they can be sent to.
+        <span v-if="run.detail">({{ run.detail }})</span>
+      </template>
+      <template v-else>
+        The import stopped. {{ run.error }}
+      </template>
+    </AppAlert>
+    <AppPanel title="Default state">
+      <div class="grid gap-3 sm:grid-cols-3">
+        <AppField label="Used when a row has no state">
+          <input
+            v-model="defaultState"
+            class="control"
+            maxlength="2"
+          >
+        </AppField>
+      </div>
+    </AppPanel>
+    <AppPanel title="Add one business">
+      <form
+        class="grid gap-3 sm:grid-cols-2"
+        @submit.prevent="send('one')"
+      >
+        <AppField
+          label="Business name"
+          required
+        >
+          <input
+            v-model="one.name"
+            class="control"
+            required
+          >
+        </AppField>
+        <AppField label="Type">
+          <select
+            v-model="one.category"
+            class="control"
+          >
+            <option value="">
+              —
+            </option>
+            <option
+              v-for="category in PROSPECT_CATEGORIES"
+              :key="category.id"
+              :value="category.id"
+            >
+              {{ category.label }}
+            </option>
+          </select>
+        </AppField>
+        <AppField label="Email">
+          <input
+            v-model="one.email"
+            class="control"
+            type="email"
+          >
+        </AppField>
+        <AppField label="Website">
+          <input
+            v-model="one.website"
+            class="control"
+            placeholder="If there is no email, its homepage is checked for one"
+          >
+        </AppField>
+        <AppField label="Phone">
+          <input
+            v-model="one.phone"
+            class="control"
+          >
+        </AppField>
+        <AppField
+          label="City"
+          required
+        >
+          <input
+            v-model="one.city"
+            class="control"
+            required
+          >
+        </AppField>
+        <AppField label="State">
+          <input
+            v-model="one.state"
+            class="control"
+            :placeholder="defaultState"
+            maxlength="2"
+          >
+        </AppField>
+        <AppField label="Notes">
+          <input
+            v-model="one.notes"
+            class="control"
+          >
+        </AppField>
+        <div class="sm:col-span-2 form-actions">
+          <AppButton
+            type="submit"
+            :loading="sending === 'one'"
+          >
+            Add business
+          </AppButton>
+        </div>
+      </form>
+    </AppPanel>
+    <AppPanel title="Paste a list">
+      <form
+        class="grid gap-3"
+        @submit.prevent="send('list')"
+      >
+        <p class="text-sm text-muted">
+          Copy rows from a spreadsheet (Google Sheets, Excel) or paste CSV. The first row names the columns:
+          name, website, email, phone, city, state, category, notes. Only name is required, but a business needs
+          a city, a state and an email (yours, or one found on its website) before it can be emailed. Up to 500 rows at a time.
+        </p>
+        <AppField label="Businesses">
+          <textarea
+            v-model="pasted"
+            class="control font-mono text-sm"
+            rows="10"
+            :placeholder="SAMPLE"
+            required
+          />
+        </AppField>
+        <div class="form-actions">
+          <AppButton
+            type="submit"
+            :loading="sending === 'list'"
+          >
+            Import list
+          </AppButton>
+        </div>
+      </form>
+    </AppPanel>
+  </section>
+</template>

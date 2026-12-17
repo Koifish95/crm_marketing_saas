@@ -42,7 +42,7 @@ export async function writeProspectDeskConfig(
 ): Promise<PublicProspectDeskConfig> {
   const unknown = unknownTemplateTokens(input.templates ?? [])
   if (unknown.length) {
-    throw createError({ statusCode: 400, statusMessage: `Templates can only use {{academy}}, {{city}}, {{address}} and {{unsubscribe}}. Remove ${unknown.join(', ')}.` })
+    throw createError({ statusCode: 400, statusMessage: `Templates can only use {{business}}, {{city}}, {{address}} and {{unsubscribe}}. Remove ${unknown.join(', ')}.` })
   }
   const current = await readProspectDeskConfig(db)
   const password = input.mailboxPassword?.trim()
@@ -56,6 +56,7 @@ export async function writeProspectDeskConfig(
     senderPausedReason: current.senderPausedReason,
     templates: input.templates ?? current.templates,
     practiceStates: input.practiceStates ?? current.practiceStates,
+    targetCategories: input.targetCategories ?? current.targetCategories,
   })
   await upsertAppSetting(db, PROSPECT_DESK_SETTING_KEY, JSON.stringify(next), actorUserId)
   return publicProspectDeskConfig(next)

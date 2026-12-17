@@ -18,13 +18,15 @@ function blankToNull(value: string | null | undefined) {
   return trimmed ? trimmed : null
 }
 
+// Starter offers go only into an account with no offers. Matching by name would bring an
+// offer back every time the owner renamed it.
 export async function ensureSeededOffers(db: Database) {
+  const [any] = await db.select({ id: salesOffers.id }).from(salesOffers).limit(1)
+  if (any) {
+    return
+  }
   const stamp = now()
   for (const offer of SEEDED_OFFERS) {
-    const [existing] = await db.select().from(salesOffers).where(eq(salesOffers.name, offer.name)).limit(1)
-    if (existing) {
-      continue
-    }
     await db.insert(salesOffers).values({
       name: offer.name,
       description: offer.description,

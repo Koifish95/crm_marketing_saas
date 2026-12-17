@@ -65,20 +65,34 @@ function cleanPhone(value: string) {
 
 const NAME_WINDOW = 300
 
-export function academyNameTokens(academyName: string) {
-  return academyName
+// Words that say what kind of business it is, not which one. A page that only shares
+// these with the name is not evidence that it is that business's page.
+const GENERIC_NAME_WORDS = new Set([
+  'martial', 'arts', 'academy', 'dojo', 'center', 'centre', 'studio', 'studios',
+  'services', 'service', 'company', 'group', 'solutions', 'enterprises', 'professional', 'professionals',
+  'landscaping', 'landscape', 'lawn', 'care', 'cleaning', 'cleaners', 'maid', 'maids', 'janitorial',
+  'junk', 'removal', 'hauling', 'plumbing', 'plumber', 'drain', 'heating', 'cooling', 'air', 'hvac',
+  'electric', 'electrical', 'electrician', 'roofing', 'roofers', 'painting', 'painters', 'construction',
+  'contracting', 'contractors', 'handyman', 'remodeling', 'pest', 'control', 'auto', 'repair', 'detailing',
+  'salon', 'beauty', 'fitness', 'utah', 'home', 'pros', 'pro',
+])
+
+export function businessNameTokens(businessName: string) {
+  return businessName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .split(/\s+/)
-    .filter(token => token.length >= 4 && !['martial', 'arts', 'academy', 'dojo', 'center', 'centre', 'studio', 'studios'].includes(token))
+    .filter(token => token.length >= 4 && !GENERIC_NAME_WORDS.has(token))
 }
+
+export const academyNameTokens = businessNameTokens
 
 export type FoundEmail = { address: string, evidence: EmailEvidence }
 
-export function extractPublicContacts(html: string, academyName = '') {
+export function extractPublicContacts(html: string, businessName = '') {
   const found = new Map<string, EmailEvidence>()
   const phones = new Set<string>()
-  const tokens = academyNameTokens(academyName)
+  const tokens = businessNameTokens(businessName)
   const lower = html.toLowerCase()
   for (const match of html.matchAll(MAILTO_PATTERN)) {
     const email = cleanEmail(match[1] ?? '')
@@ -133,11 +147,13 @@ export function chooseSiteEmail(candidates: FoundEmail[], website: string) {
   return [...candidates].sort((left, right) => rank(left) - rank(right))[0] ?? null
 }
 
-export function pageMentionsAcademy(html: string, academyName: string) {
+export function pageMentionsBusiness(html: string, businessName: string) {
   const text = html.toLowerCase()
-  const tokens = academyNameTokens(academyName)
+  const tokens = businessNameTokens(businessName)
   if (!tokens.length) {
     return true
   }
   return tokens.some(token => text.includes(token))
 }
+
+export const pageMentionsAcademy = pageMentionsBusiness
