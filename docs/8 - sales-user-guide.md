@@ -1,6 +1,6 @@
 # Sales CRM user guide
 
-Audience: SIC staff selling Martial Arts CRM (and similar commercial work in this product).
+Audience: SIC staff selling Nuxxion (website + Sales, and earlier the Martial Arts CRM), and anyone else using this product to sell.
 
 This is **SIC’s Sales product**, not the academy Martial Arts app. Local development: http://localhost:5040.
 
@@ -149,16 +149,25 @@ Staff need Access Rights **View Sales** / **Manage Sales** (seeded role **Sales 
 
 ## Offers and commercial lines
 
-**When:** You are quoting Martial Arts CRM + setup, or editing SIC’s catalog.
+**When:** You are quoting what you sell (for SIC: website + Sales, $1,000 setup and $199/month), or editing your catalog.
 
-Seeded starter offers (editable, **Sales-owned**, not a platform catalog):
-
-- Martial Arts CRM — **monthly** (example default $250)
-- Provisioning / Setup — **one-time** (example default $500)
+A new account starts with two starter offers (editable, **Sales-owned**, not a platform catalog): **Monthly plan** (monthly) and **Setup** (one-time). Rename and reprice them freely; they are added only to an account with no offers, so a rename is never undone. Accounts created before 2026-12-17 may still show the old "Martial Arts CRM" and "Provisioning / Setup" offers: untick **Active** on any you do not use.
 
 **Lines** on an opportunity: quantity × unit price. **One-time** vs **monthly (MRR)** are separate. Totals roll to the opportunity.
 
 **Notes:** There is no bundle engine and no first-class setupFee field beyond a one-time line. Do not invent MRR by stuffing a one-time line into monthly.
+
+---
+
+## Prospect desk (finding businesses to email)
+
+**Where:** `/prospects` (Settings → Prospects for the setup). Off until turned on for the account.
+
+- **Desk settings:** business types to look for, states to search, "What you are selling" (names promoted opportunities, e.g. "Business — Website + Sales CRM"), pace, the three emails, the postal address, the mailbox.
+- **Find businesses on the map:** one state at a time from OpenStreetMap, for the chosen types. Coverage is thin for home-based trades.
+- **Add or import:** one business, or paste a list (spreadsheet rows or CSV; first row names the columns: name, website, email, phone, city, state, category, notes). A business needs a city, a state and an email (typed in, or found on its website) before it can be emailed; the rest are kept under All prospects with the reason.
+- **Awaiting your OK:** nothing is sent until you approve a business. Approval covers all three emails. A reply, bounce or unsubscribe stops it; real replies land in **Needs you**. **Promote** turns one into a Company, contact and Working opportunity.
+- Email placeholders: `{{business}}`, `{{city}}`, `{{address}}`, `{{unsubscribe}}`.
 
 ---
 

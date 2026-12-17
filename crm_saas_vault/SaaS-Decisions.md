@@ -2,7 +2,7 @@
 type: decision
 status: current
 area: process
-updated: 2026-12-08
+updated: 2026-12-17
 tags:
   - adr
   - saas
@@ -22,6 +22,23 @@ Status: accepted | working decision | superseded
 Context: one or two sentences
 Decision: what we chose
 ```
+
+---
+
+## 2026-12-17 — Prospect desk sells to local service businesses; Nuxxion sells itself through it
+
+Status: accepted (Scott in chat 2026-12-11 to 2026-12-17; WO-2026-12-17-sales-desk-local-services)
+
+Context: the desk was built to sell the martial arts CRM remotely, so it searched only gyms and kept Utah and its neighbours out. The product now sold is website + Sales for local service businesses, Utah first, and Scott sells it from Strategic Insights' own Sales PROD ([[Plan-Sell-Nuxxion-Through-Nuxxion]]). Prospects hear from **Nuxxion**; outreach uses the Gmail mailbox `nuxxion.sales@gmail.com`, not `nuxxion.com` (no new domain; Microsoft 365 needs OAuth the desk lacks).
+
+Decision:
+
+- Business **categories** are a desk setting (a fixed catalog: landscaping, cleaning, junk removal, trades, auto, salons, fitness, martial arts). The OpenStreetMap search and its filter are built from the same selectors.
+- **No excluded states.** Any state can be searched; practice states are an owner setting. `excluded_state` is no longer produced. A saved list equal to the old default reads as all states; saved emails identical to the old gym defaults read as the new defaults; anything the owner edited is kept.
+- **Import** (paste a list or add one business) is a desk source beside OpenStreetMap. Same dedupe, capped homepage lookup and owner approval. An address the owner typed in (`emailEvidence: manual`) is trusted, with or without a website. Google Places and paid data stay out.
+- Placeholder `{{business}}`; `{{academy}}` still works. Promoted opportunities are named "Business — label" from a settable label.
+- Starter offers are added **only to an account with no offers**, and are neutral ("Monthly plan", "Setup"). Renames are never undone.
+- Unchanged: approval before any send, daily cap, Denver weekday window, stop on reply, bounce pause.
 
 ---
 

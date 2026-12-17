@@ -2,7 +2,7 @@
 type: plan
 status: proposed
 area: commercial
-updated: 2026-12-11
+updated: 2026-12-17
 tags:
   - saas
   - sales
@@ -75,7 +75,7 @@ Steps 1, 2 and 5 can start without code. Steps 3 and 4 are one work order.
 | D7 | Mailbox password is stored in plain text in the environment's `app_settings` (`sales.prospect_desk`), so it is in every backup, including the off-site copy. Consider encrypting it with a per-environment key. | 2026-12-16 | Gmail app password: revocable at myaccount.google.com/apppasswords. |
 | D4 | Starter offers are gym-specific for every Sales account. Consider no seeded offers, or neutral ones. | 2026-12-12 | Fold into D1. |
 
-**Recommended next work order ("Sales desk for local services"):** D1 + D4, D2, D3, in that order. All are Sales code with tests, one release, then upgrade Strategic Insights DEV, then PROD (backups first). Top Tier is not upgraded by it unless Scott approves. Later, only if needed: D5 (`@nuxxion.com` mailbox), D7 (encrypt the saved mailbox password).
+**Done 2026-12-17: D1, D2, D3, D4** shipped in `a9c6411b3` and live on Strategic Insights DEV and PROD ([[wip/archive/WO-2026-12-17-sales-desk-local-services-return]]). Was: recommended next work order ("Sales desk for local services"): D1 + D4, D2, D3, in that order. All are Sales code with tests, one release, then upgrade Strategic Insights DEV, then PROD (backups first). Top Tier is not upgraded by it unless Scott approves. Later, only if needed: D5 (`@nuxxion.com` mailbox), D7 (encrypt the saved mailbox password).
 
 ## Answers so far
 

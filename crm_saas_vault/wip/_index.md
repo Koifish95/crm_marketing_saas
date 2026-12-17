@@ -17,7 +17,9 @@ Processed and superseded material lives in [[wip/archive/_index|wip/archive/]] o
 
 ## Active work order
 
-None. Next proposed: "Sales desk for local services" (D1–D4 in [[Plan-Sell-Nuxxion-Through-Nuxxion]]), not yet authorized.
+None.
+
+Closed 2026-12-17: Sales desk for local services, [[wip/archive/WO-2026-12-17-sales-desk-local-services]] and its return.
 
 Closed 2026-12-17: customer #2 rehearsal, [[wip/archive/WO-2026-12-10-customer-2-rehearsal]] and its return.
 

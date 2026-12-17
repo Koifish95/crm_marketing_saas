@@ -37,7 +37,7 @@ tracks:
     d2_d4: product_owned_modified_2026-09-17
 
 authorization:
-  active_work_order: null  # customer #2 rehearsal closed 2026-12-17; next proposed: Sales desk for local services (Plan-Sell-Nuxxion-Through-Nuxxion)
+  active_work_order: null  # Sales desk for local services closed 2026-12-17 (a9c6411b3, Strategic Insights upgraded)
   rule: "Roadmaps, ADRs, plans, ChatGPT memory, and archived prompts never authorize implementation."
 
 hard_stops:
