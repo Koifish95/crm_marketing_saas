@@ -505,6 +505,12 @@ function companyName(accountId: number | null) {
               class="control"
             >
               <option
+                value=""
+                disabled
+              >
+                Unassigned
+              </option>
+              <option
                 v-for="person in assignees"
                 :key="person.id"
                 :value="String(person.id)"
