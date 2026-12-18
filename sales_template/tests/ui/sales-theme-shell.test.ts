@@ -216,6 +216,13 @@ describe('Sales staff shell', () => {
     expect(ids('ADMIN')).not.toContain('/prospects')
   })
 
+  it('skip link target keeps the global focus-visible ring', () => {
+    expect(layout).toMatch(/href="#main"/)
+    expect(layout).toMatch(/<main\s+id="main"[\s\S]*?tabindex="-1"/)
+    expect(css).toMatch(/:focus-visible \{\s*@apply outline-2 outline-offset-2 outline-brand-500;/)
+    expect(css).not.toMatch(/main:focus[^{]*\{[^}]*outline:\s*(none|0)/)
+  })
+
   it('mobile drawer: labelled toggle, Escape and backdrop close, focus returns, route change closes', () => {
     expect(layout).toMatch(/:aria-expanded="navOpen"/)
     expect(layout).toMatch(/aria-controls="staff-nav"/)

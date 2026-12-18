@@ -715,10 +715,6 @@ html[data-sales-theme="charcoal"] .bg-white:not(.proposal-doc, .sales-light-surf
     padding-bottom: 3rem;
   }
 
-  .sales-main-column > main:focus {
-    outline: none;
-  }
-
   .sales-mobile-header {
     position: sticky;
     top: var(--sales-banner-h);
