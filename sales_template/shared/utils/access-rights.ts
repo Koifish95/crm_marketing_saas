@@ -23,12 +23,17 @@ export const SEEDED_USER_ROLE_RIGHTS: Record<string, readonly AccessRight[]> = {
   SALES_READER: ['VIEW_SALES'],
 }
 
-export function registerSalesAccessRights() {
-  registerAccessRights(ACCESS_RIGHTS.map(code => ({
+/** The rights Sales registers on the Core catalog, in order. Same list on server and browser. */
+export function salesAccessRightList() {
+  return ACCESS_RIGHTS.map(code => ({
     code,
     label: ACCESS_RIGHT_LABELS[code],
     description: ACCESS_RIGHT_DESCRIPTIONS[code],
-  })))
+  }))
+}
+
+export function registerSalesAccessRights() {
+  registerAccessRights(salesAccessRightList())
 }
 
 registerSalesAccessRights()

@@ -7,7 +7,10 @@ import {
 } from '~/utils/campaign-desk'
 
 defineProps<{
+  /** Null when outcomes failed to load: figures show placeholders, never zeros. */
   performance: CampaignPerformance | null
+  /** Planning budget comes from the campaign itself, so it shows even when outcomes fail. */
+  budgetCents?: number | null
   pending?: boolean
   error?: boolean
 }>()
@@ -45,7 +48,7 @@ defineProps<{
     </div>
     <div>
       <dt>Planning budget</dt>
-      <dd>{{ campaignBudgetLabel(performance?.budgetCents) }}</dd>
+      <dd>{{ campaignBudgetLabel(budgetCents === undefined ? performance?.budgetCents : budgetCents) }}</dd>
     </div>
     <p
       v-if="error"

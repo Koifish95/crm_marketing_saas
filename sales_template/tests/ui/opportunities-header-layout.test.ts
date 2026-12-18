@@ -22,7 +22,7 @@ const FIXTURE = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     :root { --color-muted: #5c6570; --color-ink: #1a1a1a; --color-line: #ddd; --color-paper: #fff; --color-canvas: #f6f4ef; --color-brand-700: #1d4ed8; --sales-rail-active-bg: #e4ede6; --sales-rail-active-ink: #124b32; --sales-shadow: none; --sales-banner-h: 0px; --sales-rail-w: 14rem; }
-    html, body { margin: 0; font-family: Segoe UI, sans-serif; }
+    html, body { margin: 0; font-family: 'Segoe UI', 'Liberation Sans', Arial, sans-serif; }
     .font-display { font-family: Georgia, serif; }
     .text-2xl { font-size: 1.5rem; line-height: 2rem; }
     .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
@@ -62,12 +62,23 @@ const FIXTURE = `<!doctype html>
 </html>
 `
 
+/** Chrome, Edge or Chromium: an explicit path first, then the usual Windows, Linux and macOS installs. */
 function findBrowser() {
+  const explicit = process.env.SALES_BROWSER_PATH || process.env.CHROME_PATH || process.env.CHROME_BIN
   const candidates = [
+    ...(explicit ? [explicit] : []),
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/snap/bin/chromium',
+    '/usr/bin/microsoft-edge',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
   ]
   return candidates.find(path => existsSync(path)) ?? null
 }
@@ -177,6 +188,15 @@ async function measure(cdp: Cdp, viewport: number, listWidth: number, inspector:
 }
 
 const browserPath = findBrowser()
+// CI (GitHub sets CI=true) or SALES_BROWSER_TESTS=1 expects this test to run, so a
+// missing browser fails clearly there instead of skipping silently.
+const browserExpected = Boolean(process.env.CI) || process.env.SALES_BROWSER_TESTS === '1'
+
+describe.runIf(!browserPath && browserExpected)('opportunities desk: header layout browser', () => {
+  it('finds Chrome, Edge or Chromium', () => {
+    throw new Error('No Chrome, Edge or Chromium found for the header layout test. Install one or set SALES_BROWSER_PATH.')
+  })
+})
 const debugPort = 20418
 let browser: ChildProcess | undefined
 let profileDir = ''
@@ -193,6 +213,8 @@ describe.skipIf(!browserPath)('opportunities desk: header layout in a browser', 
       '--headless=new',
       '--disable-gpu',
       '--no-first-run',
+      // Linux CI runners may not allow Chrome's user-namespace sandbox. The page is a local fixture.
+      ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
       `--remote-debugging-port=${debugPort}`,
       `--user-data-dir=${profileDir}`,
       fixtureUrl,

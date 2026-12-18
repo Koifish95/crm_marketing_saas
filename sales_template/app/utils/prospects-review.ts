@@ -20,86 +20,63 @@ export function prospectImportListDisabled(pasted: string) {
   return parseProspectImport(text).rows.length === 0
 }
 
-export type ProspectApproveUi = {
-  confirmingId: number | null
-  confirmingBulk: boolean
+/** A Vue ref, or anything with a writable `value`. */
+type Box<T> = { value: T }
+
+/** How the page waits for the confirm control to render, then focuses it. */
+export type ProspectConfirmFocus = {
+  afterRender: () => Promise<unknown>
+  focusConfirm: () => void
 }
 
-export type ProspectApproveDecision = ProspectApproveUi & {
-  send: boolean
-  ids: number[] | null
-  focusConfirm: boolean
+export const PROSPECT_APPROVE_CONFIRM_SELECTOR = '[data-testid="prospect-approve-confirm"]'
+
+/** Focus the rendered "Yes, approve" control, if it is in the page. */
+export function focusProspectApproveConfirm(root: { querySelector: (selector: string) => { focus: () => void } | null } = document) {
+  root.querySelector(PROSPECT_APPROVE_CONFIRM_SELECTOR)?.focus()
 }
 
-export function idleProspectApprove(): ProspectApproveDecision {
-  return {
-    confirmingId: null,
-    confirmingBulk: false,
-    send: false,
-    ids: null,
-    focusConfirm: false,
-  }
-}
-
-/** First Approve click asks for confirmation and sends nothing. */
-export function requestProspectApprove(id: number): ProspectApproveDecision {
-  return {
-    confirmingId: id,
-    confirmingBulk: false,
-    send: false,
-    ids: null,
-    focusConfirm: true,
-  }
-}
-
-export function requestProspectBulkApprove(): ProspectApproveDecision {
-  return {
-    confirmingId: null,
-    confirmingBulk: true,
-    send: false,
-    ids: null,
-    focusConfirm: true,
-  }
-}
-
-/** Cancel leaves the list unchanged and sends nothing. */
-export function cancelProspectApprove(): ProspectApproveDecision {
-  return idleProspectApprove()
-}
-
-export function confirmProspectApprove(ids: number[]): ProspectApproveDecision {
-  return {
-    confirmingId: null,
-    confirmingBulk: false,
-    send: true,
-    ids,
-    focusConfirm: false,
-  }
-}
-
-export type ProspectDetailApproveDecision = {
-  confirming: boolean
-  send: boolean
-  focusConfirm: boolean
-}
-
-export function requestProspectDetailApprove(): ProspectDetailApproveDecision {
-  return { confirming: true, send: false, focusConfirm: true }
-}
-
-export function cancelProspectDetailApprove(): ProspectDetailApproveDecision {
-  return { confirming: false, send: false, focusConfirm: false }
-}
-
-export function confirmProspectDetailApprove(): ProspectDetailApproveDecision {
-  return { confirming: true, send: true, focusConfirm: false }
-}
-
-/** After the confirm control is in the page, move focus to it. */
-export async function moveFocusToProspectConfirm(
-  afterRender: () => Promise<void>,
-  focusConfirm: () => void,
+/**
+ * The desk's two-step Approve. The page binds these handlers to its own refs
+ * and buttons. The first click and Cancel only change what is shown; sending
+ * happens solely from the page's "Yes, approve" handler.
+ */
+export function prospectDeskApprove(
+  ui: { confirmingId: Box<number | null>, confirmingBulk: Box<boolean> },
+  focus: ProspectConfirmFocus,
 ) {
-  await afterRender()
-  focusConfirm()
+  async function showConfirm() {
+    await focus.afterRender()
+    focus.focusConfirm()
+  }
+  return {
+    async begin(id: number) {
+      ui.confirmingBulk.value = false
+      ui.confirmingId.value = id
+      await showConfirm()
+    },
+    async beginBulk() {
+      ui.confirmingId.value = null
+      ui.confirmingBulk.value = true
+      await showConfirm()
+    },
+    cancel() {
+      ui.confirmingId.value = null
+      ui.confirmingBulk.value = false
+    },
+  }
+}
+
+/** The prospect record's two-step Approve, on the page's own ref. */
+export function prospectDetailApprove(confirming: Box<boolean>, focus: ProspectConfirmFocus) {
+  return {
+    async begin() {
+      confirming.value = true
+      await focus.afterRender()
+      focus.focusConfirm()
+    },
+    cancel() {
+      confirming.value = false
+    },
+  }
 }

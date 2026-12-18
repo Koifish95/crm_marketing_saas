@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   OPPORTUNITY_WORKSPACE_SECTIONS,
   completionToggle,
+  formAfterSave,
   formDiffers,
   nextActionFlag,
   openActivitiesByDue,
@@ -292,6 +293,31 @@ describe('opportunity workspace: unsaved input', () => {
     expect(shouldSyncForm({ previousId: 7, nextId: 7, dirty: true })).toBe(false)
     expect(shouldSyncForm({ previousId: 7, nextId: 7, dirty: false })).toBe(true)
     expect(shouldSyncForm({ previousId: 7, nextId: 7, dirty: true, force: true })).toBe(true)
+  })
+
+  it('text typed while a save runs survives the save and reads as unsaved', () => {
+    // Synthetic case: Save sent name "Acme renewal"; the person then typed notes.
+    const sent = { name: 'Acme renewal', notes: 'Call Tue' }
+    const current = { name: 'Acme renewal', notes: 'Call Tue, then email' }
+    const saved = { name: 'Acme renewal', notes: 'Call Tue' }
+    const after = formAfterSave({ sent, current, saved })
+    expect(after).toEqual({ name: 'Acme renewal', notes: 'Call Tue, then email' })
+    expect(formDiffers(saved, after)).toBe(true)
+    // Untouched fields take the saved value (the server may normalize them).
+    expect(formAfterSave({ sent: { a: ' x ' }, current: { a: ' x ' }, saved: { a: 'x' } })).toEqual({ a: 'x' })
+    // No snapshot: the saved record wins.
+    expect(formAfterSave({ sent: null, current: { a: 'typed' }, saved: { a: 'x' } })).toEqual({ a: 'x' })
+  })
+
+  it('the details save and Save Draft merge the saved record with text typed after sending', () => {
+    const watcher = page.slice(page.indexOf('watch(opportunity, (value, previous)'), page.indexOf('const detailsDirty = computed'))
+    expect(watcher).toContain('formAfterSave({ sent: sentDetails, current: detailsForm(), saved: detailsFrom(value) })')
+    const saveBody = page.slice(page.indexOf('async function save('), page.indexOf('async function askClose'))
+    expect(saveBody.indexOf('sentDetails = detailsForm()')).toBeLessThan(saveBody.indexOf('await $fetch('))
+    expect(saveBody).toContain('sentDetails = null')
+    expect(proposal).toContain('formAfterSave({ sent: sentDraft, current: currentForm(), saved: formFrom(draft) })')
+    const saveDraft = proposal.slice(proposal.indexOf('async function saveDraftProposal'), proposal.indexOf('async function openIssueConfirm'))
+    expect(saveDraft).toContain('sent: currentForm()')
   })
 
   it('the details and lost fields only refresh when they are clean', () => {

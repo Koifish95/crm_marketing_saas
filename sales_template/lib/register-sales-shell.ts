@@ -116,7 +116,7 @@ registerSettingsSections([
     id: 'sales-prospects-settings',
     to: '/settings/prospects',
     title: 'Prospect desk',
-    description: 'Practice states, send cap, templates, and the mailbox for academy outreach.',
+    description: 'Practice states, send cap, templates, and the mailbox for business outreach.',
     order: 40,
   },
 ])

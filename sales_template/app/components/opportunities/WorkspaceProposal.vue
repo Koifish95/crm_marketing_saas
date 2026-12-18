@@ -3,6 +3,7 @@ import { formatUsdGrouped } from '#shared/utils/money'
 import { proposalStatusDisplay } from '#shared/utils/proposals'
 import { denverYmd, utcNowMs } from '#shared/utils/time'
 import {
+  formAfterSave,
   formDiffers,
   proposalCanIssueNow,
   proposalDraftRevision,
@@ -70,6 +71,8 @@ const proposalValidThrough = ref('')
 const proposalRecipientId = ref('')
 const syncedRevisionId = ref<number | null>(null)
 let forceSync = false
+// What the running Save Draft sent. Text typed after it was sent is kept.
+let sentDraft: ReturnType<typeof currentForm> | null = null
 
 function callApi(url: string, opts: { method?: string, body?: unknown } = {}) {
   return ($fetch as (input: string, init?: { method?: string, body?: unknown }) => Promise<unknown>)(url, opts)
@@ -97,8 +100,7 @@ function currentForm() {
   }
 }
 
-function applyRevisionToForm(revision: ProposalRevision) {
-  const form = formFrom(revision)
+function applyRevisionToForm(revision: ProposalRevision, form = formFrom(revision)) {
   proposalTitle.value = form.title
   proposalIntro.value = form.intro
   proposalTerms.value = form.terms
@@ -161,7 +163,8 @@ watch(() => props.bundle, (value, previous) => {
   const previousSaved = previous?.revisions.find(row => row.id === syncedRevisionId.value)
   const dirty = Boolean(previousSaved && previousSaved.status === 'draft' && formDiffers(formFrom(previousSaved), currentForm()))
   if (shouldSyncForm({ previousId: syncedRevisionId.value, nextId: draft.id, dirty, force: forceSync })) {
-    applyRevisionToForm(draft)
+    const keepTyped = forceSync && sentDraft && syncedRevisionId.value === draft.id
+    applyRevisionToForm(draft, keepTyped ? formAfterSave({ sent: sentDraft, current: currentForm(), saved: formFrom(draft) }) : formFrom(draft))
   }
   forceSync = false
 }, { immediate: true })
@@ -181,9 +184,10 @@ watch(draftDirty, (dirty) => {
  * action (send, accept, decline, signed upload to any revision) keeps unsaved
  * draft text.
  */
-async function runProposal(action: () => Promise<unknown>, success: string, options: { selectCurrent?: boolean, syncDraft?: boolean } = {}) {
+async function runProposal(action: () => Promise<unknown>, success: string, options: { selectCurrent?: boolean, syncDraft?: boolean, sent?: ReturnType<typeof currentForm> } = {}) {
   const { selectCurrent = false, syncDraft = false } = options
   saving.value = true
+  sentDraft = options.sent ?? null
   try {
     await action()
     forceSync = syncDraft
@@ -200,6 +204,7 @@ async function runProposal(action: () => Promise<unknown>, success: string, opti
     emit('error', err.data?.message || 'Proposal action failed.')
   } finally {
     forceSync = false
+    sentDraft = null
     saving.value = false
   }
 }
@@ -230,7 +235,7 @@ async function saveDraftProposal() {
       },
     }),
     'Draft saved.',
-    { syncDraft: true },
+    { syncDraft: true, sent: currentForm() },
   )
 }
 

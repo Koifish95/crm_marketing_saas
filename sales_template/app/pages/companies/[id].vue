@@ -27,6 +27,15 @@ type Opportunity = { id: number, name: string, stage: string }
 type Activity = { id: number, description: string, status: string, type: string, dueAt: string | Date | null }
 
 const { data: company, error, pending, refresh } = await useFetch<Company>(() => `/api/companies/${id.value}`)
+// Location and phone, one space on each side of the separator dot.
+const companyMeta = computed(() => {
+  const value = company.value
+  if (!value) {
+    return ''
+  }
+  const location = [value.city, value.state].filter(Boolean).join(', ')
+  return [location, value.phone].filter(Boolean).join(' · ')
+})
 const { data: contacts, error: contactsError, pending: contactsPending, refresh: refreshContacts } = await useFetch<Contact[]>('/api/contacts', {
   query: computed(() => ({ accountId: String(id.value) })),
 })
@@ -162,15 +171,10 @@ async function save() {
         </AppBadge>
       </div>
       <p
-        v-if="company?.city || company?.state || company?.phone"
+        v-if="companyMeta"
         class="record-meta"
       >
-        <span v-if="company?.city || company?.state">
-          {{ [company.city, company.state].filter(Boolean).join(', ') }}
-        </span>
-        <span v-if="company?.phone">
-          <span v-if="company?.city || company?.state">· </span>{{ company.phone }}
-        </span>
+        {{ companyMeta }}
       </p>
     </template>
     <AppAlert v-if="error || formError">
@@ -207,7 +211,6 @@ async function save() {
     </AppPanel>
     <AppButton
       v-if="company"
-      class="mb-1"
       type="button"
       variant="secondary"
       :aria-expanded="editingDetails"

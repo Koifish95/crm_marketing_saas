@@ -112,7 +112,7 @@ async function submit() {
       draft.value = toDraft(letterhead.value)
     }
     savedLabel.value = savedAtLabel(new Date())
-    notice.value = 'Saved. This is instance configuration, not a theme CMS.'
+    notice.value = 'Saved. These seller details now print on Proposals from this app.'
   } catch (caught: unknown) {
     formError.value = apiErrorMessage(caught, 'Could not save letterhead.')
   } finally {
@@ -172,7 +172,7 @@ function invalid(key: string) {
     <AppPageHeader
       eyebrow="Settings · Send proposals"
       title="Proposal letterhead"
-      description="Instance-configurable seller identity for Sales Proposals. Do not hardcode a customer name."
+      description="The seller details this app prints on Sales Proposals. Use your own business, not a customer."
     >
       <template #actions>
         <NuxtLink
@@ -215,7 +215,11 @@ function invalid(key: string) {
         description="Optional. Saved as soon as you pick a file."
       >
         <div class="space-y-3">
-          <div class="letterhead-logo sales-light-surface">
+          <!-- Only a real logo gets the light preview surface; the empty box follows the theme. -->
+          <div
+            class="letterhead-logo"
+            :class="{ 'sales-light-surface': letterhead?.logoFilename }"
+          >
             <img
               v-if="letterhead?.logoFilename"
               :src="letterheadLogoUrl"

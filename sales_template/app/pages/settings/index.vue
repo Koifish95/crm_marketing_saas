@@ -24,7 +24,7 @@ const groups = groupSettingsByTask(listSettingsSections())
     <AppEmpty
       v-if="!groups.length"
       title="No settings sections"
-      description="Nothing has registered a settings page for this instance."
+      description="Nothing has registered a settings page for this app."
     />
     <div
       v-else
