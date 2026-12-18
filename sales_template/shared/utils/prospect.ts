@@ -263,7 +263,14 @@ export function normalizeEmailAddress(value: string | null | undefined) {
     text = text.slice('mailto:'.length).split('?')[0] ?? ''
   }
   text = text.replace(EMAIL_EDGE_JUNK, '')
-  return SINGLE_EMAIL.test(text) ? text : null
+  if (!SINGLE_EMAIL.test(text)) {
+    return null
+  }
+  // "info@www.example.com" is a website address typed into an email; it bounces.
+  if (text.split('@')[1]!.startsWith('www.')) {
+    return null
+  }
+  return text
 }
 
 function hostnameOf(website: string) {

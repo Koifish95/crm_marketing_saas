@@ -44,6 +44,13 @@ describe('email cleaning', () => {
     expect(normalizeEmailAddress('(x@y.com),')).toBe('x@y.com')
   })
 
+  it('refuses a website address typed as an email domain', () => {
+    expect(normalizeEmailAddress('info@www.granitemill.com')).toBeNull()
+    expect(normalizeEmailAddress('mailto:INFO@WWW.example.com')).toBeNull()
+    expect(normalizeEmailAddress('info@granitemill.com')).toBe('info@granitemill.com')
+    expect(normalizeEmailAddress('hello@wwwidgets.com')).toBe('hello@wwwidgets.com')
+  })
+
   it('rejects anything that is not a single plain address', () => {
     expect(normalizeEmailAddress('a@b.com;c@d.com')).toBeNull()
     expect(normalizeEmailAddress('a@b.com, c@d.com')).toBeNull()
@@ -151,6 +158,16 @@ describe('discovery stores rejected candidates with a reason', () => {
     const rows = await dbHandle.db.select().from(salesProspects)
     expect(rows.map(row => row.outreachStatus)).toEqual(['rejected', 'rejected', 'rejected'])
     expect(rows.find(row => row.name === 'Black Widow')?.email).toBe('blackwidowmmatx@gmail.com')
+  })
+
+  it('takes an approved row with a www. email out of the send queue', async () => {
+    dbHandle = await openTestDatabase()
+    await createManualProspect(dbHandle.db, { city: 'West Valley City', state: 'UT', name: 'Granite Mill', website: 'https://granitemill.example' })
+    // Stored before the rule: the bad address was accepted and the row approved.
+    await dbHandle.db.update(salesProspects).set({ email: 'info@www.granitemill.example', emailEvidence: 'near_name', outreachStatus: 'ready', rejectionReason: null })
+    await requalifyStoredProspects(dbHandle.db)
+    const [row] = await dbHandle.db.select().from(salesProspects)
+    expect(row).toMatchObject({ email: null, outreachStatus: 'rejected' })
   })
 })
 
