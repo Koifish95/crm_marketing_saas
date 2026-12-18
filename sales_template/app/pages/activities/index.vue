@@ -190,7 +190,7 @@ async function complete(activity: Activity, payload: {
       label="Loading activities"
     />
     <AppEmpty
-      v-else-if="!pending && !activities?.length"
+      v-else-if="!pending && !error && !activities?.length"
       title="No activities in this queue"
       description="Switch queues, clear Mine, or add a follow-up below."
     />

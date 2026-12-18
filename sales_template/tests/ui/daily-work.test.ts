@@ -59,4 +59,10 @@ describe('Activities operate as a queue', () => {
     expect(src).toContain('No activities in this queue')
     expect(src).toContain('SalesLoading')
   })
+
+  it('does not show the empty queue state when the queue failed to load', () => {
+    expect(src).toContain('<AppAlert v-if="error || errorMessage">')
+    expect(src).toContain('v-else-if="!pending && !error && !activities?.length"')
+    expect(src).not.toContain('v-else-if="!pending && !activities?.length"')
+  })
 })
