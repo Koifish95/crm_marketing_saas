@@ -12,6 +12,18 @@ useHead({
   title: 'Dashboard',
 })
 
+type WorkActivity = {
+  id: number
+  description: string
+  type: string
+  dueAt: string | Date | null
+  opportunityId: number | null
+  opportunityName: string | null
+  leadId: number | null
+  leadName: string | null
+  accountId: number | null
+}
+
 type Dashboard = {
   current: {
     openOpportunityCount: number
@@ -35,8 +47,8 @@ type Dashboard = {
   trackingLinks: Array<{ id: number, label: string, clicks: number, leads: number, clickToLead: number | null }>
   proposals: { draft: number, issued: number, sent: number, accepted: number, declined: number, pastValidThrough: number }
   work: {
-    overdue: Array<{ id: number, description: string, type: string, dueAt: string | Date | null, opportunityName: string | null }>
-    dueToday: Array<{ id: number, description: string, type: string, dueAt: string | Date | null, opportunityName: string | null }>
+    overdue: WorkActivity[]
+    dueToday: WorkActivity[]
     openOpportunities: Array<{
       id: number
       name: string
@@ -70,6 +82,35 @@ function usd(cents: number) {
   return `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+function dueLabel(value: string | Date | null) {
+  if (!value) {
+    return 'No due date'
+  }
+  return new Date(value).toLocaleString()
+}
+
+function recordLink(activity: WorkActivity) {
+  if (activity.opportunityId) {
+    return {
+      to: `/opportunities/${activity.opportunityId}`,
+      label: activity.opportunityName || 'Opportunity',
+    }
+  }
+  if (activity.leadId) {
+    return {
+      to: `/leads/${activity.leadId}`,
+      label: activity.leadName || 'Lead',
+    }
+  }
+  if (activity.accountId) {
+    return {
+      to: `/companies/${activity.accountId}`,
+      label: 'Company',
+    }
+  }
+  return null
+}
+
 const sourceRows = computed(() => (data.value?.sources ?? [])
   .filter(row => row.leads || row.opportunities || row.wonCount || row.name === 'Unattributed'))
 
@@ -90,10 +131,12 @@ const metricGroups = computed(() => {
     },
     {
       title: 'Activity queue',
-      to: undefined,
+      to: '/activities',
       rows: [
+        { label: 'Overdue', value: d.current.activities.overdue },
         { label: 'Due today', value: d.current.activities.dueToday },
         { label: 'Upcoming', value: d.current.activities.upcoming },
+        { label: 'Open', value: d.current.activities.open },
       ],
     },
     {
@@ -101,11 +144,11 @@ const metricGroups = computed(() => {
       to: undefined,
       rows: [
         { label: 'New leads', value: d.period.newLeads },
-        { label: 'New opps', value: d.period.newOpportunities },
+        { label: 'New opportunities', value: d.period.newOpportunities },
         { label: 'Won / Lost', value: `${d.period.wonCount} / ${d.period.lostCount}` },
         { label: 'Win rate', value: pct(d.period.winRate) },
-        { label: 'Won', value: usd(d.period.wonOneTimeCents) },
-        { label: 'MRR', value: usd(d.period.wonMrrCents) },
+        { label: 'Won one-time', value: usd(d.period.wonOneTimeCents) },
+        { label: 'Won MRR', value: usd(d.period.wonMrrCents) },
       ],
       note: `Lead → Opportunity ${pct(d.period.leadToOpportunity)} (simple operational metric, not a cohort funnel)`,
     },
@@ -139,132 +182,230 @@ const presetLabel: Record<string, string> = {
   <section class="space-y-6">
     <AppPageHeader
       title="Dashboard"
-      description="Work today first. Metrics below are operational, not ROI. Outbound academies start as Company → Contacts → Opportunity."
+      description="Start with overdue and due-today work. Reporting below is operational, not ROI. Outbound work starts as Company → Contacts → Opportunity."
     />
-    <div class="flex flex-wrap items-end gap-3">
-      <AppField label="Period">
-        <select
-          v-model="preset"
-          class="control"
-        >
-          <option
-            v-for="code in REPORT_RANGE_PRESETS"
-            :key="code"
-            :value="code"
-          >
-            {{ presetLabel[code] }}
-          </option>
-        </select>
-      </AppField>
-      <AppField
-        v-if="preset === 'custom'"
-        label="Start"
-      >
-        <input
-          v-model="start"
-          class="control"
-          type="date"
-        >
-      </AppField>
-      <AppField
-        v-if="preset === 'custom'"
-        label="End"
-      >
-        <input
-          v-model="end"
-          class="control"
-          type="date"
-        >
-      </AppField>
-    </div>
     <AppAlert v-if="error">
       Could not load the dashboard. Refresh and try again.
     </AppAlert>
-    <p
+    <SalesLoading
       v-else-if="pending && !data"
-      class="text-sm text-muted"
-    >
-      Loading dashboard…
-    </p>
+      label="Loading dashboard"
+    />
     <template v-else-if="data">
+      <div class="stat-grid">
+        <NuxtLink
+          to="/activities?queue=overdue"
+          class="stat-cell stat-link"
+        >
+          <p class="text-sm text-muted">
+            Overdue activities
+          </p>
+          <p class="mt-1 font-display text-2xl font-semibold tabular-nums">
+            {{ data.current.activities.overdue }}
+          </p>
+        </NuxtLink>
+        <NuxtLink
+          to="/activities?queue=due_today"
+          class="stat-cell stat-link"
+        >
+          <p class="text-sm text-muted">
+            Due today
+          </p>
+          <p class="mt-1 font-display text-2xl font-semibold tabular-nums">
+            {{ data.current.activities.dueToday }}
+          </p>
+        </NuxtLink>
+        <NuxtLink
+          to="/opportunities"
+          class="stat-cell stat-link"
+        >
+          <p class="text-sm text-muted">
+            Open opportunities
+          </p>
+          <p class="mt-1 font-display text-2xl font-semibold tabular-nums">
+            {{ data.current.openOpportunityCount }}
+          </p>
+        </NuxtLink>
+      </div>
+
       <AppPanel title="Work today">
-        <div class="grid gap-4 lg:grid-cols-3">
-          <div>
-            <p class="text-sm font-semibold">
-              Overdue
-            </p>
-            <ul class="mt-2 space-y-2 text-sm">
-              <li
-                v-for="activity in data.work.overdue"
-                :key="activity.id"
+        <div class="grid gap-6">
+          <SalesRowGroup
+            title="Overdue"
+            :count="data.current.activities.overdue"
+            as="ul"
+          >
+            <template #actions>
+              <NuxtLink
+                to="/activities?queue=overdue"
+                class="text-sm font-medium text-brand-700"
               >
-                <NuxtLink to="/activities?queue=overdue">
+                Open overdue queue
+              </NuxtLink>
+            </template>
+            <li
+              v-for="activity in data.work.overdue"
+              :key="activity.id"
+              class="sales-row"
+            >
+              <div class="min-w-0">
+                <p class="sales-row-title">
                   {{ activity.description }}
-                </NuxtLink>
-                <span class="text-muted">
-                  · {{ activity.opportunityName || 'Unattached' }}
-                </span>
-              </li>
-            </ul>
-            <p
+                </p>
+                <p class="sales-row-meta">
+                  {{ activityTypeLabel(activity.type) }}
+                  · {{ dueLabel(activity.dueAt) }}
+                  <template v-if="recordLink(activity)">
+                    ·
+                    <NuxtLink
+                      :to="recordLink(activity)?.to"
+                      class="font-medium text-brand-700"
+                    >
+                      {{ recordLink(activity)?.label }}
+                    </NuxtLink>
+                  </template>
+                  <span v-else>
+                    · Unattached
+                  </span>
+                </p>
+              </div>
+            </li>
+            <li
               v-if="!data.work.overdue.length"
-              class="mt-2 text-sm text-muted"
+              class="sales-row"
             >
-              Nothing overdue.
-            </p>
-          </div>
-          <div>
-            <p class="text-sm font-semibold">
-              Due today
-            </p>
-            <ul class="mt-2 space-y-2 text-sm">
-              <li
-                v-for="activity in data.work.dueToday"
-                :key="activity.id"
+              <p class="text-sm text-muted">
+                Nothing overdue.
+              </p>
+            </li>
+          </SalesRowGroup>
+          <SalesRowGroup
+            title="Due today"
+            :count="data.current.activities.dueToday"
+            as="ul"
+          >
+            <template #actions>
+              <NuxtLink
+                to="/activities?queue=due_today"
+                class="text-sm font-medium text-brand-700"
               >
-                <NuxtLink to="/activities?queue=due_today">
+                Open due-today queue
+              </NuxtLink>
+            </template>
+            <li
+              v-for="activity in data.work.dueToday"
+              :key="activity.id"
+              class="sales-row"
+            >
+              <div class="min-w-0">
+                <p class="sales-row-title">
                   {{ activity.description }}
-                </NuxtLink>
-                <span class="text-muted">
-                  · {{ activity.opportunityName || 'Unattached' }}
-                </span>
-              </li>
-            </ul>
-            <p
+                </p>
+                <p class="sales-row-meta">
+                  {{ activityTypeLabel(activity.type) }}
+                  · {{ dueLabel(activity.dueAt) }}
+                  <template v-if="recordLink(activity)">
+                    ·
+                    <NuxtLink
+                      :to="recordLink(activity)?.to"
+                      class="font-medium text-brand-700"
+                    >
+                      {{ recordLink(activity)?.label }}
+                    </NuxtLink>
+                  </template>
+                  <span v-else>
+                    · Unattached
+                  </span>
+                </p>
+              </div>
+            </li>
+            <li
               v-if="!data.work.dueToday.length"
-              class="mt-2 text-sm text-muted"
+              class="sales-row"
             >
-              Nothing due today.
-            </p>
-          </div>
-          <div>
-            <p class="text-sm font-semibold">
-              Active opportunities
-            </p>
-            <ul class="mt-2 space-y-2 text-sm">
-              <li
-                v-for="opportunity in data.work.openOpportunities"
-                :key="opportunity.id"
-              >
-                <NuxtLink :to="`/opportunities/${opportunity.id}`">
+              <p class="text-sm text-muted">
+                Nothing due today.
+              </p>
+            </li>
+          </SalesRowGroup>
+          <SalesRowGroup
+            title="Active opportunities"
+            :count="data.current.openOpportunityCount"
+            as="ul"
+          >
+            <li
+              v-for="opportunity in data.work.openOpportunities"
+              :key="opportunity.id"
+              class="sales-row"
+            >
+              <div class="min-w-0">
+                <NuxtLink
+                  :to="`/opportunities/${opportunity.id}`"
+                  class="sales-row-title text-brand-700"
+                >
                   {{ opportunity.name }}
                 </NuxtLink>
-                <span class="text-muted">
-                  · {{ opportunity.companyName }}
+                <p class="sales-row-meta">
+                  {{ opportunity.companyName }}
                   · {{ opportunityStageLabel(opportunity.stage) }}
                   · {{ opportunity.nextActivity ? activityTypeLabel(opportunity.nextActivity.type) : 'No next action' }}
-                </span>
-              </li>
-            </ul>
-            <p
+                </p>
+              </div>
+            </li>
+            <li
               v-if="!data.work.openOpportunities.length"
-              class="mt-2 text-sm text-muted"
+              class="sales-row"
             >
-              No open opportunities.
-            </p>
-          </div>
+              <p class="text-sm text-muted">
+                No open opportunities.
+              </p>
+            </li>
+          </SalesRowGroup>
         </div>
       </AppPanel>
+
+      <AppPanel
+        title="Reporting"
+        description="Date range applies to period outcomes, source wins, and campaign wins. Pipeline and current-state counts stay live."
+      >
+        <div class="flex flex-wrap items-end gap-3">
+          <AppField label="Period">
+            <select
+              v-model="preset"
+              class="control"
+            >
+              <option
+                v-for="code in REPORT_RANGE_PRESETS"
+                :key="code"
+                :value="code"
+              >
+                {{ presetLabel[code] }}
+              </option>
+            </select>
+          </AppField>
+          <AppField
+            v-if="preset === 'custom'"
+            label="Start"
+          >
+            <input
+              v-model="start"
+              class="control"
+              type="date"
+            >
+          </AppField>
+          <AppField
+            v-if="preset === 'custom'"
+            label="End"
+          >
+            <input
+              v-model="end"
+              class="control"
+              type="date"
+            >
+          </AppField>
+        </div>
+      </AppPanel>
+
       <div class="stat-grid">
         <NuxtLink
           to="/opportunities"
@@ -286,17 +427,6 @@ const presetLabel: Record<string, string> = {
           </p>
           <p class="mt-1 font-display text-2xl font-semibold tabular-nums">
             {{ usd(data.current.openPipelineMrrCents) }}
-          </p>
-        </NuxtLink>
-        <NuxtLink
-          to="/activities?queue=overdue"
-          class="stat-cell stat-link"
-        >
-          <p class="text-sm text-muted">
-            Overdue activities
-          </p>
-          <p class="mt-1 font-display text-2xl font-semibold tabular-nums">
-            {{ data.current.activities.overdue }}
           </p>
         </NuxtLink>
         <component
@@ -345,7 +475,7 @@ const presetLabel: Record<string, string> = {
                   Leads
                 </th>
                 <th class="num">
-                  Opps
+                  Opportunities
                 </th>
                 <th class="num">
                   Won
@@ -406,7 +536,7 @@ const presetLabel: Record<string, string> = {
                   Leads
                 </th>
                 <th class="num">
-                  Click → Lead
+                  Click to lead
                 </th>
                 <th class="num">
                   Won
@@ -468,7 +598,7 @@ const presetLabel: Record<string, string> = {
                   Leads
                 </th>
                 <th class="num">
-                  Click → Lead
+                  Click to lead
                 </th>
               </tr>
             </thead>

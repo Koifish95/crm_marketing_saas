@@ -27,12 +27,22 @@ type Activity = {
   completedAt: string | Date | null
   opportunityId: number | null
   leadId: number | null
+  accountId: number | null
   ownerUserId: number | null
 }
 
 const route = useRoute()
 const queues = ACTIVITY_QUEUE_QUERY_VALUES
 type Queue = (typeof queues)[number]
+
+const queueLabels: Record<Queue, string> = {
+  overdue: 'Overdue',
+  due_today: 'Due today',
+  upcoming: 'Upcoming',
+  open: 'Open',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+}
 
 const queue = ref<Queue>(activityQueueFromQuery(route.query.queue))
 const mine = ref(false)
@@ -62,6 +72,30 @@ function dueLabel(value: string | Date | null) {
     return 'No due date'
   }
   return new Date(value).toLocaleString()
+}
+
+function recordLink(activity: Activity) {
+  if (activity.opportunityId) {
+    const opportunity = opportunities.value?.find(row => row.id === activity.opportunityId)
+    return {
+      to: `/opportunities/${activity.opportunityId}`,
+      label: opportunity?.name || 'Opportunity',
+    }
+  }
+  if (activity.leadId) {
+    const lead = leads.value?.find(row => row.id === activity.leadId)
+    return {
+      to: `/leads/${activity.leadId}`,
+      label: lead?.displayName || 'Lead',
+    }
+  }
+  if (activity.accountId) {
+    return {
+      to: `/companies/${activity.accountId}`,
+      label: 'Company',
+    }
+  }
+  return null
 }
 
 async function setQueue(next: Queue) {
@@ -123,11 +157,94 @@ async function complete(activity: Activity, payload: {
   <section class="space-y-6">
     <AppPageHeader
       title="Activities"
-      description="Sales follow-up queue. Complete an activity, record an outcome, and schedule the next attempt without leaving this page."
+      description="Work the queue: complete the current task, record an outcome, and schedule the next follow-up without leaving this page."
     />
     <AppAlert v-if="error || errorMessage">
       {{ errorMessage || 'Could not load activities.' }}
     </AppAlert>
+    <div
+      class="flex flex-wrap items-center gap-2"
+      role="group"
+      aria-label="Activity queue"
+    >
+      <AppButton
+        v-for="code in queues"
+        :key="code"
+        type="button"
+        :variant="queue === code ? 'primary' : 'secondary'"
+        :aria-pressed="queue === code"
+        @click="setQueue(code)"
+      >
+        {{ queueLabels[code] }}
+      </AppButton>
+      <label class="touch-row ml-2">
+        <input
+          v-model="mine"
+          type="checkbox"
+        >
+        Mine
+      </label>
+    </div>
+    <SalesLoading
+      v-if="pending && !activities"
+      label="Loading activities"
+    />
+    <AppEmpty
+      v-else-if="!pending && !activities?.length"
+      title="No activities in this queue"
+      description="Switch queues, clear Mine, or add a follow-up below."
+    />
+    <ul
+      v-else-if="activities?.length"
+      class="record-list"
+    >
+      <li
+        v-for="activity in activities"
+        :key="activity.id"
+        class="record-item"
+      >
+        <p
+          class="record-item-title"
+          :class="{ 'line-through text-muted': activity.status === 'completed' || activity.status === 'cancelled' }"
+        >
+          {{ activity.description }}
+        </p>
+        <p class="record-item-meta">
+          {{ activityTypeLabel(activity.type) }}
+          · {{ activity.status }}
+          · {{ dueLabel(activity.dueAt) }}
+          <span v-if="activity.outcome">
+            · {{ activityOutcomeLabel(activity.outcome) }}
+          </span>
+          <template v-if="recordLink(activity)">
+            ·
+            <NuxtLink
+              :to="recordLink(activity)?.to"
+              class="font-medium text-brand-700"
+            >
+              {{ recordLink(activity)?.label }}
+            </NuxtLink>
+          </template>
+        </p>
+        <div
+          v-if="activity.status === 'open'"
+          class="record-item-actions"
+        >
+          <AppButton
+            variant="secondary"
+            @click="completingId = completingId === activity.id ? null : activity.id"
+          >
+            {{ completingId === activity.id ? 'Close' : 'Complete' }}
+          </AppButton>
+        </div>
+        <SalesActivityComplete
+          v-if="completingId === activity.id"
+          :activity-type="activity.type"
+          @cancel="completingId = null"
+          @complete="payload => complete(activity, payload)"
+        />
+      </li>
+    </ul>
     <AppPanel title="New activity">
       <form
         class="grid gap-4 sm:grid-cols-2"
@@ -212,69 +329,5 @@ async function complete(activity: Activity, payload: {
         </div>
       </form>
     </AppPanel>
-    <div class="flex flex-wrap items-center gap-2">
-      <AppButton
-        v-for="code in queues"
-        :key="code"
-        type="button"
-        :variant="queue === code ? 'primary' : 'secondary'"
-        @click="setQueue(code)"
-      >
-        {{ code.replace('_', ' ') }}
-      </AppButton>
-      <label class="touch-row ml-2">
-        <input
-          v-model="mine"
-          type="checkbox"
-        >
-        Mine
-      </label>
-    </div>
-    <AppEmpty
-      v-if="!pending && !activities?.length"
-      title="No activities in this queue"
-    />
-    <ul
-      v-else
-      class="record-list"
-    >
-      <li
-        v-for="activity in activities"
-        :key="activity.id"
-        class="record-item"
-      >
-        <p
-          class="record-item-title"
-          :class="{ 'line-through text-muted': activity.status === 'completed' || activity.status === 'cancelled' }"
-        >
-          {{ activity.description }}
-        </p>
-        <p class="record-item-meta">
-          {{ activityTypeLabel(activity.type) }}
-          · {{ activity.status }}
-          · {{ dueLabel(activity.dueAt) }}
-          <span v-if="activity.outcome">
-            · {{ activityOutcomeLabel(activity.outcome) }}
-          </span>
-        </p>
-        <div
-          v-if="activity.status === 'open'"
-          class="record-item-actions"
-        >
-          <AppButton
-            variant="secondary"
-            @click="completingId = completingId === activity.id ? null : activity.id"
-          >
-            {{ completingId === activity.id ? 'Close' : 'Complete' }}
-          </AppButton>
-        </div>
-        <SalesActivityComplete
-          v-if="completingId === activity.id"
-          :activity-type="activity.type"
-          @cancel="completingId = null"
-          @complete="payload => complete(activity, payload)"
-        />
-      </li>
-    </ul>
   </section>
 </template>
