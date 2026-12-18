@@ -17,7 +17,7 @@ const query = computed(() => ({
   recordKind: props.recordKind,
   recordId: String(props.recordId),
 }))
-const { data: notes, refresh } = await useFetch<HistoryNote[]>('/api/notes', { query })
+const { data: notes, error, pending, refresh } = await useFetch<HistoryNote[]>('/api/notes', { query })
 
 function when(value: string | Date | number) {
   return new Date(value).toLocaleString()
@@ -44,8 +44,16 @@ async function addNote() {
 
 <template>
   <AppPanel title="History">
-    <AppAlert v-if="errorMessage">
-      {{ errorMessage }}
+    <AppAlert v-if="errorMessage || error">
+      {{ errorMessage || 'Could not load history.' }}
+      <button
+        v-if="error"
+        type="button"
+        class="underline"
+        @click="refresh()"
+      >
+        Retry
+      </button>
     </AppAlert>
     <form
       class="space-y-3"
@@ -69,8 +77,12 @@ async function addNote() {
         Add to history
       </AppButton>
     </form>
+    <SalesLoading
+      v-if="pending"
+      label="Loading history"
+    />
     <ul
-      v-if="notes?.length"
+      v-else-if="!error && notes?.length"
       class="mt-4 space-y-3"
     >
       <li
@@ -81,13 +93,13 @@ async function addNote() {
         <p class="text-xs text-muted">
           {{ when(note.createdAt) }}
         </p>
-        <p class="mt-1 whitespace-pre-wrap text-sm">
+        <p class="mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">
           {{ note.body }}
         </p>
       </li>
     </ul>
     <p
-      v-else
+      v-else-if="!error"
       class="mt-3 text-sm text-muted"
     >
       No history yet.
