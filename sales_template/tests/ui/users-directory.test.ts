@@ -21,6 +21,12 @@ describe('Users directory', () => {
     expect(page).toContain('It is not shown again')
   })
 
+  it('asks a second time before locking an account', () => {
+    expect(page).toContain('@click="startLock"')
+    expect(page).toContain('Confirm lock')
+    expect(page).toContain('@click="setActive(false)"')
+  })
+
   it('refuses self-service lock and password changes from this page', () => {
     expect(page).toContain('managingSelf')
     expect(page).toContain('You cannot lock it or change its password from here')

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { SALES_ROLES, formatAccountWhen, salesRoleLabel, salesRoleTone, summarizePeople } from '~/utils/sales-account'
+
 definePageMeta({
   layout: 'internal',
   middleware: ['auth', 'admin'],
@@ -19,11 +21,7 @@ type ManagedUser = {
   lastLoginAt: string | null
 }
 
-const ROLES = [
-  { value: 'ADMIN', label: 'Admin' },
-  { value: 'STAFF', label: 'Staff' },
-  { value: 'VIEWER', label: 'Viewer' },
-] as const
+const ROLES = SALES_ROLES
 
 const search = ref('')
 const roleFilter = ref('')
@@ -51,6 +49,8 @@ const resetPassword = ref('')
 const errorMessage = ref('')
 const notice = ref('')
 const saving = ref(false)
+const busy = ref('')
+const confirmingLock = ref(false)
 
 const actorId = computed(() => me.value?.user?.id ?? null)
 const people = computed(() => users.value ?? [])
@@ -59,20 +59,15 @@ const countLabel = computed(() => {
   return count === 1 ? '1 person' : `${count} people`
 })
 const managingSelf = computed(() => selected.value != null && selected.value.id === actorId.value)
+const summary = computed(() => summarizePeople(people.value))
+const roleChanged = computed(() => selected.value != null && draftRole.value !== selected.value.role)
 
 function roleLabel(value: string) {
-  return ROLES.find(item => item.value === value)?.label ?? value
+  return salesRoleLabel(value)
 }
 
 function lastLoginLabel(value: string | null) {
-  if (!value) {
-    return 'Never'
-  }
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return 'Never'
-  }
-  return date.toLocaleString()
+  return formatAccountWhen(value)
 }
 
 function messageOf(caught: unknown, fallback: string) {
@@ -119,15 +114,32 @@ function openPerson(person: ManagedUser) {
   resetPassword.value = ''
   notice.value = ''
   errorMessage.value = ''
+  confirmingLock.value = false
   personOpen.value = true
 }
 
 function closePerson() {
   personOpen.value = false
   selected.value = null
+  confirmingLock.value = false
   resetPassword.value = ''
   notice.value = ''
   errorMessage.value = ''
+}
+
+async function focusById(id: string) {
+  await nextTick()
+  document.getElementById(id)?.focus()
+}
+
+function startLock() {
+  confirmingLock.value = true
+  void focusById('users-lock-confirm')
+}
+
+function cancelLock() {
+  confirmingLock.value = false
+  void focusById('users-lock-start')
 }
 
 function remember(updated: ManagedUser) {
@@ -140,6 +152,7 @@ function remember(updated: ManagedUser) {
 async function createUser() {
   errorMessage.value = ''
   saving.value = true
+  busy.value = 'create'
   try {
     await $fetch('/api/admin/users', {
       method: 'POST',
@@ -157,6 +170,7 @@ async function createUser() {
     errorMessage.value = messageOf(caught, 'Could not create that user.')
   } finally {
     saving.value = false
+    busy.value = ''
   }
 }
 
@@ -167,6 +181,7 @@ async function saveRole() {
   errorMessage.value = ''
   notice.value = ''
   saving.value = true
+  busy.value = 'role'
   try {
     const updated = await $fetch<ManagedUser>(`/api/admin/users/${selected.value.id}/role`, {
       method: 'POST',
@@ -179,6 +194,7 @@ async function saveRole() {
     errorMessage.value = messageOf(caught, 'Could not change that role.')
   } finally {
     saving.value = false
+    busy.value = ''
   }
 }
 
@@ -189,16 +205,19 @@ async function setActive(active: boolean) {
   errorMessage.value = ''
   notice.value = ''
   saving.value = true
+  busy.value = 'active'
   try {
     const action = active ? 'activate' : 'deactivate'
     const updated = await $fetch<ManagedUser>(`/api/admin/users/${selected.value.id}/${action}`, { method: 'POST' })
     remember(updated)
+    confirmingLock.value = false
     notice.value = active ? 'Account unlocked.' : 'Account locked.'
     await refresh()
   } catch (caught: unknown) {
     errorMessage.value = messageOf(caught, 'Could not change that account.')
   } finally {
     saving.value = false
+    busy.value = ''
   }
 }
 
@@ -209,6 +228,7 @@ async function savePassword() {
   errorMessage.value = ''
   notice.value = ''
   saving.value = true
+  busy.value = 'password'
   try {
     const updated = await $fetch<ManagedUser>(`/api/admin/users/${selected.value.id}/password-reset`, {
       method: 'POST',
@@ -222,6 +242,7 @@ async function savePassword() {
     errorMessage.value = messageOf(caught, 'Could not save that password.')
   } finally {
     saving.value = false
+    busy.value = ''
   }
 }
 
@@ -232,6 +253,7 @@ async function requireChange() {
   errorMessage.value = ''
   notice.value = ''
   saving.value = true
+  busy.value = 'require'
   try {
     const updated = await $fetch<ManagedUser>(`/api/admin/users/${selected.value.id}/require-password-change`, { method: 'POST' })
     remember(updated)
@@ -241,6 +263,7 @@ async function requireChange() {
     errorMessage.value = messageOf(caught, 'Could not require a password change.')
   } finally {
     saving.value = false
+    busy.value = ''
   }
 }
 </script>
@@ -252,9 +275,39 @@ async function requireChange() {
         <h1 class="directory-title">
           Users
         </h1>
-        <p class="directory-count">
+        <p
+          class="directory-count"
+          aria-live="polite"
+        >
           {{ pending && !users ? 'Loading…' : countLabel }}
         </p>
+        <ul
+          v-if="users && people.length > 0"
+          class="users-summary"
+          aria-label="Role summary"
+        >
+          <li
+            v-for="item in ROLES"
+            :key="item.value"
+          >
+            <AppBadge :tone="salesRoleTone(item.value)">
+              {{ item.label }}
+            </AppBadge>
+            {{ summary.roles[item.value] }}
+          </li>
+          <li v-if="summary.locked > 0">
+            <AppBadge tone="warning">
+              Locked
+            </AppBadge>
+            {{ summary.locked }}
+          </li>
+          <li v-if="summary.mustChange > 0">
+            <AppBadge tone="muted">
+              Password change due
+            </AppBadge>
+            {{ summary.mustChange }}
+          </li>
+        </ul>
       </div>
       <AppButton
         type="button"
@@ -310,24 +363,38 @@ async function requireChange() {
     </div>
 
     <div class="table-wrap">
-      <table class="data-table">
+      <table class="data-table users-table">
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Email</th>
-            <th>Role</th>
-            <th>Status</th>
+            <th scope="col">
+              Name
+            </th>
+            <th scope="col">
+              Email
+            </th>
+            <th scope="col">
+              Role
+            </th>
+            <th scope="col">
+              Status
+            </th>
+            <th scope="col">
+              Last login
+            </th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="pending && !users">
-            <td colspan="4">
-              Loading…
+            <td colspan="5">
+              <SalesLoading
+                label="Loading users"
+                :rows="3"
+              />
             </td>
           </tr>
           <tr v-else-if="people.length === 0">
             <td
-              colspan="4"
+              colspan="5"
               class="directory-empty"
             >
               No people match.
@@ -337,14 +404,54 @@ async function requireChange() {
             v-for="person in people"
             :key="person.id"
             class="directory-row"
-            tabindex="0"
             @click="openPerson(person)"
-            @keydown.enter="openPerson(person)"
           >
-            <td>{{ person.displayName }}</td>
-            <td>{{ person.email }}</td>
-            <td>{{ roleLabel(person.role) }}</td>
-            <td>{{ person.active ? 'Active' : 'Locked' }}</td>
+            <td data-label="Name">
+              <div class="users-cell">
+                <button
+                  type="button"
+                  class="users-open"
+                  :aria-label="`Manage ${person.displayName}`"
+                  @click.stop="openPerson(person)"
+                >
+                  {{ person.displayName }}
+                </button>
+                <span
+                  v-if="person.id === actorId"
+                  class="users-you"
+                >You</span>
+              </div>
+            </td>
+            <td data-label="Email">
+              {{ person.email }}
+            </td>
+            <td data-label="Role">
+              <div class="users-cell">
+                <AppBadge
+                  class="users-badge"
+                  :tone="salesRoleTone(person.role)"
+                >
+                  {{ roleLabel(person.role) }}
+                </AppBadge>
+              </div>
+            </td>
+            <td data-label="Status">
+              <div class="users-cell">
+                <AppBadge
+                  class="users-badge"
+                  :tone="person.active ? 'success' : 'warning'"
+                >
+                  {{ person.active ? 'Active' : 'Locked' }}
+                </AppBadge>
+                <span
+                  v-if="person.mustChangePassword"
+                  class="users-flag"
+                >Password change due</span>
+              </div>
+            </td>
+            <td data-label="Last login">
+              {{ lastLoginLabel(person.lastLoginAt) }}
+            </td>
           </tr>
         </tbody>
       </table>
@@ -425,7 +532,7 @@ async function requireChange() {
         <div class="directory-actions">
           <AppButton
             type="submit"
-            :loading="saving"
+            :loading="busy === 'create'"
           >
             Create user
           </AppButton>
@@ -520,31 +627,68 @@ async function requireChange() {
           <AppButton
             type="button"
             variant="secondary"
-            :disabled="managingSelf"
-            :loading="saving"
+            :disabled="managingSelf || !roleChanged || saving"
+            :loading="busy === 'role'"
             @click="saveRole"
           >
             Save role
           </AppButton>
           <AppButton
-            v-if="selected.active"
+            v-if="selected.active && !confirmingLock"
+            id="users-lock-start"
             type="button"
             variant="secondary"
-            :disabled="managingSelf"
-            :loading="saving"
-            @click="setActive(false)"
+            :disabled="managingSelf || saving"
+            @click="startLock"
           >
             Lock
           </AppButton>
           <AppButton
-            v-else
+            v-else-if="!selected.active"
             type="button"
             variant="secondary"
-            :loading="saving"
+            :disabled="saving"
+            :loading="busy === 'active'"
             @click="setActive(true)"
           >
             Unlock
           </AppButton>
+        </div>
+        <p
+          v-if="roleChanged && !managingSelf"
+          class="directory-note"
+        >
+          {{ roleLabel(selected.role) }} → {{ roleLabel(draftRole) }}. Save role to apply.
+        </p>
+        <div
+          v-if="selected.active && confirmingLock"
+          class="users-confirm"
+          role="group"
+          aria-labelledby="lock-confirm-text"
+        >
+          <p id="lock-confirm-text">
+            Lock {{ selected.displayName }}? They cannot sign in until an admin unlocks the account.
+          </p>
+          <div class="directory-actions">
+            <AppButton
+              id="users-lock-confirm"
+              type="button"
+              variant="danger"
+              :disabled="saving"
+              :loading="busy === 'active'"
+              @click="setActive(false)"
+            >
+              Confirm lock
+            </AppButton>
+            <AppButton
+              type="button"
+              variant="secondary"
+              :disabled="saving"
+              @click="cancelLock"
+            >
+              Keep active
+            </AppButton>
+          </div>
         </div>
         <AppField label="New password">
           <input
@@ -562,8 +706,8 @@ async function requireChange() {
           <AppButton
             type="button"
             variant="secondary"
-            :disabled="managingSelf || resetPassword.length === 0"
-            :loading="saving"
+            :disabled="managingSelf || resetPassword.length === 0 || saving"
+            :loading="busy === 'password'"
             @click="savePassword"
           >
             Save password
@@ -571,8 +715,8 @@ async function requireChange() {
           <AppButton
             type="button"
             variant="secondary"
-            :disabled="managingSelf"
-            :loading="saving"
+            :disabled="managingSelf || saving"
+            :loading="busy === 'require'"
             @click="requireChange"
           >
             Require password change
@@ -582,3 +726,127 @@ async function requireChange() {
     </dialog>
   </section>
 </template>
+
+<style scoped>
+.users-summary {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1rem;
+  font-size: 0.8125rem;
+  color: var(--color-ink);
+}
+
+.users-summary li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.users-open {
+  min-height: 2.75rem;
+  padding: 0;
+  text-align: left;
+  max-width: 100%;
+  font-weight: 600;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+}
+
+.users-open:hover,
+.users-open:focus-visible {
+  text-decoration-color: currentcolor;
+}
+
+.users-you,
+.users-flag {
+  display: block;
+  margin-top: 0.125rem;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.users-table td {
+  vertical-align: middle;
+}
+
+.users-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.users-badge {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.users-confirm {
+  display: grid;
+  gap: 0.75rem;
+  border: 1px solid var(--color-line);
+  border-left: 3px solid var(--color-danger-700);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-50);
+  color: var(--color-ink);
+  padding: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.directory-facts dd,
+.directory-dialog-head h2,
+.directory-dialog-head .directory-note {
+  overflow-wrap: anywhere;
+}
+
+.directory-dialog-head > div {
+  min-width: 0;
+}
+
+/* Narrow screens: each person is a labelled card, no sideways scroll. */
+@media (max-width: 639px) {
+  .users-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .users-table,
+  .users-table tbody,
+  .users-table tr,
+  .users-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .users-table tr {
+    padding: 0.5rem 0.875rem;
+  }
+
+  .users-table td {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.15rem 0;
+  }
+
+  .users-table td[colspan] {
+    display: block;
+  }
+
+  .users-table td:not([colspan])::before {
+    content: attr(data-label);
+    color: var(--color-muted);
+    font-size: 0.8125rem;
+  }
+}
+</style>
