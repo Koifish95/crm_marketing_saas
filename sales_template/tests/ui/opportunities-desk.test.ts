@@ -2,9 +2,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  clipOpportunitySearch,
   groupOpportunitiesForDesk,
+  OPPORTUNITY_SEARCH_MAX,
   opportunityDeskCounts,
   opportunityDeskFilterFromQuery,
+  opportunityDeskSelectedFromQuery,
   opportunityDeskStageQuery,
   opportunityNextFlag,
   opportunityNextLabel,
@@ -101,9 +104,12 @@ describe('opportunities desk: search', () => {
   it('header search is a labelled search landmark, debounced into the existing API query', () => {
     expect(page).toContain('role="search"')
     expect(page).toMatch(/<label\s+for="opp-search"\s+class="sr-only"\s*>Search opportunities<\/label>/)
-    expect(page).toMatch(/setTimeout\(\(\) => \{\s*searchQuery\.value = value\.trim\(\)/)
+    expect(page).toMatch(/setTimeout\(\(\) => \{\s*searchQuery\.value = clipOpportunitySearch\(value\)/)
     expect(page).toContain('search: searchQuery.value || undefined')
     expect(page).toContain('useFetch<OpportunityDeskRow[]>(\'/api/opportunities\', { query })')
+    expect(page).toContain(':maxlength="OPPORTUNITY_SEARCH_MAX"')
+    expect(OPPORTUNITY_SEARCH_MAX).toBe(200)
+    expect(clipOpportunitySearch(`  ${'a'.repeat(220)}  `)).toHaveLength(200)
   })
 
   it('keeps the company filter from /companies/[id] (?accountId=) and lets it be cleared', () => {
@@ -117,6 +123,23 @@ describe('opportunities desk: search', () => {
     expect(page).toContain('\'No opportunities yet\'')
     expect(page).toContain('Could not load opportunities.')
     expect(page).toContain('<SalesLoading')
+  })
+
+  it('keeps the last successful rows when a later fetch fails', () => {
+    expect(page).toContain('lastGoodRows')
+    expect(page).toContain('opportunities.value ?? lastGoodRows.value')
+    expect(page).toMatch(/<AppAlert v-if="error">[\s\S]*<SalesLoading\s+v-if="loading"/)
+    expect(page).not.toMatch(/<AppAlert v-if="error">[\s\S]*v-else-if="loading"/)
+    expect(page).toContain('v-else-if="rows.length"')
+  })
+
+  it('applies later ?stage= and ?selected= changes without remounting the page', () => {
+    expect(page).toContain('watch(() => [route.query.stage, route.query.selected]')
+    expect(page).toContain('opportunityDeskFilterFromQuery(route.query.stage)')
+    expect(page).toContain('opportunityDeskSelectedFromQuery(route.query.selected)')
+    expect(opportunityDeskSelectedFromQuery('12')).toBe(12)
+    expect(opportunityDeskSelectedFromQuery('0')).toBeNull()
+    expect(opportunityDeskSelectedFromQuery(['12'])).toBeNull()
   })
 })
 
@@ -149,7 +172,7 @@ describe('opportunities desk: inspector', () => {
   it('opens on row select, moves focus into it and keeps ?selected= in the URL', () => {
     expect(page).toMatch(/async function select\(id: number\) \{[\s\S]*selectedId\.value = id[\s\S]*syncQuery\(\)[\s\S]*inspector\.value\?\.focusHeading\(\)/)
     expect(page).toContain('next.selected = String(selectedId.value)')
-    expect(page).toContain('Number(route.query.selected)')
+    expect(page).toContain('opportunityDeskSelectedFromQuery(route.query.selected)')
   })
 
   it('closes with the close button or Escape, restoring scroll and focus to the row', () => {
@@ -164,6 +187,17 @@ describe('opportunities desk: inspector', () => {
     expect(page).toContain('grid-template-columns: minmax(0, 1fr) clamp(380px, 34vw, 500px);')
     expect(page).toMatch(/\.opp-inspector \{\s*position: fixed;\s*inset: var\(--sales-banner-h, 0px\) 0 0 0;/)
     expect(page).toContain(':inert="overlay && selectedRow ? true : undefined"')
+    expect(page).toContain('.opp-inspector.is-overlay')
+    expect(page).toContain('left: var(--sales-rail-w, 14rem);')
+  })
+
+  it('overlay inspector is a modal dialog that traps Tab and inerts the Sales shell', () => {
+    expect(inspector).toContain(':role="overlay ? \'dialog\' : undefined"')
+    expect(inspector).toContain(':aria-modal="overlay ? \'true\' : undefined"')
+    expect(inspector).toContain('event.key !== \'Tab\'')
+    expect(page).toContain('.sales-mobile-header')
+    expect(page).toContain('.sales-rail')
+    expect(page).toContain('setShellChromeInert')
   })
 
   it('loads only the selected opportunity (no per-row requests from the list)', () => {

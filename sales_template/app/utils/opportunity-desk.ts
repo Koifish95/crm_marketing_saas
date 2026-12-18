@@ -59,6 +59,22 @@ export function opportunityDeskStageQuery(view: OpportunityDeskView, stage: stri
   return stage && isActiveOpportunityStage(stage) ? stage : undefined
 }
 
+/** `?selected=` is a positive integer opportunity id, or nothing. */
+export function opportunityDeskSelectedFromQuery(value: unknown): number | null {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    return null
+  }
+  const id = Number(value)
+  return id > 0 ? id : null
+}
+
+/** GET /api/opportunities rejects search longer than 200 characters. */
+export const OPPORTUNITY_SEARCH_MAX = 200
+
+export function clipOpportunitySearch(value: string) {
+  return value.trim().slice(0, OPPORTUNITY_SEARCH_MAX)
+}
+
 export function opportunityDeskCounts(rows: OpportunityDeskRow[]) {
   let open = 0
   let won = 0

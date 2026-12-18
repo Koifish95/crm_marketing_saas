@@ -39,7 +39,10 @@ const emit = defineEmits<{
 }>()
 
 const headingEl = ref<HTMLElement | null>(null)
+const panelEl = ref<HTMLElement | null>(null)
 const id = computed(() => props.opportunity.id)
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const { data: lines, error: linesError, status: linesStatus, refresh: refreshLines } = useLazyFetch<Line[]>(
   () => `/api/opportunities/${id.value}/lines`,
@@ -85,10 +88,39 @@ function contactName(row: Contact) {
   return `${row.firstName} ${row.lastName}`.trim() || 'Unnamed contact'
 }
 
+function overlayFocusable() {
+  const root = panelEl.value
+  if (!root) {
+    return []
+  }
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    .filter(el => el.getClientRects().length > 0)
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
+    return
+  }
+  if (!props.overlay || event.key !== 'Tab' || !panelEl.value) {
+    return
+  }
+  const nodes = overlayFocusable()
+  const first = nodes[0]
+  const last = nodes[nodes.length - 1]
+  if (!first || !last) {
+    event.preventDefault()
+    headingEl.value?.focus()
+    return
+  }
+  const active = document.activeElement
+  if (event.shiftKey && (active === first || active === headingEl.value || !panelEl.value.contains(active))) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (active === last || !panelEl.value.contains(active))) {
+    event.preventDefault()
+    first.focus()
   }
 }
 
@@ -102,8 +134,11 @@ defineExpose({ focusHeading })
 <template>
   <aside
     :id="panelId"
+    ref="panelEl"
     class="opp-inspector"
     :class="{ 'is-overlay': overlay }"
+    :role="overlay ? 'dialog' : undefined"
+    :aria-modal="overlay ? 'true' : undefined"
     :aria-labelledby="`${panelId}-title`"
     @keydown="onKeydown"
   >

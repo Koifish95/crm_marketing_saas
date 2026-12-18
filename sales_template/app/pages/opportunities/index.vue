@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import {
+  clipOpportunitySearch,
   groupOpportunitiesForDesk,
+  OPPORTUNITY_SEARCH_MAX,
   opportunityDeskCounts,
   opportunityDeskFilterFromQuery,
+  opportunityDeskSelectedFromQuery,
   opportunityDeskStageQuery,
   type OpportunityDeskRow,
   type OpportunityDeskView,
@@ -21,7 +24,8 @@ useHead({
 /*
  * Opportunities desk (UI-7). Three panes at desktop width: the Sales rail,
  * this list, and a dismissible inspector for the selected row. Below 1280 px
- * the inspector covers the list at full width. URLs stay the same:
+ * the inspector is an overlay sheet (full width on phones; beside the rail
+ * from 1024 px). URLs stay the same:
  * `?accountId=` (from a company) and `?stage=` still filter; `?selected=`
  * keeps the open inspector across reloads.
  */
@@ -39,7 +43,7 @@ const initialFilter = opportunityDeskFilterFromQuery(route.query.stage)
 const view = ref<OpportunityDeskView>(initialFilter.view)
 const onlyStage = ref<string | null>(initialFilter.stage)
 const accountId = computed(() => (typeof route.query.accountId === 'string' ? route.query.accountId : ''))
-const selectedId = ref<number | null>(Number(route.query.selected) || null)
+const selectedId = ref<number | null>(opportunityDeskSelectedFromQuery(route.query.selected))
 
 const search = ref('')
 const searchQuery = ref('')
@@ -47,7 +51,7 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch(search, (value) => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
-    searchQuery.value = value.trim()
+    searchQuery.value = clipOpportunitySearch(value)
   }, 250)
 })
 
@@ -61,12 +65,20 @@ const query = computed(() => ({
 }))
 const { data: opportunities, error, status } = await useFetch<OpportunityDeskRow[]>('/api/opportunities', { query })
 
-const rows = computed(() => opportunities.value ?? [])
+/* Keep the last successful payload so a later fetch error does not blank the list. */
+const lastGoodRows = ref<OpportunityDeskRow[]>([])
+watch(opportunities, (value) => {
+  if (value) {
+    lastGoodRows.value = value
+  }
+}, { immediate: true })
+
+const rows = computed(() => opportunities.value ?? lastGoodRows.value)
 const counts = computed(() => opportunityDeskCounts(rows.value))
 const groups = computed(() => groupOpportunitiesForDesk(rows.value, view.value, onlyStage.value))
 const visibleRows = computed(() => groups.value.flatMap(group => group.rows))
 const visibleCount = computed(() => visibleRows.value.length)
-const loading = computed(() => status.value === 'pending' && !opportunities.value)
+const loading = computed(() => status.value === 'pending' && !rows.value.length)
 const selectedRow = computed(() => visibleRows.value.find(row => row.id === selectedId.value) ?? null)
 const filterCompany = computed(() => companies.value?.find(row => String(row.id) === accountId.value)?.name
   ?? (accountId.value ? `Company #${accountId.value}` : ''))
@@ -111,10 +123,42 @@ function clearCompany() {
 /* ---- Inspector: open, close, restore position ---- */
 const wide = ref(true)
 const overlay = computed(() => !wide.value)
+const overlayOpen = computed(() => overlay.value && Boolean(selectedRow.value))
 const inspector = ref<{ focusHeading: () => void } | null>(null)
 let mql: MediaQueryList | null = null
 let savedScrollY = 0
 let returnFocusId: number | null = null
+let lockedScroll = false
+
+const SHELL_INERT_SELECTORS = [
+  '.sales-skip-link',
+  '.app-env-banner',
+  '.sales-rail',
+  '.sales-rail-backdrop',
+  '.sales-mobile-header',
+]
+
+function setShellChromeInert(on: boolean) {
+  if (!import.meta.client) {
+    return
+  }
+  for (const selector of SHELL_INERT_SELECTORS) {
+    document.querySelectorAll(selector).forEach((node) => {
+      if (on) {
+        node.setAttribute('inert', '')
+      } else {
+        node.removeAttribute('inert')
+      }
+    })
+  }
+  if (on && !lockedScroll) {
+    document.body.style.overflow = 'hidden'
+    lockedScroll = true
+  } else if (!on && lockedScroll) {
+    document.body.style.overflow = ''
+    lockedScroll = false
+  }
+}
 
 function onMediaChange() {
   wide.value = mql?.matches ?? true
@@ -126,9 +170,31 @@ onMounted(() => {
   mql.addEventListener('change', onMediaChange)
 })
 
+watch(overlayOpen, (on) => {
+  setShellChromeInert(on)
+}, { flush: 'post' })
+
 onBeforeUnmount(() => {
   mql?.removeEventListener('change', onMediaChange)
   clearTimeout(searchTimer)
+  setShellChromeInert(false)
+})
+
+/* Query-only navigation reuses this page (rail link, back/forward). */
+watch(() => [route.query.stage, route.query.selected] as const, async () => {
+  const filter = opportunityDeskFilterFromQuery(route.query.stage)
+  view.value = filter.view
+  onlyStage.value = filter.stage
+  const nextSelected = opportunityDeskSelectedFromQuery(route.query.selected)
+  if (selectedId.value === nextSelected) {
+    return
+  }
+  selectedId.value = nextSelected
+  if (nextSelected) {
+    returnFocusId = nextSelected
+    await nextTick()
+    inspector.value?.focusHeading()
+  }
 })
 
 async function select(id: number) {
@@ -210,6 +276,7 @@ async function onCreated(id: number) {
               class="control pl-9"
               placeholder="Search by name"
               autocomplete="off"
+              :maxlength="OPPORTUNITY_SEARCH_MAX"
             >
           </div>
           <AppButton @click="createOpen = true">
@@ -274,17 +341,17 @@ async function onCreated(id: number) {
         Could not load opportunities.
       </AppAlert>
       <SalesLoading
-        v-else-if="loading"
+        v-if="loading"
         label="Loading opportunities"
         :rows="5"
       />
       <AppEmpty
-        v-else-if="!rows.length"
+        v-else-if="!rows.length && !error"
         :title="searchQuery || accountId ? 'No matching opportunities' : 'No opportunities yet'"
         :description="searchQuery || accountId ? 'Try a different name or clear the company filter.' : 'Create one after the Company and Contacts exist.'"
       />
       <div
-        v-else
+        v-else-if="rows.length"
         class="space-y-5"
       >
         <OpportunitiesStageGroup
@@ -690,6 +757,13 @@ main.page-width:has(> .opp-desk) {
   gap: 0.75rem;
   border-left: 2px solid var(--color-line);
   padding-left: 0.875rem;
+}
+
+/* Rail is visible from 1024 px; keep the overlay sheet beside it. */
+@media (min-width: 1024px) and (max-width: 1279.98px) {
+  .opp-inspector.is-overlay {
+    left: var(--sales-rail-w, 14rem);
+  }
 }
 
 @media (min-width: 1280px) {
