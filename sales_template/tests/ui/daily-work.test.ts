@@ -37,6 +37,20 @@ describe('Dashboard prioritizes daily work', () => {
     expect(src).toContain('SalesLoading')
     expect(src).toContain('Could not load the dashboard.')
   })
+
+  it('keeps reporting period controls available when the dashboard request fails', () => {
+    const tpl = src.slice(src.indexOf('<template>'))
+    const reporting = tpl.indexOf('title="Reporting"')
+    const successOpen = tpl.indexOf('<template v-else-if="data">')
+    const successClose = tpl.indexOf('</template>', successOpen)
+    // Reporting panel sits outside the error/loading/success chain, so a bad
+    // period that makes the request 400 can still be changed.
+    expect(successClose).toBeGreaterThan(successOpen)
+    expect(reporting).toBeGreaterThan(successClose)
+    const reportsOpen = tpl.indexOf('<template v-if="data && !error">')
+    expect(reportsOpen).toBeGreaterThan(reporting)
+    expect(tpl.slice(successClose, reportsOpen)).toContain('v-model="preset"')
+  })
 })
 
 describe('Activities operate as a queue', () => {

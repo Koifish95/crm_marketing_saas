@@ -185,7 +185,7 @@ const presetLabel: Record<string, string> = {
       description="Start with overdue and due-today work. Reporting below is operational, not ROI. Outbound work starts as Company → Contacts → Opportunity."
     />
     <AppAlert v-if="error">
-      Could not load the dashboard. Refresh and try again.
+      Could not load the dashboard. Check the reporting period below, or refresh and try again.
     </AppAlert>
     <SalesLoading
       v-else-if="pending && !data"
@@ -363,49 +363,51 @@ const presetLabel: Record<string, string> = {
           </SalesRowGroup>
         </div>
       </AppPanel>
+    </template>
 
-      <AppPanel
-        title="Reporting"
-        description="Date range applies to period outcomes, source wins, and campaign wins. Pipeline and current-state counts stay live."
-      >
-        <div class="flex flex-wrap items-end gap-3">
-          <AppField label="Period">
-            <select
-              v-model="preset"
-              class="control"
-            >
-              <option
-                v-for="code in REPORT_RANGE_PRESETS"
-                :key="code"
-                :value="code"
-              >
-                {{ presetLabel[code] }}
-              </option>
-            </select>
-          </AppField>
-          <AppField
-            v-if="preset === 'custom'"
-            label="Start"
+    <AppPanel
+      title="Reporting"
+      description="Date range applies to period outcomes, source wins, and campaign wins. Pipeline and current-state counts stay live."
+    >
+      <div class="flex flex-wrap items-end gap-3">
+        <AppField label="Period">
+          <select
+            v-model="preset"
+            class="control"
           >
-            <input
-              v-model="start"
-              class="control"
-              type="date"
+            <option
+              v-for="code in REPORT_RANGE_PRESETS"
+              :key="code"
+              :value="code"
             >
-          </AppField>
-          <AppField
-            v-if="preset === 'custom'"
-            label="End"
+              {{ presetLabel[code] }}
+            </option>
+          </select>
+        </AppField>
+        <AppField
+          v-if="preset === 'custom'"
+          label="Start"
+        >
+          <input
+            v-model="start"
+            class="control"
+            type="date"
           >
-            <input
-              v-model="end"
-              class="control"
-              type="date"
-            >
-          </AppField>
-        </div>
-      </AppPanel>
+        </AppField>
+        <AppField
+          v-if="preset === 'custom'"
+          label="End"
+        >
+          <input
+            v-model="end"
+            class="control"
+            type="date"
+          >
+        </AppField>
+      </div>
+    </AppPanel>
 
+    <template v-if="data && !error">
       <div class="stat-grid">
         <NuxtLink
           to="/opportunities"
