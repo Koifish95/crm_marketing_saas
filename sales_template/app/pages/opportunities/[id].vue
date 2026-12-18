@@ -10,18 +10,21 @@ import {
   opportunityStageLabel,
   type OpportunityStage,
 } from '#shared/utils/pipeline'
-import { formatUsdFromCents } from '#shared/utils/money'
-import { OFFER_PRICING_TYPES, offerPricingTypeLabel } from '#shared/utils/catalog'
+import { formatUsdFromCents, formatUsdGrouped } from '#shared/utils/money'
+import { proposalStatusDisplay } from '#shared/utils/proposals'
+import { utcNowMs } from '#shared/utils/time'
+import { opportunityDueLabel } from '~/utils/opportunity-desk'
 import {
-  canCreateProposalRevision,
-  canRecordIssuedProposalActions,
-  canUploadSignedProposal,
-  formatProposalLabel,
-  isPastValidThrough,
-  proposalStatusDisplay,
-  resolveSelectedProposalRevision,
-} from '#shared/utils/proposals'
-import { denverYmd, utcNowMs } from '#shared/utils/time'
+  OPPORTUNITY_WORKSPACE_SECTIONS,
+  formDiffers,
+  opportunityCloseRequest,
+  opportunityNextAction,
+  opportunityStatusLine,
+  opportunityWorkspaceSectionFromHash,
+  openActivitiesByDue,
+  shouldSyncForm,
+  type OpportunityWorkspaceSection,
+} from '~/utils/opportunity-workspace'
 
 definePageMeta({
   layout: 'internal',
@@ -103,20 +106,6 @@ type ProposalBundle = {
   pastValidThrough: boolean
   label: string
 }
-
-const { data: companies } = await useFetch<Company[]>('/api/companies')
-const { data: assignees } = await useFetch<Assignee[]>('/api/assignees')
-const { data: sources } = await useFetch<Source[]>('/api/sources')
-const { data: campaigns } = await useFetch<Campaign[]>('/api/campaigns')
-const { data: offers } = await useFetch<Offer[]>('/api/offers', { query: { active: 'true' } })
-const { data: opportunity, error, pending, refresh } = await useFetch<Opportunity>(() => `/api/opportunities/${id.value}`)
-const { data: lines, refresh: refreshLines } = await useFetch<Line[]>(() => `/api/opportunities/${id.value}/lines`)
-const { data: contacts } = await useFetch<Contact[]>('/api/contacts', {
-  query: computed(() => ({ accountId: opportunity.value ? String(opportunity.value.accountId) : undefined })),
-})
-const { data: activities, refresh: refreshActivities } = await useFetch<Activity[]>('/api/activities', {
-  query: computed(() => ({ opportunityId: String(id.value) })),
-})
 type ServeHandoff = {
   companyName: string
   opportunityName: string
@@ -127,6 +116,19 @@ type ServeHandoff = {
   nextSteps: string[]
 }
 
+const { data: companies } = await useFetch<Company[]>('/api/companies')
+const { data: assignees } = await useFetch<Assignee[]>('/api/assignees')
+const { data: sources } = await useFetch<Source[]>('/api/sources')
+const { data: campaigns } = await useFetch<Campaign[]>('/api/campaigns')
+const { data: offers } = await useFetch<Offer[]>('/api/offers', { query: { active: 'true' } })
+const { data: opportunity, error, pending, refresh } = await useFetch<Opportunity>(() => `/api/opportunities/${id.value}`)
+const { data: lines, error: linesError, refresh: refreshLines } = await useFetch<Line[]>(() => `/api/opportunities/${id.value}/lines`)
+const { data: contacts } = await useFetch<Contact[]>('/api/contacts', {
+  query: computed(() => ({ accountId: opportunity.value ? String(opportunity.value.accountId) : undefined })),
+})
+const { data: activities, error: activitiesError, refresh: refreshActivities } = await useFetch<Activity[]>('/api/activities', {
+  query: computed(() => ({ opportunityId: String(id.value) })),
+})
 const { data: proposalBundle, refresh: refreshProposal } = await useFetch<ProposalBundle | null>(() => `/api/opportunities/${id.value}/proposal`)
 const { data: handoff, refresh: refreshHandoff } = await useFetch<ServeHandoff>(() => `/api/opportunities/${id.value}/handoff`)
 
@@ -147,104 +149,131 @@ const activityDescription = ref('')
 const activityType = ref('call')
 const activityDue = ref('')
 const completingId = ref<number | null>(null)
+const completingFrom = ref<'next' | 'list'>('list')
 const cancelOpenOnClose = ref(true)
 const confirmClose = ref<'won' | 'lost' | null>(null)
-const confirmIssue = ref(false)
-const lineDescription = ref('')
-const lineQuantity = ref('1')
-const linePrice = ref('')
-const lineType = ref('one_time')
-const lineOfferId = ref('')
-const editingLineId = ref<number | null>(null)
-const editOfferId = ref('')
-const editDescription = ref('')
-const editQuantity = ref('1')
-const editPrice = ref('')
-const editType = ref('one_time')
-const signedFileInput = ref<HTMLInputElement | null>(null)
-const selectedRevisionId = ref<number | null>(null)
-const proposalTitle = ref('')
-const proposalIntro = ref('')
-const proposalTerms = ref('')
-const proposalNotes = ref('')
-const proposalValidThrough = ref('')
-const proposalRecipientId = ref('')
+const confirmEl = ref<HTMLElement | null>(null)
+const activityInput = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
 const notice = ref('')
 const editingDetails = ref(false)
+const showLost = ref(false)
 const formError = ref('')
+let forceDetailsSync = false
 
-function callApi(url: string, opts: { method?: string, body?: unknown } = {}) {
-  return ($fetch as (input: string, init?: { method?: string, body?: unknown }) => Promise<unknown>)(url, opts)
-}
-
-function applyRevisionToForm(revision: ProposalRevision) {
-  proposalTitle.value = revision.title
-  proposalIntro.value = revision.intro || ''
-  proposalTerms.value = revision.terms || ''
-  proposalNotes.value = revision.notes || ''
-  proposalValidThrough.value = revision.validThrough || ''
-  proposalRecipientId.value = revision.recipientContactId ? String(revision.recipientContactId) : ''
-}
-
-function selectProposalRevision(revisionId: number) {
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return
+function detailsFrom(value: Opportunity) {
+  return {
+    name: value.name,
+    notes: value.notes || '',
+    primaryContactId: value.primaryContactId ? String(value.primaryContactId) : '',
+    ownerUserId: value.ownerUserId ? String(value.ownerUserId) : '',
+    sourceId: value.sourceId ? String(value.sourceId) : '',
+    campaignId: value.campaignId ? String(value.campaignId) : '',
+    sourceDetail: value.sourceDetail || '',
   }
-  const selected = resolveSelectedProposalRevision(bundle.revisions, revisionId, bundle.current)
-  selectedRevisionId.value = selected.id
-  applyRevisionToForm(selected)
 }
 
-watch(opportunity, (value) => {
+function detailsForm() {
+  return {
+    name: name.value,
+    notes: notes.value,
+    primaryContactId: primaryContactId.value,
+    ownerUserId: ownerUserId.value,
+    sourceId: sourceId.value,
+    campaignId: campaignId.value,
+    sourceDetail: sourceDetail.value,
+  }
+}
+
+function lossFrom(value: Opportunity) {
+  return { lossReason: value.lossReason || 'budget', lossNotes: value.lossNotes || '' }
+}
+
+/** A refresh (after a line, task or proposal change) never overwrites edits the person has not saved. */
+watch(opportunity, (value, previous) => {
   if (!value) {
     return
   }
-  name.value = value.name
-  notes.value = value.notes || ''
-  primaryContactId.value = value.primaryContactId ? String(value.primaryContactId) : ''
-  ownerUserId.value = value.ownerUserId ? String(value.ownerUserId) : ''
-  sourceId.value = value.sourceId ? String(value.sourceId) : ''
-  campaignId.value = value.campaignId ? String(value.campaignId) : ''
-  sourceDetail.value = value.sourceDetail || ''
-  lossReason.value = value.lossReason || 'budget'
-  lossNotes.value = value.lossNotes || ''
+  const detailsDirtyBefore = previous ? formDiffers(detailsFrom(previous), detailsForm()) : false
+  if (shouldSyncForm({ previousId: previous?.id, nextId: value.id, dirty: detailsDirtyBefore, force: forceDetailsSync })) {
+    const form = detailsFrom(value)
+    name.value = form.name
+    notes.value = form.notes
+    primaryContactId.value = form.primaryContactId
+    ownerUserId.value = form.ownerUserId
+    sourceId.value = form.sourceId
+    campaignId.value = form.campaignId
+    sourceDetail.value = form.sourceDetail
+  }
+  const lossDirtyBefore = previous ? formDiffers(lossFrom(previous), { lossReason: lossReason.value, lossNotes: lossNotes.value }) : false
+  if (shouldSyncForm({ previousId: previous?.id, nextId: value.id, dirty: lossDirtyBefore, force: forceDetailsSync })) {
+    lossReason.value = lossFrom(value).lossReason
+    lossNotes.value = lossFrom(value).lossNotes
+  }
+  forceDetailsSync = false
 }, { immediate: true })
 
-watch(proposalBundle, (value) => {
-  if (!value) {
-    selectedRevisionId.value = null
-    return
-  }
-  const selected = resolveSelectedProposalRevision(value.revisions, selectedRevisionId.value, value.current)
-  selectedRevisionId.value = selected.id
-  applyRevisionToForm(selected)
-}, { immediate: true })
+const detailsDirty = computed(() => opportunity.value ? formDiffers(detailsFrom(opportunity.value), detailsForm()) : false)
 
-const selectedRevision = computed(() => {
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return null
-  }
-  return resolveSelectedProposalRevision(bundle.revisions, selectedRevisionId.value, bundle.current)
-})
-
-const selectedPastValidThrough = computed(() => {
-  return isPastValidThrough(selectedRevision.value?.validThrough, denverYmd(utcNowMs()))
+// A different opportunity (same page, new id) starts with clean task and close state.
+watch(id, () => {
+  activityDescription.value = ''
+  activityDue.value = ''
+  completingId.value = null
+  confirmClose.value = null
+  editingDetails.value = false
+  showLost.value = false
+  notice.value = ''
+  formError.value = ''
 })
 
 const terminal = computed(() => opportunity.value ? isTerminalOpportunityStage(opportunity.value.stage) : false)
+const opportunityHeaderStatus = computed(() => opportunityStatusLine(opportunity.value?.stage))
+const openActivities = computed(() => openActivitiesByDue(activities.value))
+const doneActivities = computed(() => (activities.value || []).filter(row => row.status !== 'open'))
+const nowMs = ref(utcNowMs())
+const nextAction = computed(() => opportunity.value
+  ? opportunityNextAction({
+      stage: opportunity.value.stage,
+      lossReason: opportunity.value.lossReason,
+      activities: activities.value,
+      nowMs: nowMs.value,
+    })
+  : null)
+const closeRequest = computed(() => opportunityCloseRequest(confirmClose.value ?? 'won', openActivities.value.length))
 
-const opportunityHeaderStatus = computed(() => {
-  const stage = opportunity.value?.stage
-  if (!stage) {
-    return ''
+const sectionMeta = computed<Record<OpportunityWorkspaceSection, string>>(() => ({
+  summary: '',
+  lines: String(lines.value?.length ?? 0),
+  proposal: proposalBundle.value ? proposalStatusDisplay(proposalBundle.value.current.status, proposalBundle.value.current.sentAt) : 'None',
+  activities: openActivities.value.length ? `${openActivities.value.length} open` : '',
+  history: '',
+}))
+
+function companyName() {
+  return companies.value?.find(row => row.id === opportunity.value?.accountId)?.name
+}
+
+const primaryContact = computed(() => contacts.value?.find(row => row.id === opportunity.value?.primaryContactId) ?? null)
+const ownerName = computed(() => assignees.value?.find(row => row.id === opportunity.value?.ownerUserId)?.displayName ?? null)
+
+function contactLabel(contact: Contact) {
+  return `${contact.firstName} ${contact.lastName}`.trim() || 'Unnamed contact'
+}
+
+function focusSection(section: string) {
+  nextTick(() => {
+    document.getElementById(section)?.focus({ preventScroll: true })
+  })
+}
+
+onMounted(() => {
+  nowMs.value = utcNowMs()
+  const section = opportunityWorkspaceSectionFromHash(route.hash)
+  if (section) {
+    document.getElementById(section)?.scrollIntoView()
+    focusSection(section)
   }
-  if (stage === 'won' || stage === 'lost') {
-    return opportunityStageLabel(stage)
-  }
-  return `Open · ${opportunityStageLabel(stage)}`
 })
 
 async function save(nextStage?: 'working' | 'proposal_quote' | 'decision') {
@@ -265,29 +294,35 @@ async function save(nextStage?: 'working' | 'proposal_quote' | 'decision') {
         sourceDetail: sourceDetail.value || null,
       },
     })
+    forceDetailsSync = true
     await refresh()
     notice.value = nextStage ? `Moved to ${opportunityStageLabel(nextStage)}.` : 'Saved.'
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
     formError.value = err.data?.message || 'Could not save.'
   } finally {
+    forceDetailsSync = false
     saving.value = false
   }
 }
 
-const openActivities = computed(() => (activities.value || []).filter(row => row.status === 'open'))
+async function askClose(kind: 'won' | 'lost') {
+  confirmClose.value = kind
+  await nextTick()
+  confirmEl.value?.focus()
+}
 
 async function requestWon() {
-  if (openActivities.value.length) {
-    confirmClose.value = 'won'
+  if (opportunityCloseRequest('won', openActivities.value.length).confirm) {
+    await askClose('won')
     return
   }
   await markWon()
 }
 
 async function requestLost() {
-  if (openActivities.value.length) {
-    confirmClose.value = 'lost'
+  if (opportunityCloseRequest('lost', openActivities.value.length).confirm) {
+    await askClose('lost')
     return
   }
   await markLost()
@@ -374,6 +409,19 @@ async function addActivity() {
   }
 }
 
+function toggleComplete(activity: Activity, from: 'next' | 'list') {
+  if (completingId.value === activity.id && completingFrom.value === from) {
+    completingId.value = null
+    return
+  }
+  completingFrom.value = from
+  completingId.value = activity.id
+}
+
+function startNextAction() {
+  activityInput.value?.focus()
+}
+
 async function completeActivity(activity: Activity, payload: {
   outcome?: string
   notes: string
@@ -398,630 +446,555 @@ async function completeActivity(activity: Activity, payload: {
   }
 }
 
-async function addLine() {
-  formError.value = ''
-  try {
-    await $fetch(`/api/opportunities/${id.value}/lines`, {
-      method: 'POST',
-      body: {
-        offerId: lineOfferId.value ? Number(lineOfferId.value) : undefined,
-        description: lineDescription.value || undefined,
-        quantity: Number(lineQuantity.value || '1'),
-        pricingType: lineType.value,
-        unitPriceCents: linePrice.value ? Math.round(Number(linePrice.value) * 100) : undefined,
-      },
-    })
-    lineDescription.value = ''
-    linePrice.value = ''
-    lineOfferId.value = ''
-    await refreshLines()
-    await refresh()
-    await refreshProposal()
-  } catch (caught: unknown) {
-    const err = caught as { data?: { message?: string } }
-    formError.value = err.data?.message || 'Could not add line.'
-  }
-}
-
-function startEditLine(line: Line) {
-  editingLineId.value = line.id
-  editOfferId.value = line.offerId ? String(line.offerId) : ''
-  editDescription.value = line.description
-  editQuantity.value = String(line.quantity)
-  editType.value = line.pricingType
-  editPrice.value = (line.unitPriceCents / 100).toFixed(2)
-}
-
-function cancelEditLine() {
-  editingLineId.value = null
-}
-
-function applyOfferToEdit() {
-  const offer = offers.value?.find(row => String(row.id) === editOfferId.value)
-  if (!offer) {
-    return
-  }
-  editDescription.value = offer.name
-  editType.value = offer.pricingType
-  editPrice.value = (offer.defaultUnitPriceCents / 100).toFixed(2)
-}
-
-async function saveEditLine() {
-  if (!editingLineId.value) {
-    return
-  }
-  formError.value = ''
-  try {
-    await $fetch(`/api/opportunities/${id.value}/lines/${editingLineId.value}`, {
-      method: 'PATCH',
-      body: {
-        offerId: editOfferId.value ? Number(editOfferId.value) : null,
-        description: editDescription.value,
-        quantity: Number(editQuantity.value || '1'),
-        pricingType: editType.value,
-        unitPriceCents: Math.round(Number(editPrice.value) * 100),
-      },
-    })
-    editingLineId.value = null
-    await refreshLines()
-    await refresh()
-    await refreshProposal()
-  } catch (caught: unknown) {
-    const err = caught as { data?: { message?: string } }
-    formError.value = err.data?.message || 'Could not save line.'
-  }
-}
-
-async function removeLine(lineId: number) {
-  await $fetch(`/api/opportunities/${id.value}/lines/${lineId}`, { method: 'DELETE' })
-  if (editingLineId.value === lineId) {
-    editingLineId.value = null
-  }
+async function onLinesChanged() {
   await refreshLines()
   await refresh()
   await refreshProposal()
 }
 
-async function runProposal(action: () => Promise<unknown>, success: string, selectCurrent = false) {
-  formError.value = ''
+function showError(message: string) {
   notice.value = ''
-  saving.value = true
-  try {
-    await action()
-    await refreshProposal()
-    if (selectCurrent && proposalBundle.value) {
-      selectedRevisionId.value = proposalBundle.value.current.id
-      applyRevisionToForm(proposalBundle.value.current)
-    }
-    notice.value = success
-  } catch (caught: unknown) {
-    const err = caught as { data?: { message?: string } }
-    formError.value = err.data?.message || 'Proposal action failed.'
-  } finally {
-    saving.value = false
-  }
+  formError.value = message
 }
 
-async function createDraftProposal() {
-  await runProposal(
-    () => callApi(`/api/opportunities/${id.value}/proposal`, { method: 'POST' }),
-    'Draft Proposal created.',
-    true,
-  )
+function showNotice(message: string) {
+  formError.value = ''
+  notice.value = message
 }
 
-async function saveDraftProposal() {
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return
-  }
-  await runProposal(
-    () => callApi(`/api/proposals/${bundle.proposal.id}`, {
-      method: 'PATCH',
-      body: {
-        title: proposalTitle.value,
-        intro: proposalIntro.value || null,
-        terms: proposalTerms.value || null,
-        notes: proposalNotes.value || null,
-        validThrough: proposalValidThrough.value || null,
-        recipientContactId: proposalRecipientId.value ? Number(proposalRecipientId.value) : null,
-      },
-    }),
-    'Draft saved.',
-  )
-}
-
-async function issueCurrentProposal() {
-  confirmIssue.value = false
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return
-  }
-  await runProposal(
-    () => callApi(`/api/proposals/${bundle.proposal.id}/issue`, { method: 'POST' }),
-    'Proposal issued. Commercial terms are now a snapshot.',
-    true,
-  )
-}
-
-async function reviseProposal() {
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return
-  }
-  await runProposal(
-    () => callApi(`/api/proposals/${bundle.proposal.id}/revise`, { method: 'POST' }),
-    'New Draft revision opened. The prior revision stays until this one is issued.',
-    true,
-  )
-}
-
-async function markProposalSent() {
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return
-  }
-  await runProposal(
-    () => callApi(`/api/proposals/${bundle.proposal.id}/mark-sent`, { method: 'POST' }),
-    'Marked Sent. The CRM did not email anyone.',
-  )
-}
-
-async function acceptCurrentProposal() {
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return
-  }
-  await runProposal(
-    () => callApi(`/api/proposals/${bundle.proposal.id}/accept`, { method: 'POST' }),
-    'Proposal accepted. Opportunity Won was not changed.',
-  )
-}
-
-async function declineCurrentProposal() {
-  const bundle = proposalBundle.value
-  if (!bundle) {
-    return
-  }
-  await runProposal(
-    () => callApi(`/api/proposals/${bundle.proposal.id}/decline`, { method: 'POST' }),
-    'Proposal declined.',
-  )
-}
-
-async function uploadSignedPdf(event: Event) {
-  const bundle = proposalBundle.value
-  const selected = selectedRevision.value
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!bundle || !selected || !file) {
-    return
-  }
-  const body = new FormData()
-  body.append('file', file)
-  await runProposal(
-    () => callApi(`/api/proposals/${bundle.proposal.id}/revisions/${selected.id}/signed`, {
-      method: 'POST',
-      body,
-    }),
-    'Signed PDF stored separately from the generated file.',
-  )
-  input.value = ''
-}
-
-function pickSignedPdf() {
-  signedFileInput.value?.click()
-}
-
-function companyName() {
-  return companies.value?.find(row => row.id === opportunity.value?.accountId)?.name
+function when(value: string | Date | null) {
+  return value ? new Date(value).toLocaleString() : 'No due date'
 }
 </script>
 
 <template>
-  <AppRecordWorkspace :loading="pending && !opportunity">
+  <AppRecordWorkspace>
     <template #header>
-      <p class="record-kind">
-        Opportunity
-      </p>
-      <h1 class="record-identity-name">
-        {{ opportunity?.name || 'Opportunity' }}
-      </h1>
-      <p
-        v-if="opportunityHeaderStatus"
-        class="record-status"
-      >
-        {{ opportunityHeaderStatus }}
-      </p>
-      <p class="record-meta">
-        <NuxtLink
-          v-if="opportunity"
-          :to="`/companies/${opportunity.accountId}`"
+      <div class="opp-hero">
+        <div class="min-w-0">
+          <p class="record-kind">
+            Opportunity
+          </p>
+          <h1 class="record-identity-name [overflow-wrap:anywhere]">
+            {{ opportunity?.name || 'Opportunity' }}
+          </h1>
+          <div
+            v-if="opportunity"
+            class="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+          >
+            <p
+              v-if="opportunityHeaderStatus"
+              class="record-status mt-0"
+            >
+              {{ opportunityHeaderStatus }}
+            </p>
+            <NuxtLink
+              :to="`/companies/${opportunity.accountId}`"
+              class="min-w-0 text-sm font-medium text-ink underline-offset-2 hover:underline [overflow-wrap:anywhere]"
+            >
+              {{ companyName() || 'Company' }}
+            </NuxtLink>
+          </div>
+          <dl
+            v-if="opportunity"
+            class="opp-money mt-4"
+          >
+            <div>
+              <dt>One-time</dt>
+              <dd>{{ formatUsdGrouped(opportunity.amountCents ?? 0) }}</dd>
+            </div>
+            <div>
+              <dt>Recurring</dt>
+              <dd>{{ formatUsdGrouped(opportunity.mrrCents ?? 0) }}/mo</dd>
+            </div>
+          </dl>
+          <p
+            v-if="opportunity"
+            class="sr-only"
+          >
+            {{ formatUsdFromCents(opportunity.amountCents ?? 0) }} one-time, {{ formatUsdFromCents(opportunity.mrrCents ?? 0) }} MRR.
+          </p>
+        </div>
+        <section
+          v-if="opportunity && nextAction"
+          class="opp-next"
+          aria-labelledby="opp-next-title"
         >
-          {{ companyName() }}
-        </NuxtLink>
-        · {{ formatUsdFromCents(opportunity?.amountCents ?? 0) }} one-time
-        · {{ formatUsdFromCents(opportunity?.mrrCents ?? 0) }} MRR
-      </p>
-      <p
-        v-if="openActivities[0]"
-        class="record-meta"
-      >
-        Next: {{ openActivities[0].description }}
-      </p>
-      <p
-        v-else-if="opportunity && !terminal"
-        class="record-meta"
-      >
-        No next action
-      </p>
+          <h2
+            id="opp-next-title"
+            class="opp-label"
+          >
+            Next action
+          </h2>
+          <template v-if="nextAction.kind === 'task'">
+            <p class="mt-1 font-semibold text-ink [overflow-wrap:anywhere]">
+              {{ nextAction.activity.description }}
+            </p>
+            <p class="mt-0.5 text-sm text-muted">
+              <span
+                v-if="nextAction.flag"
+                class="opp-flag"
+                :class="nextAction.flag === 'Overdue' ? 'is-overdue' : 'is-today'"
+              >{{ nextAction.flag }}</span>
+              {{ activityTypeLabel(nextAction.activity.type) }} · {{ opportunityDueLabel(nextAction.activity.dueAt) }}
+            </p>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <AppButton
+                :aria-expanded="completingId === nextAction.activity.id && completingFrom === 'next' ? 'true' : 'false'"
+                @click="toggleComplete(nextAction.activity, 'next')"
+              >
+                {{ completingId === nextAction.activity.id && completingFrom === 'next' ? 'Close' : 'Complete' }}
+              </AppButton>
+              <a
+                v-if="nextAction.moreOpen"
+                href="#activities"
+                class="text-sm font-medium text-ink underline underline-offset-2"
+                @click="focusSection('activities')"
+              >{{ nextAction.moreOpen }} more open</a>
+            </div>
+            <SalesActivityComplete
+              v-if="completingId === nextAction.activity.id && completingFrom === 'next'"
+              class="mt-3"
+              :activity-type="nextAction.activity.type"
+              @cancel="completingId = null"
+              @complete="payload => nextAction?.kind === 'task' && completeActivity(nextAction.activity, payload)"
+            />
+          </template>
+          <template v-else-if="nextAction.kind === 'none'">
+            <p class="mt-1 font-semibold text-ink">
+              No next action
+            </p>
+            <p class="mt-0.5 text-sm text-muted">
+              Open work should always have a dated next step.
+            </p>
+            <a
+              href="#activities"
+              class="btn btn-primary mt-3"
+              @click="startNextAction"
+            >Add next action</a>
+          </template>
+          <template v-else-if="nextAction.kind === 'won'">
+            <p class="mt-1 font-semibold text-ink">
+              Serve the customer
+            </p>
+            <p class="mt-0.5 text-sm text-muted">
+              The sale is complete. Follow the handoff checklist.
+            </p>
+            <a
+              href="#handoff"
+              class="btn btn-secondary mt-3"
+            >Open handoff</a>
+          </template>
+          <template v-else>
+            <p class="mt-1 font-semibold text-ink">
+              Lost<span v-if="nextAction.reason"> · {{ nextAction.reason }}</span>
+            </p>
+            <p class="mt-0.5 text-sm text-muted">
+              Reopen to continue working it.
+            </p>
+            <a
+              href="#outcome"
+              class="btn btn-secondary mt-3"
+            >Go to Reopen</a>
+          </template>
+        </section>
+      </div>
     </template>
+
+    <SalesLoading
+      v-if="pending && !opportunity"
+      label="Loading opportunity"
+      :rows="4"
+    />
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load this opportunity.' }}
     </AppAlert>
+    <p
+      v-if="error && !opportunity"
+      class="text-sm"
+    >
+      <NuxtLink
+        to="/opportunities"
+        class="font-medium underline"
+      >
+        Back to opportunities
+      </NuxtLink>
+    </p>
     <AppAlert
       v-if="notice"
       tone="success"
     >
       {{ notice }}
     </AppAlert>
-    <div
+
+    <section
       v-if="opportunity"
-      class="mb-4 flex flex-wrap gap-2"
+      id="outcome"
+      class="panel opp-outcome"
+      aria-labelledby="opp-outcome-title"
+      tabindex="-1"
     >
-      <AppButton
-        type="button"
-        variant="secondary"
-        @click="editingDetails = !editingDetails"
+      <h2
+        id="opp-outcome-title"
+        class="sr-only"
       >
-        {{ editingDetails ? 'Hide details' : 'Edit details' }}
-      </AppButton>
-      <AppButton
-        v-for="code in ACTIVE_OPPORTUNITY_STAGES"
-        :key="code"
-        type="button"
-        variant="secondary"
-        :disabled="terminal || opportunity.stage === code || saving"
-        @click="save(code)"
-      >
-        {{ opportunityStageLabel(code) }}
-      </AppButton>
-    </div>
-    <form
-      v-if="opportunity && editingDetails"
-      class="form-measure space-y-4"
-      @submit.prevent="save()"
-    >
-      <AppField
-        label="Name"
-        required
-      >
-        <input
-          v-model="name"
-          class="control"
-          required
-        >
-      </AppField>
-      <AppField label="Primary contact">
-        <select
-          v-model="primaryContactId"
-          class="control"
-        >
-          <option value="">
-            None
-          </option>
-          <option
-            v-for="contact in contacts"
-            :key="contact.id"
-            :value="String(contact.id)"
-          >
-            {{ contact.firstName }} {{ contact.lastName }}
-          </option>
-        </select>
-      </AppField>
-      <AppField
-        label="Current source"
-      >
-        <select
-          v-model="sourceId"
-          class="control"
-        >
-          <option value="">
-            None
-          </option>
-          <option
-            v-for="source in sources"
-            :key="source.id"
-            :value="String(source.id)"
-          >
-            {{ source.name }}
-          </option>
-        </select>
-      </AppField>
-      <AppField label="Current campaign">
-        <select
-          v-model="campaignId"
-          class="control"
-        >
-          <option value="">
-            None
-          </option>
-          <option
-            v-for="item in campaigns"
-            :key="item.id"
-            :value="String(item.id)"
-          >
-            {{ item.name }}
-          </option>
-        </select>
-      </AppField>
-      <AppField
-        label="Source detail"
-        hint="Required when Source is Other"
-      >
-        <input
-          v-model="sourceDetail"
-          class="control"
-        >
-      </AppField>
-      <p
-        v-if="opportunity.capturedSourceName || opportunity.capturedTrackingLinkLabel"
-        class="text-sm text-muted"
-      >
-        Original captured:
-        {{ opportunity.capturedSourceName || 'No source' }}
-        · {{ opportunity.capturedCampaignName || 'No campaign' }}
-        <span v-if="opportunity.capturedTrackingLinkLabel">
-          · {{ opportunity.capturedTrackingLinkLabel }}
-        </span>
-      </p>
-      <p class="text-sm">
-        One-time {{ formatUsdFromCents(opportunity.amountCents ?? 0) }}
-        · MRR {{ formatUsdFromCents(opportunity.mrrCents ?? 0) }}
-        (from lines; quantity × monthly unit price)
-      </p>
-      <AppField label="Owner">
-        <select
-          v-model="ownerUserId"
-          class="control"
-        >
-          <option
-            v-for="person in assignees"
-            :key="person.id"
-            :value="String(person.id)"
-          >
-            {{ person.displayName }}
-          </option>
-        </select>
-      </AppField>
-      <AppField label="Notes">
-        <textarea
-          v-model="notes"
-          class="control"
-          rows="3"
-        />
-      </AppField>
-      <div class="flex flex-wrap gap-2">
-        <AppButton
-          type="submit"
-          :loading="saving"
-        >
-          Save
-        </AppButton>
-      </div>
-    </form>
-    <div
-      v-if="opportunity && !terminal"
-      class="form-measure mt-6 space-y-3"
-    >
-      <p class="text-sm text-muted">
-        Won means a signed agreement / SOW. Staff-asserted. Not invoice, payment, or kickoff.
-      </p>
-      <AppButton
-        :loading="saving"
-        @click="requestWon"
-      >
-        Mark Won
-      </AppButton>
-      <AppField label="Lost reason">
-        <select
-          v-model="lossReason"
-          class="control"
-        >
-          <option
-            v-for="reason in LOSS_REASONS"
-            :key="reason"
-            :value="reason"
-          >
-            {{ lossReasonLabel(reason) }}
-          </option>
-        </select>
-      </AppField>
-      <AppField
-        label="Lost notes"
-        hint="Required when reason is Other"
-      >
-        <textarea
-          v-model="lossNotes"
-          class="control"
-          rows="2"
-        />
-      </AppField>
-      <AppButton
-        variant="secondary"
-        :loading="saving"
-        @click="requestLost"
-      >
-        Mark Lost
-      </AppButton>
+        Stage and outcome
+      </h2>
       <div
-        v-if="confirmClose"
-        class="space-y-3 border-t border-line pt-3"
+        v-if="!terminal"
+        class="space-y-4"
       >
-        <p class="text-sm">
-          {{ openActivities.length }} open {{ openActivities.length === 1 ? 'activity remains' : 'activities remain' }}.
-          Cancel them so they leave the daily queue? Completed history is kept. Reopen will not restore cancelled tasks.
+        <div class="opp-stage-row">
+          <div class="min-w-0">
+            <p
+              id="opp-stage-label"
+              class="opp-label"
+            >
+              Stage
+            </p>
+            <div
+              class="opp-stages mt-2"
+              role="group"
+              aria-labelledby="opp-stage-label"
+            >
+              <AppButton
+                v-for="code in ACTIVE_OPPORTUNITY_STAGES"
+                :key="code"
+                type="button"
+                variant="secondary"
+                class="opp-stage"
+                :class="{ 'is-current': opportunity.stage === code }"
+                :aria-pressed="opportunity.stage === code ? 'true' : 'false'"
+                :disabled="terminal || opportunity.stage === code || saving"
+                @click="save(code)"
+              >
+                {{ opportunityStageLabel(code) }}
+              </AppButton>
+            </div>
+          </div>
+          <div class="min-w-0">
+            <p
+              id="opp-close-label"
+              class="opp-label"
+            >
+              Close
+            </p>
+            <div
+              class="opp-stages mt-2"
+              role="group"
+              aria-labelledby="opp-close-label"
+            >
+              <AppButton
+                :loading="saving"
+                @click="requestWon"
+              >
+                Mark Won
+              </AppButton>
+              <AppButton
+                variant="secondary"
+                :aria-expanded="showLost ? 'true' : 'false'"
+                aria-controls="opp-lost-fields"
+                @click="showLost = !showLost"
+              >
+                {{ showLost ? 'Hide Lost' : 'Lost…' }}
+              </AppButton>
+            </div>
+          </div>
+        </div>
+        <p
+          v-if="detailsDirty"
+          class="text-sm text-muted"
+        >
+          Changing stage also saves your unsaved detail edits.
         </p>
-        <label class="touch-row">
-          <input
-            v-model="cancelOpenOnClose"
-            type="checkbox"
+        <p class="text-sm text-muted">
+          Won means a signed agreement / SOW. Staff-asserted. Not invoice, payment, or kickoff.
+        </p>
+        <div
+          v-show="showLost"
+          id="opp-lost-fields"
+          class="opp-close"
+        >
+          <AppField label="Lost reason">
+            <select
+              v-model="lossReason"
+              class="control"
+            >
+              <option
+                v-for="reason in LOSS_REASONS"
+                :key="reason"
+                :value="reason"
+              >
+                {{ lossReasonLabel(reason) }}
+              </option>
+            </select>
+          </AppField>
+          <AppField
+            label="Lost notes"
+            hint="Required when reason is Other"
           >
-          Cancel remaining open activities (recommended)
-        </label>
-        <div class="flex flex-wrap gap-2">
-          <AppButton
-            :loading="saving"
-            @click="confirmClose === 'won' ? markWon() : markLost()"
-          >
-            Confirm {{ confirmClose === 'won' ? 'Won' : 'Lost' }}
-          </AppButton>
-          <AppButton
-            type="button"
-            variant="secondary"
-            @click="confirmClose = null"
-          >
-            Back
-          </AppButton>
+            <textarea
+              v-model="lossNotes"
+              class="control"
+              rows="2"
+            />
+          </AppField>
+          <div>
+            <AppButton
+              variant="secondary"
+              :loading="saving"
+              @click="requestLost"
+            >
+              Mark Lost
+            </AppButton>
+          </div>
+        </div>
+        <div
+          v-if="confirmClose"
+          ref="confirmEl"
+          class="opp-confirm"
+          role="group"
+          :aria-label="`Confirm ${confirmClose === 'won' ? 'Won' : 'Lost'}`"
+          tabindex="-1"
+        >
+          <p class="text-sm">
+            {{ closeRequest.message }}
+          </p>
+          <label class="touch-row">
+            <input
+              v-model="cancelOpenOnClose"
+              type="checkbox"
+            >
+            Cancel remaining open activities (recommended)
+          </label>
+          <div class="flex flex-wrap gap-2">
+            <AppButton
+              :loading="saving"
+              @click="confirmClose === 'won' ? markWon() : markLost()"
+            >
+              Confirm {{ confirmClose === 'won' ? 'Won' : 'Lost' }}
+            </AppButton>
+            <AppButton
+              type="button"
+              variant="secondary"
+              @click="confirmClose = null"
+            >
+              Back
+            </AppButton>
+          </div>
         </div>
       </div>
-    </div>
-    <div
-      v-else-if="opportunity && terminal"
-      class="form-measure mt-6 space-y-3"
-    >
-      <p class="text-sm">
-        Terminal: {{ opportunityStageLabel(opportunity.stage) }}
-        <span v-if="opportunity.lossReason">
-          · {{ lossReasonLabel(opportunity.lossReason) }}
-        </span>
-      </p>
-      <AppButton
-        :loading="saving"
-        @click="reopen"
-      >
-        Reopen
-      </AppButton>
       <div
-        v-if="opportunity.stage === 'won' && handoff"
-        class="space-y-2 border-t border-line pt-3"
+        v-else
+        class="space-y-4"
       >
-        <p class="text-sm font-semibold">
-          The sale is complete. Now serve the customer.
-        </p>
-        <p class="text-sm">
-          {{ handoff.companyName }}
-          · {{ formatUsdFromCents(handoff.oneTimeCents) }} one-time
-          · {{ formatUsdFromCents(handoff.mrrCents) }} MRR
-        </p>
-        <p
-          v-if="handoff.primaryContact"
-          class="text-sm"
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <p class="text-sm">
+            Terminal: <span class="font-semibold">{{ opportunityStageLabel(opportunity.stage) }}</span>
+            <span v-if="opportunity.lossReason">
+              · {{ lossReasonLabel(opportunity.lossReason) }}
+            </span>
+            <span
+              v-if="opportunity.stage === 'lost' && opportunity.lossNotes"
+              class="block text-muted [overflow-wrap:anywhere]"
+            >{{ opportunity.lossNotes }}</span>
+          </p>
+          <AppButton
+            variant="secondary"
+            :loading="saving"
+            @click="reopen"
+          >
+            Reopen
+          </AppButton>
+        </div>
+        <div
+          v-if="opportunity.stage === 'won' && handoff"
+          id="handoff"
+          class="opp-handoff"
         >
-          Primary contact: {{ handoff.primaryContact.name }}
-          <span v-if="handoff.primaryContact.email">
-            · {{ handoff.primaryContact.email }}
-          </span>
-        </p>
-        <ul class="text-sm space-y-1">
-          <li
-            v-for="line in handoff.lines"
-            :key="line.description"
+          <h3 class="font-display text-base font-semibold text-ink">
+            The sale is complete. Now serve the customer.
+          </h3>
+          <p class="text-sm [overflow-wrap:anywhere]">
+            {{ handoff.companyName }}
+            · {{ formatUsdFromCents(handoff.oneTimeCents) }} one-time
+            · {{ formatUsdFromCents(handoff.mrrCents) }} MRR
+          </p>
+          <p
+            v-if="handoff.primaryContact"
+            class="text-sm [overflow-wrap:anywhere]"
           >
-            {{ line.description }}
-            · {{ line.pricingType === 'monthly' ? 'Monthly' : 'One-time' }}
-            · {{ formatUsdFromCents(line.unitPriceCents) }}
-          </li>
-        </ul>
-        <ol class="list-decimal pl-5 text-sm space-y-1">
-          <li
-            v-for="step in handoff.nextSteps"
-            :key="step"
-          >
-            {{ step }}
-          </li>
-        </ol>
+            Primary contact: {{ handoff.primaryContact.name }}
+            <span v-if="handoff.primaryContact.email">
+              · {{ handoff.primaryContact.email }}
+            </span>
+          </p>
+          <ul class="space-y-1 text-sm">
+            <li
+              v-for="line in handoff.lines"
+              :key="line.description"
+              class="[overflow-wrap:anywhere]"
+            >
+              {{ line.description }}
+              · {{ line.pricingType === 'monthly' ? 'Monthly' : 'One-time' }}
+              · {{ formatUsdFromCents(line.unitPriceCents) }}
+            </li>
+          </ul>
+          <ol class="list-decimal space-y-1 pl-5 text-sm">
+            <li
+              v-for="step in handoff.nextSteps"
+              :key="step"
+            >
+              {{ step }}
+            </li>
+          </ol>
+        </div>
       </div>
-    </div>
+    </section>
+
     <template #tabs>
       <div
         v-if="opportunity"
-        class="mt-8 space-y-6"
+        class="space-y-6"
       >
-        <p
-          v-if="opportunity.sourceLeadId"
-          class="text-sm"
+        <nav
+          class="opp-sections"
+          aria-label="Opportunity sections"
         >
-          <NuxtLink :to="`/leads/${opportunity.sourceLeadId}`">
-            Source Lead
-          </NuxtLink>
-        </p>
-        <AppPanel title="Proposal">
-          <div
-            v-if="!proposalBundle"
-            class="space-y-3"
+          <a
+            v-for="section in OPPORTUNITY_WORKSPACE_SECTIONS"
+            :key="section.id"
+            :href="`#${section.id}`"
+            class="opp-section-link"
+            :aria-current="route.hash === `#${section.id}` ? 'location' : undefined"
+            @click="focusSection(section.id)"
           >
-            <p class="text-sm text-muted">
-              One Proposal chain per Opportunity. Create a Draft, then Issue to freeze a snapshot and PDF.
-            </p>
-            <AppButton
-              :loading="saving"
-              @click="createDraftProposal"
-            >
-              Create Draft Proposal
-            </AppButton>
-          </div>
-          <div
-            v-else-if="selectedRevision"
-            class="space-y-4"
-          >
-            <p class="text-sm">
-              {{ formatProposalLabel(proposalBundle.proposal.proposalNumber, selectedRevision.revision) }}
-              · {{ proposalStatusDisplay(selectedRevision.status, selectedRevision.sentAt) }}
+            {{ section.label }}
+            <span
+              v-if="sectionMeta[section.id]"
+              class="opp-section-meta"
+            >{{ sectionMeta[section.id] }}</span>
+          </a>
+        </nav>
+
+        <section
+          id="summary"
+          class="opp-section"
+          aria-label="Summary"
+          tabindex="-1"
+        >
+          <AppPanel title="Summary">
+            <template #actions>
               <span
-                v-if="selectedPastValidThrough"
-                class="text-red-800"
-              >· Past valid-through</span>
-            </p>
-            <ul class="space-y-1">
-              <li
-                v-for="revision in proposalBundle.revisions"
-                :key="revision.id"
+                v-if="detailsDirty"
+                class="text-sm text-muted"
+              >Unsaved changes</span>
+              <AppButton
+                type="button"
+                variant="secondary"
+                :aria-expanded="editingDetails ? 'true' : 'false'"
+                aria-controls="opp-details-form"
+                @click="editingDetails = !editingDetails"
               >
-                <button
-                  type="button"
-                  class="w-full rounded-md px-2.5 py-1.5 text-left text-sm"
-                  :class="selectedRevision.id === revision.id ? 'bg-brand-50 font-semibold text-navy-900' : 'text-muted hover:bg-canvas'"
-                  :aria-current="selectedRevision.id === revision.id ? 'true' : undefined"
-                  @click="selectProposalRevision(revision.id)"
-                >
-                  r{{ revision.revision }}
-                  · {{ proposalStatusDisplay(revision.status, revision.sentAt) }}
+                {{ editingDetails ? 'Hide details' : 'Edit details' }}
+              </AppButton>
+            </template>
+            <dl
+              v-show="!editingDetails"
+              class="opp-facts"
+            >
+              <div>
+                <dt>Company</dt>
+                <dd>
+                  <NuxtLink :to="`/companies/${opportunity.accountId}`">
+                    {{ companyName() || 'Company' }}
+                  </NuxtLink>
+                </dd>
+              </div>
+              <div>
+                <dt>Primary contact</dt>
+                <dd>
+                  <NuxtLink
+                    v-if="primaryContact"
+                    :to="`/contacts/${primaryContact.id}`"
+                  >
+                    {{ contactLabel(primaryContact) }}
+                  </NuxtLink>
                   <span
-                    v-if="revision.id === proposalBundle.current.id"
+                    v-else
                     class="text-muted"
-                  >· Current</span>
-                </button>
-              </li>
-            </ul>
+                  >None</span>
+                  <span
+                    v-if="primaryContact?.email"
+                    class="block text-muted"
+                  >{{ primaryContact.email }}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Owner</dt>
+                <dd :class="{ 'text-muted': !ownerName }">
+                  {{ ownerName || 'Unassigned' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Source</dt>
+                <dd :class="{ 'text-muted': !opportunity.sourceName }">
+                  {{ opportunity.sourceName || 'None' }}<span v-if="opportunity.sourceDetail"> · {{ opportunity.sourceDetail }}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Campaign</dt>
+                <dd :class="{ 'text-muted': !opportunity.campaignName }">
+                  {{ opportunity.campaignName || 'None' }}
+                </dd>
+              </div>
+              <div v-if="opportunity.sourceLeadId">
+                <dt>Came from</dt>
+                <dd>
+                  <NuxtLink :to="`/leads/${opportunity.sourceLeadId}`">
+                    Source Lead
+                  </NuxtLink>
+                </dd>
+              </div>
+              <div v-if="opportunity.capturedSourceName || opportunity.capturedTrackingLinkLabel">
+                <dt>Original captured</dt>
+                <dd>
+                  {{ opportunity.capturedSourceName || 'No source' }}
+                  · {{ opportunity.capturedCampaignName || 'No campaign' }}
+                  <span v-if="opportunity.capturedTrackingLinkLabel">
+                    · {{ opportunity.capturedTrackingLinkLabel }}
+                  </span>
+                </dd>
+              </div>
+              <div class="sm:col-span-2">
+                <dt>Notes</dt>
+                <dd
+                  class="whitespace-pre-line"
+                  :class="{ 'text-muted': !opportunity.notes }"
+                >
+                  {{ opportunity.notes || 'No notes' }}
+                </dd>
+              </div>
+            </dl>
             <form
-              v-if="selectedRevision.status === 'draft'"
-              class="space-y-3"
-              @submit.prevent="saveDraftProposal"
+              v-show="editingDetails"
+              id="opp-details-form"
+              class="form-measure space-y-4"
+              @submit.prevent="save()"
             >
               <AppField
-                label="Title"
+                label="Name"
                 required
               >
                 <input
-                  v-model="proposalTitle"
+                  v-model="name"
                   class="control"
                   required
                 >
               </AppField>
-              <AppField label="Recipient">
+              <AppField label="Primary contact">
                 <select
-                  v-model="proposalRecipientId"
+                  v-model="primaryContactId"
                   class="control"
                 >
                   <option value="">
@@ -1036,416 +1009,574 @@ function companyName() {
                   </option>
                 </select>
               </AppField>
-              <AppField label="Intro / scope">
+              <AppField
+                label="Current source"
+              >
+                <select
+                  v-model="sourceId"
+                  class="control"
+                >
+                  <option value="">
+                    None
+                  </option>
+                  <option
+                    v-for="source in sources"
+                    :key="source.id"
+                    :value="String(source.id)"
+                  >
+                    {{ source.name }}
+                  </option>
+                </select>
+              </AppField>
+              <AppField label="Current campaign">
+                <select
+                  v-model="campaignId"
+                  class="control"
+                >
+                  <option value="">
+                    None
+                  </option>
+                  <option
+                    v-for="item in campaigns"
+                    :key="item.id"
+                    :value="String(item.id)"
+                  >
+                    {{ item.name }}
+                  </option>
+                </select>
+              </AppField>
+              <AppField
+                label="Source detail"
+                hint="Required when Source is Other"
+              >
+                <input
+                  v-model="sourceDetail"
+                  class="control"
+                >
+              </AppField>
+              <p class="text-sm">
+                One-time {{ formatUsdFromCents(opportunity.amountCents ?? 0) }}
+                · MRR {{ formatUsdFromCents(opportunity.mrrCents ?? 0) }}
+                (from lines; quantity × monthly unit price)
+              </p>
+              <AppField label="Owner">
+                <select
+                  v-model="ownerUserId"
+                  class="control"
+                >
+                  <option
+                    v-for="person in assignees"
+                    :key="person.id"
+                    :value="String(person.id)"
+                  >
+                    {{ person.displayName }}
+                  </option>
+                </select>
+              </AppField>
+              <AppField label="Notes">
                 <textarea
-                  v-model="proposalIntro"
+                  v-model="notes"
                   class="control"
                   rows="3"
                 />
               </AppField>
-              <AppField label="Terms / legal (override instance default)">
-                <textarea
-                  v-model="proposalTerms"
-                  class="control"
-                  rows="4"
-                />
-              </AppField>
-              <AppField label="Notes">
-                <textarea
-                  v-model="proposalNotes"
-                  class="control"
-                  rows="2"
-                />
-              </AppField>
+              <div class="flex flex-wrap gap-2">
+                <AppButton
+                  type="submit"
+                  :loading="saving"
+                >
+                  Save
+                </AppButton>
+              </div>
+            </form>
+          </AppPanel>
+        </section>
+
+        <section
+          id="lines"
+          class="opp-section"
+          aria-label="Commercial lines"
+          tabindex="-1"
+        >
+          <OpportunitiesWorkspaceLines
+            :opportunity-id="opportunity.id"
+            :lines="lines"
+            :offers="offers"
+            :error="Boolean(linesError)"
+            @changed="onLinesChanged"
+            @error="showError"
+            @retry="refreshLines()"
+          />
+        </section>
+
+        <section
+          id="proposal"
+          class="opp-section"
+          aria-label="Proposal"
+          tabindex="-1"
+        >
+          <OpportunitiesWorkspaceProposal
+            :opportunity-id="opportunity.id"
+            :bundle="proposalBundle"
+            :contacts="contacts"
+            :refresh="refreshProposal"
+            @notice="showNotice"
+            @error="showError"
+          />
+        </section>
+
+        <section
+          id="activities"
+          class="opp-section"
+          aria-label="Activities"
+          tabindex="-1"
+        >
+          <AppPanel title="Activities">
+            <form
+              class="mb-5 grid gap-3 border-b border-line pb-5 sm:grid-cols-2"
+              @submit.prevent="addActivity"
+            >
               <AppField
-                label="Valid through"
-                hint="Optional. Past dates are labeled only; status does not auto-change."
+                class="sm:col-span-2"
+                label="Next action"
+                required
               >
                 <input
-                  v-model="proposalValidThrough"
+                  ref="activityInput"
+                  v-model="activityDescription"
                   class="control"
-                  type="date"
+                  placeholder="Call owner"
+                  required
                 >
               </AppField>
-              <AppButton
-                type="submit"
-                :loading="saving"
+              <AppField label="Type">
+                <select
+                  v-model="activityType"
+                  class="control"
+                >
+                  <option
+                    v-for="code in ACTIVITY_TYPES"
+                    :key="code"
+                    :value="code"
+                  >
+                    {{ activityTypeLabel(code) }}
+                  </option>
+                </select>
+              </AppField>
+              <AppField
+                label="Due"
+                required
               >
-                Save Draft
-              </AppButton>
+                <input
+                  v-model="activityDue"
+                  class="control"
+                  type="datetime-local"
+                  required
+                >
+              </AppField>
+              <div class="sm:col-span-2">
+                <AppButton type="submit">
+                  Add activity
+                </AppButton>
+              </div>
             </form>
-            <p
-              v-else
-              class="text-sm text-muted"
+            <AppAlert
+              v-if="activitiesError"
+              tone="warning"
             >
-              Issued proposals are immutable. Create a new revision to make changes.
-              This snapshot: {{ formatUsdFromCents(selectedRevision.amountCents) }} one-time
-              · {{ formatUsdFromCents(selectedRevision.mrrCents) }} MRR.
-            </p>
-            <div class="flex flex-wrap gap-2">
-              <NuxtLink
-                class="btn btn-secondary"
-                :to="`/proposals/${proposalBundle.proposal.id}/r/${selectedRevision.id}`"
+              Could not load activities.
+              <button
+                type="button"
+                class="ml-1 font-medium underline"
+                @click="refreshActivities()"
               >
-                Preview
-              </NuxtLink>
-              <a
-                v-if="canUploadSignedProposal(selectedRevision.status)"
-                class="btn btn-secondary"
-                :href="`/api/proposals/${proposalBundle.proposal.id}/revisions/${selectedRevision.id}/pdf`"
-              >
-                Download PDF
-              </a>
-              <AppButton
-                v-if="selectedRevision.status === 'draft'"
-                :loading="saving"
-                @click="confirmIssue = true"
-              >
-                Issue
-              </AppButton>
-              <div
-                v-if="confirmIssue && selectedRevision.status === 'draft'"
-                class="w-full space-y-3 border-t border-line pt-3"
-              >
-                <p class="text-sm">
-                  Issue this proposal? Issued revisions are immutable; changing it later needs a new revision.
-                </p>
-                <div class="flex flex-wrap gap-2">
-                  <AppButton
-                    :loading="saving"
-                    @click="issueCurrentProposal"
-                  >
-                    Confirm Issue
-                  </AppButton>
-                  <AppButton
-                    type="button"
-                    variant="secondary"
-                    @click="confirmIssue = false"
-                  >
-                    Back
-                  </AppButton>
-                </div>
-              </div>
-              <AppButton
-                v-if="canRecordIssuedProposalActions(selectedRevision.status, selectedRevision.id, proposalBundle.current.id)"
-                variant="secondary"
-                :loading="saving"
-                @click="markProposalSent"
-              >
-                Mark Sent
-              </AppButton>
-              <AppButton
-                v-if="canRecordIssuedProposalActions(selectedRevision.status, selectedRevision.id, proposalBundle.current.id)"
-                variant="secondary"
-                :loading="saving"
-                @click="acceptCurrentProposal"
-              >
-                Record Accepted
-              </AppButton>
-              <AppButton
-                v-if="canRecordIssuedProposalActions(selectedRevision.status, selectedRevision.id, proposalBundle.current.id)"
-                variant="subtle"
-                :loading="saving"
-                @click="declineCurrentProposal"
-              >
-                Record Declined
-              </AppButton>
-              <AppButton
-                v-if="canCreateProposalRevision(proposalBundle.current.status)"
-                variant="secondary"
-                :loading="saving"
-                @click="reviseProposal"
-              >
-                New revision
-              </AppButton>
-            </div>
-            <div
-              v-if="canUploadSignedProposal(selectedRevision.status)"
-              class="space-y-2"
-            >
-              <input
-                ref="signedFileInput"
-                class="sr-only"
-                type="file"
-                accept="application/pdf"
-                @change="uploadSignedPdf"
-              >
-              <AppButton
-                variant="secondary"
-                :loading="saving"
-                @click="pickSignedPdf"
-              >
-                Upload Signed PDF
-              </AppButton>
+                Try again
+              </button>
+            </AppAlert>
+            <template v-else>
+              <h3 class="opp-label">
+                Open ({{ openActivities.length }})
+              </h3>
               <p
-                v-if="selectedRevision.signedPdfPath"
-                class="text-sm"
+                v-if="!openActivities.length"
+                class="mt-2 text-sm text-muted"
               >
-                Signed PDF on file{{ selectedRevision.signedPdfOriginalName ? `: ${selectedRevision.signedPdfOriginalName}` : '.' }}
+                No open activities.
               </p>
-              <div
-                v-if="selectedRevision.signedPdfPath"
-                class="flex flex-wrap gap-2"
+              <ul
+                v-else
+                class="opp-activity-list"
               >
-                <a
-                  class="btn btn-secondary"
-                  :href="`/api/proposals/${proposalBundle.proposal.id}/revisions/${selectedRevision.id}/signed?view=1`"
-                  target="_blank"
-                  rel="noopener"
+                <li
+                  v-for="activity in openActivities"
+                  :key="activity.id"
+                  class="opp-activity"
                 >
-                  View Signed PDF
-                </a>
-                <a
-                  class="btn btn-secondary"
-                  :href="`/api/proposals/${proposalBundle.proposal.id}/revisions/${selectedRevision.id}/signed`"
-                >
-                  Download Signed PDF
-                </a>
-              </div>
-            </div>
-          </div>
-        </AppPanel>
-        <AppPanel title="Commercial lines">
-          <form
-            class="mb-4 grid gap-4 sm:grid-cols-2"
-            @submit.prevent="addLine"
-          >
-            <AppField label="Offer">
-              <select
-                v-model="lineOfferId"
-                class="control"
-              >
-                <option value="">
-                  Custom line
-                </option>
-                <option
-                  v-for="offer in offers"
-                  :key="offer.id"
-                  :value="String(offer.id)"
-                >
-                  {{ offer.name }}
-                </option>
-              </select>
-            </AppField>
-            <AppField label="Description">
-              <input
-                v-model="lineDescription"
-                class="control"
-              >
-            </AppField>
-            <AppField label="Qty">
-              <input
-                v-model="lineQuantity"
-                class="control"
-                type="number"
-                min="1"
-              >
-            </AppField>
-            <AppField label="Type">
-              <select
-                v-model="lineType"
-                class="control"
-              >
-                <option
-                  v-for="type in OFFER_PRICING_TYPES"
-                  :key="type"
-                  :value="type"
-                >
-                  {{ offerPricingTypeLabel(type) }}
-                </option>
-              </select>
-            </AppField>
-            <AppField label="Quoted unit price (USD)">
-              <input
-                v-model="linePrice"
-                class="control"
-                inputmode="decimal"
-              >
-            </AppField>
-            <div class="sm:col-span-2 form-actions">
-              <AppButton type="submit">
-                Add line
-              </AppButton>
-            </div>
-          </form>
-          <ul class="space-y-2 text-sm">
-            <li
-              v-for="line in lines"
-              :key="line.id"
-              class="space-y-2 border-t border-line pt-3"
-            >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  {{ line.quantity }} × {{ line.description }}
-                  · {{ offerPricingTypeLabel(line.pricingType) }}
-                  · {{ formatUsdFromCents(line.unitPriceCents) }}
-                </span>
-                <div class="flex flex-wrap gap-2">
-                  <AppButton
-                    v-if="editingLineId !== line.id"
-                    variant="subtle"
-                    @click="startEditLine(line)"
-                  >
-                    Edit
-                  </AppButton>
-                  <AppButton
-                    variant="subtle"
-                    @click="removeLine(line.id)"
-                  >
-                    Remove
-                  </AppButton>
-                </div>
-              </div>
-              <form
-                v-if="editingLineId === line.id"
-                class="grid gap-4 sm:grid-cols-2"
-                @submit.prevent="saveEditLine"
-              >
-                <AppField label="Offer">
-                  <select
-                    v-model="editOfferId"
-                    class="control"
-                    @change="applyOfferToEdit"
-                  >
-                    <option value="">
-                      Custom line
-                    </option>
-                    <option
-                      v-for="offer in offers"
-                      :key="offer.id"
-                      :value="String(offer.id)"
+                  <div class="opp-line-row">
+                    <div class="min-w-0">
+                      <p class="font-medium text-ink [overflow-wrap:anywhere]">
+                        {{ activity.description }}
+                      </p>
+                      <p class="text-sm text-muted">
+                        {{ activityTypeLabel(activity.type) }}
+                        · {{ activity.status }}
+                        · {{ when(activity.dueAt) }}
+                      </p>
+                    </div>
+                    <AppButton
+                      variant="secondary"
+                      class="shrink-0"
+                      :aria-expanded="completingId === activity.id && completingFrom === 'list' ? 'true' : 'false'"
+                      @click="toggleComplete(activity, 'list')"
                     >
-                      {{ offer.name }}
-                    </option>
-                  </select>
-                </AppField>
-                <AppField label="Description">
-                  <input
-                    v-model="editDescription"
-                    class="control"
-                    required
-                  >
-                </AppField>
-                <AppField label="Qty">
-                  <input
-                    v-model="editQuantity"
-                    class="control"
-                    type="number"
-                    min="1"
-                    required
-                  >
-                </AppField>
-                <AppField label="Type">
-                  <select
-                    v-model="editType"
-                    class="control"
-                  >
-                    <option
-                      v-for="type in OFFER_PRICING_TYPES"
-                      :key="type"
-                      :value="type"
-                    >
-                      {{ offerPricingTypeLabel(type) }}
-                    </option>
-                  </select>
-                </AppField>
-                <AppField label="Quoted unit price (USD)">
-                  <input
-                    v-model="editPrice"
-                    class="control"
-                    inputmode="decimal"
-                    required
-                  >
-                </AppField>
-                <div class="sm:col-span-2 form-actions flex flex-wrap gap-2">
-                  <AppButton type="submit">
-                    Save line
-                  </AppButton>
-                  <AppButton
-                    type="button"
-                    variant="secondary"
-                    @click="cancelEditLine"
-                  >
-                    Cancel
-                  </AppButton>
-                </div>
-              </form>
-            </li>
-          </ul>
-        </AppPanel>
-        <AppPanel title="Activities">
-          <form
-            class="mb-3 grid gap-2 sm:grid-cols-2"
-            @submit.prevent="addActivity"
-          >
-            <input
-              v-model="activityDescription"
-              class="control sm:col-span-2"
-              placeholder="Call owner"
-              required
-            >
-            <select
-              v-model="activityType"
-              class="control"
-            >
-              <option
-                v-for="code in ACTIVITY_TYPES"
-                :key="code"
-                :value="code"
+                      {{ completingId === activity.id && completingFrom === 'list' ? 'Close' : 'Complete' }}
+                    </AppButton>
+                  </div>
+                  <SalesActivityComplete
+                    v-if="completingId === activity.id && completingFrom === 'list'"
+                    class="mt-3"
+                    :activity-type="activity.type"
+                    @cancel="completingId = null"
+                    @complete="payload => completeActivity(activity, payload)"
+                  />
+                </li>
+              </ul>
+              <h3 class="opp-label mt-6">
+                Done and cancelled ({{ doneActivities.length }})
+              </h3>
+              <p
+                v-if="!doneActivities.length"
+                class="mt-2 text-sm text-muted"
               >
-                {{ activityTypeLabel(code) }}
-              </option>
-            </select>
-            <input
-              v-model="activityDue"
-              class="control"
-              type="datetime-local"
-              required
-            >
-            <div class="sm:col-span-2">
-              <AppButton type="submit">
-                Add activity
-              </AppButton>
-            </div>
-          </form>
-          <ul class="space-y-3 text-sm">
-            <li
-              v-for="activity in activities"
-              :key="activity.id"
-            >
-              <p>
-                {{ activity.description }}
-                <span class="text-muted">
-                  · {{ activityTypeLabel(activity.type) }}
-                  · {{ activity.status }}
-                  · {{ activity.dueAt ? new Date(activity.dueAt).toLocaleString() : 'No due date' }}
-                  <span v-if="activity.outcome">
-                    · {{ activityOutcomeLabel(activity.outcome) }}
-                  </span>
-                </span>
+                Nothing completed yet.
               </p>
-              <AppButton
-                v-if="activity.status === 'open'"
-                class="mt-1"
-                variant="secondary"
-                @click="completingId = completingId === activity.id ? null : activity.id"
+              <ul
+                v-else
+                class="opp-activity-list"
               >
-                {{ completingId === activity.id ? 'Close' : 'Complete' }}
-              </AppButton>
-              <SalesActivityComplete
-                v-if="completingId === activity.id"
-                :activity-type="activity.type"
-                @cancel="completingId = null"
-                @complete="payload => completeActivity(activity, payload)"
-              />
-            </li>
-          </ul>
-        </AppPanel>
-        <SalesHistory
-          record-kind="opportunity"
-          :record-id="opportunity.id"
-        />
+                <li
+                  v-for="activity in doneActivities"
+                  :key="activity.id"
+                  class="opp-activity"
+                >
+                  <p class="[overflow-wrap:anywhere]">
+                    {{ activity.description }}
+                  </p>
+                  <p class="text-sm text-muted">
+                    {{ activityTypeLabel(activity.type) }}
+                    · {{ activity.status }}
+                    · {{ when(activity.dueAt) }}
+                    <span v-if="activity.outcome">
+                      · {{ activityOutcomeLabel(activity.outcome) }}
+                    </span>
+                  </p>
+                  <p
+                    v-if="activity.notes"
+                    class="mt-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]"
+                  >
+                    {{ activity.notes }}
+                  </p>
+                </li>
+              </ul>
+            </template>
+          </AppPanel>
+        </section>
+
+        <section
+          id="history"
+          class="opp-section"
+          aria-label="History"
+          tabindex="-1"
+        >
+          <SalesHistory
+            record-kind="opportunity"
+            :record-id="opportunity.id"
+          />
+        </section>
       </div>
     </template>
   </AppRecordWorkspace>
 </template>
+
+<style>
+.opp-hero {
+  display: grid;
+  gap: 1.25rem;
+}
+
+@media (min-width: 1024px) {
+  .opp-hero {
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+    align-items: start;
+  }
+}
+
+.opp-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.opp-money {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+}
+
+.opp-money dt {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.opp-money dd {
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+.opp-next {
+  min-width: 0;
+  border-left: 3px solid var(--sales-accent);
+  border-radius: 0.25rem;
+  background: var(--color-canvas);
+  padding: 0.875rem 1rem;
+}
+
+.opp-flag {
+  margin-right: 0.375rem;
+  border-radius: 0.25rem;
+  padding: 0 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.opp-flag.is-overdue {
+  background: var(--color-danger-50);
+  color: var(--color-danger-700);
+}
+
+.opp-flag.is-today {
+  background: var(--color-warning-50);
+  color: var(--color-warning-800);
+}
+
+.opp-outcome {
+  padding: 1rem;
+}
+
+@media (min-width: 640px) {
+  .opp-outcome {
+    padding: 1.25rem 1.5rem;
+  }
+}
+
+.opp-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.opp-stage.is-current:disabled {
+  opacity: 1;
+  border-color: var(--sales-accent);
+  background: var(--color-brand-50);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.opp-stage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+}
+
+.opp-close {
+  display: grid;
+  gap: 1rem 1.25rem;
+  border-top: 1px solid var(--color-line);
+  padding-top: 1rem;
+}
+
+@media (min-width: 768px) {
+  .opp-close {
+    grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .opp-close > :last-child {
+    padding-top: 1.75rem;
+  }
+}
+
+.opp-confirm {
+  display: grid;
+  gap: 0.75rem;
+  border-top: 1px solid var(--color-line);
+  padding-top: 0.75rem;
+}
+
+.opp-confirm:focus-visible,
+.opp-section:focus-visible,
+.opp-outcome:focus-visible {
+  outline: 2px solid var(--sales-accent);
+  outline-offset: 2px;
+}
+
+.opp-confirm:focus:not(:focus-visible),
+.opp-section:focus:not(:focus-visible),
+.opp-outcome:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.opp-handoff {
+  display: grid;
+  gap: 0.5rem;
+  border-top: 1px solid var(--color-line);
+  padding-top: 1rem;
+  scroll-margin-top: 5rem;
+}
+
+.opp-sections {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-line);
+  scrollbar-width: thin;
+}
+
+.opp-section-link {
+  display: inline-flex;
+  min-height: 2.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+  border-bottom: 2px solid transparent;
+  padding: 0 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.opp-section-link:hover,
+.opp-section-link[aria-current="location"] {
+  border-bottom-color: var(--sales-accent);
+  color: var(--color-ink);
+}
+
+.opp-section-link:focus-visible {
+  outline: 2px solid var(--sales-accent);
+  outline-offset: -2px;
+}
+
+.opp-section-meta {
+  border-radius: 9999px;
+  background: var(--color-canvas);
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.opp-section {
+  scroll-margin-top: 5rem;
+}
+
+.opp-facts {
+  display: grid;
+  gap: 1rem 2rem;
+}
+
+@media (min-width: 640px) {
+  .opp-facts {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.opp-facts dt {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.opp-facts dd {
+  margin-top: 0.125rem;
+  min-width: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.opp-facts dd a {
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.opp-lines,
+.opp-activity-list {
+  margin-top: 0.5rem;
+}
+
+.opp-line,
+.opp-activity {
+  border-top: 1px solid var(--color-line);
+  padding: 0.75rem 0;
+}
+
+.opp-line:first-child,
+.opp-activity:first-child {
+  border-top: 0;
+}
+
+.opp-line-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.opp-proposal {
+  display: grid;
+  gap: 1.25rem;
+}
+
+@media (min-width: 768px) {
+  .opp-proposal {
+    grid-template-columns: 11rem minmax(0, 1fr);
+  }
+}
+
+.opp-proposal-rev {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.25rem;
+  border-radius: 0.375rem;
+  padding: 0.375rem 0.625rem;
+  text-align: left;
+  font-size: 0.875rem;
+  color: var(--color-ink);
+}
+
+.opp-proposal-rev:hover {
+  background: var(--color-canvas);
+}
+
+.opp-proposal-rev.is-selected {
+  background: var(--color-brand-50);
+  box-shadow: inset 3px 0 0 var(--sales-accent);
+}
+
+.opp-proposal-rev:focus-visible {
+  outline: 2px solid var(--sales-accent);
+  outline-offset: 1px;
+}
+</style>

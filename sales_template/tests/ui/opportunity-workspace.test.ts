@@ -1,0 +1,331 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  OPPORTUNITY_WORKSPACE_SECTIONS,
+  formDiffers,
+  nextActionFlag,
+  openActivitiesByDue,
+  opportunityCloseRequest,
+  opportunityNextAction,
+  opportunityStatusLine,
+  opportunityWorkspaceSectionFromHash,
+  proposalStateTone,
+  proposalWorkspaceView,
+  shouldSyncForm,
+  type ProposalRevisionLike,
+  type WorkspaceActivity,
+} from '../../app/utils/opportunity-workspace'
+
+const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8').replace(/\r\n/g, '\n')
+const page = read('app/pages/opportunities/[id].vue')
+const proposal = read('app/components/opportunities/WorkspaceProposal.vue')
+const linesSection = read('app/components/opportunities/WorkspaceLines.vue')
+const template = page.slice(page.indexOf('<template>'), page.indexOf('<style>'))
+
+// Synthetic fixtures only. Fixed clock: 2026-12-18 12:00 America/Denver (19:00 UTC).
+const NOW = Date.UTC(2026, 11, 18, 19, 0)
+const HOUR = 60 * 60 * 1000
+
+function task(id: number, dueAt: number | null, status = 'open', extra: Partial<WorkspaceActivity> = {}): WorkspaceActivity {
+  return { id, description: `Task ${id}`, status, type: 'call', dueAt, ...extra }
+}
+
+function revision(id: number, n: number, status: string, extra: Partial<ProposalRevisionLike> = {}): ProposalRevisionLike {
+  return {
+    id,
+    revision: n,
+    status,
+    validThrough: null,
+    sentAt: null,
+    signedPdfPath: null,
+    signedPdfOriginalName: null,
+    amountCents: 250000,
+    mrrCents: 9900,
+    ...extra,
+  }
+}
+
+function bundle(revisions: ProposalRevisionLike[], currentId: number) {
+  return {
+    proposal: { id: 41, proposalNumber: 'P-2026-0041' },
+    current: revisions.find(row => row.id === currentId)!,
+    revisions,
+  }
+}
+
+describe('opportunity workspace: sections and deep links', () => {
+  it('lists Summary, Commercial lines, Proposal, Activities, History in that order', () => {
+    expect(OPPORTUNITY_WORKSPACE_SECTIONS.map(row => row.id)).toEqual(['summary', 'lines', 'proposal', 'activities', 'history'])
+  })
+
+  it('reads a section from the URL hash and ignores unknown hashes', () => {
+    expect(opportunityWorkspaceSectionFromHash('#proposal')).toBe('proposal')
+    expect(opportunityWorkspaceSectionFromHash('lines')).toBe('lines')
+    expect(opportunityWorkspaceSectionFromHash('#nope')).toBeNull()
+    expect(opportunityWorkspaceSectionFromHash('')).toBeNull()
+    expect(opportunityWorkspaceSectionFromHash(undefined)).toBeNull()
+  })
+
+  it('renders every section with its id, so /opportunities/{id}#section links land on it', () => {
+    for (const section of OPPORTUNITY_WORKSPACE_SECTIONS) {
+      expect(template).toContain(`id="${section.id}"`)
+    }
+    expect(template).toContain(':href="`#${section.id}`"')
+    expect(page).toContain('opportunityWorkspaceSectionFromHash(route.hash)')
+  })
+
+  it('shows identity, stage, value and next action before the sections', () => {
+    const order = ['record-identity-name', 'opportunityHeaderStatus', 'One-time', 'Recurring', 'Next action', 'id="outcome"', 'aria-label="Opportunity sections"', 'id="summary"']
+    const positions = order.map(marker => template.indexOf(marker))
+    for (const position of positions) {
+      expect(position).toBeGreaterThan(-1)
+    }
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+  })
+
+  it('keeps sections mounted (no tabs), so switching sections never drops typed input', () => {
+    expect(template).not.toMatch(/v-if="activeSection/)
+    expect(template).toMatch(/v-show="editingDetails"\s+id="opp-details-form"/)
+    expect(linesSection).toMatch(/v-show="adding"\s+id="opp-line-add"/)
+  })
+
+  it('keeps the existing record links', () => {
+    expect(template).toContain(':to="`/companies/${opportunity.accountId}`"')
+    expect(template).toContain(':to="`/leads/${opportunity.sourceLeadId}`"')
+    expect(proposal).toContain(':to="`/proposals/${bundle.proposal.id}/r/${selected.id}`"')
+  })
+})
+
+describe('opportunity workspace: next action', () => {
+  it('picks the soonest open task, undated last, and counts the rest', () => {
+    const list = [task(1, NOW + 48 * HOUR), task(2, null), task(3, NOW - HOUR, 'completed'), task(4, NOW + 2 * HOUR)]
+    expect(openActivitiesByDue(list).map(row => row.id)).toEqual([4, 1, 2])
+    const next = opportunityNextAction({ stage: 'working', activities: list, nowMs: NOW })
+    expect(next).toMatchObject({ kind: 'task', activity: { id: 4 }, flag: 'Due today', moreOpen: 2 })
+  })
+
+  it('flags overdue and due-today tasks in Denver time', () => {
+    expect(nextActionFlag(NOW - 1, NOW)).toBe('Overdue')
+    expect(nextActionFlag(NOW + 4 * HOUR, NOW)).toBe('Due today')
+    expect(nextActionFlag(NOW + 24 * HOUR, NOW)).toBeNull()
+    expect(nextActionFlag(null, NOW)).toBeNull()
+  })
+
+  it('asks for a next action when open work has none', () => {
+    expect(opportunityNextAction({ stage: 'decision', activities: [task(1, NOW, 'cancelled')], nowMs: NOW })).toEqual({ kind: 'none' })
+    expect(opportunityNextAction({ stage: 'working', activities: null, nowMs: NOW })).toEqual({ kind: 'none' })
+  })
+
+  it('leads with serving the customer when Won and with the reason when Lost', () => {
+    expect(opportunityNextAction({ stage: 'won', activities: [task(1, NOW)], nowMs: NOW })).toEqual({ kind: 'won' })
+    expect(opportunityNextAction({ stage: 'lost', lossReason: 'budget', activities: [], nowMs: NOW })).toMatchObject({ kind: 'lost' })
+    expect(opportunityNextAction({ stage: 'lost', lossReason: null, activities: [], nowMs: NOW })).toEqual({ kind: 'lost', reason: null })
+  })
+
+  it('keeps the header status line wording', () => {
+    expect(opportunityStatusLine('working')).toBe('Open · Working')
+    expect(opportunityStatusLine('won')).toBe('Won')
+    expect(opportunityStatusLine('lost')).toBe('Lost')
+    expect(opportunityStatusLine(undefined)).toBe('')
+  })
+
+  it('completes the next task in place with the shared completion form', () => {
+    expect(template).toContain('toggleComplete(nextAction.activity, \'next\')')
+    expect(template).toMatch(/completeActivity\(nextAction\.activity, payload\)/)
+    expect(page).toContain('nextActivity: payload.next')
+  })
+})
+
+describe('opportunity workspace: stage changes', () => {
+  it('stage buttons save the chosen active stage and mark the current one', () => {
+    expect(template).toMatch(/v-for="code in ACTIVE_OPPORTUNITY_STAGES"/)
+    expect(template).toContain(':aria-pressed="opportunity.stage === code ? \'true\' : \'false\'"')
+    expect(template).toContain(':disabled="terminal || opportunity.stage === code || saving"')
+    expect(template).toContain('@click="save(code)"')
+    expect(page).toMatch(/stage: nextStage,/)
+    expect(page).toContain('`Moved to ${opportunityStageLabel(nextStage)}.`')
+  })
+
+  it('says that a stage change also saves unsaved detail edits', () => {
+    expect(template).toMatch(/v-if="detailsDirty"[\s\S]{0,80}Changing stage also saves your unsaved detail edits\./)
+  })
+})
+
+describe('opportunity workspace: won / lost confirmation and open task cancellation', () => {
+  it('goes straight through with no open tasks', () => {
+    expect(opportunityCloseRequest('won', 0)).toEqual({ confirm: false, message: '' })
+    expect(opportunityCloseRequest('lost', 0).confirm).toBe(false)
+  })
+
+  it('asks first when open tasks remain, with the cancellation warning', () => {
+    const one = opportunityCloseRequest('won', 1)
+    expect(one.confirm).toBe(true)
+    expect(one.message).toBe('1 open activity remains. Cancel them so they leave the daily queue? Completed history is kept. Reopen will not restore cancelled tasks.')
+    const three = opportunityCloseRequest('lost', 3)
+    expect(three.message.startsWith('3 open activities remain.')).toBe(true)
+    expect(three.confirm && three.confirmLabel).toBe('Confirm Lost')
+  })
+
+  it('Mark Won / Mark Lost only open the confirm step when it applies, and move focus to it', () => {
+    expect(page).toMatch(/async function requestWon\(\) \{\s*if \(opportunityCloseRequest\('won', openActivities\.value\.length\)\.confirm\) \{\s*await askClose\('won'\)\s*return\s*\}\s*await markWon\(\)/)
+    expect(page).toMatch(/async function requestLost\(\) \{\s*if \(opportunityCloseRequest\('lost', openActivities\.value\.length\)\.confirm\) \{\s*await askClose\('lost'\)\s*return\s*\}\s*await markLost\(\)/)
+    expect(page).toMatch(/async function askClose[\s\S]{0,120}confirmEl\.value\?\.focus\(\)/)
+  })
+
+  it('sends the cancel-open-tasks choice (default on) with Won and Lost', () => {
+    expect(page).toContain('const cancelOpenOnClose = ref(true)')
+    expect(page).toMatch(/\/won`, \{\s*method: 'POST',\s*body: \{ cancelOpenActivities: cancelOpenOnClose\.value \}/)
+    expect(page).toMatch(/\/lost`, \{\s*method: 'POST',\s*body: \{\s*lossReason: lossReason\.value,\s*lossNotes: lossNotes\.value \|\| undefined,\s*cancelOpenActivities: cancelOpenOnClose\.value,/)
+    expect(template).toContain('Cancel remaining open activities (recommended)')
+    expect(template).toMatch(/@click="confirmClose === 'won' \? markWon\(\) : markLost\(\)"/)
+  })
+
+  it('refreshes activities and the handoff after Won', () => {
+    const won = page.slice(page.indexOf('async function markWon'), page.indexOf('async function markLost'))
+    expect(won).toContain('await refreshActivities()')
+    expect(won).toContain('await refreshHandoff()')
+  })
+})
+
+describe('opportunity workspace: reopen and handoff', () => {
+  it('Reopen posts to /reopen and reports Decision', () => {
+    expect(page).toContain('$fetch(`/api/opportunities/${id.value}/reopen`, { method: \'POST\' })')
+    expect(page).toContain('\'Reopened to Decision.\'')
+    expect(template).toMatch(/@click="reopen"/)
+  })
+
+  it('shows the serve handoff only for Won, with a deep link from the next action', () => {
+    expect(template).toMatch(/v-if="opportunity\.stage === 'won' && handoff"\s+id="handoff"/)
+    expect(template).toContain('href="#handoff"')
+    expect(template).toContain('v-for="step in handoff.nextSteps"')
+  })
+})
+
+describe('opportunity workspace: unsaved input', () => {
+  it('detects changed fields', () => {
+    expect(formDiffers({ a: 'x', b: '' }, { a: 'x', b: '' })).toBe(false)
+    expect(formDiffers({ a: 'x' }, { a: 'y' })).toBe(true)
+    expect(formDiffers({ a: 'x' }, { a: 'x', b: 'new' })).toBe(true)
+  })
+
+  it('syncs on first load, a different record, or after saving; otherwise keeps edits', () => {
+    expect(shouldSyncForm({ previousId: null, nextId: 7, dirty: true })).toBe(true)
+    expect(shouldSyncForm({ previousId: 6, nextId: 7, dirty: true })).toBe(true)
+    expect(shouldSyncForm({ previousId: 7, nextId: 7, dirty: true })).toBe(false)
+    expect(shouldSyncForm({ previousId: 7, nextId: 7, dirty: false })).toBe(true)
+    expect(shouldSyncForm({ previousId: 7, nextId: 7, dirty: true, force: true })).toBe(true)
+  })
+
+  it('the details and lost fields only refresh when they are clean', () => {
+    const watcher = page.slice(page.indexOf('watch(opportunity, (value, previous)'), page.indexOf('const detailsDirty = computed'))
+    expect(watcher.match(/shouldSyncForm\(/g)?.length).toBe(2)
+    expect(page).toMatch(/forceDetailsSync = true\s*await refresh\(\)/)
+  })
+
+  it('the proposal draft keeps unsaved text when lines change, and Issue waits for Save', () => {
+    expect(proposal).toMatch(/watch\(\(\) => props\.bundle, \(value, previous\)[\s\S]*shouldSyncForm\(/)
+    expect(proposal).toContain(':disabled="draftDirty"')
+    expect(proposal).toContain('Save the draft before issuing it.')
+  })
+})
+
+describe('opportunity workspace: proposal states (fixtures)', () => {
+  const today = '2026-12-18'
+
+  it('no proposal: offers Create Draft only', () => {
+    const view = proposalWorkspaceView(null, null, today)
+    expect(view).toMatchObject({ state: 'none', editable: false, canIssue: false, canRevise: false, previewHref: null })
+    expect(proposal).toContain('Create Draft Proposal')
+    expect(proposal).toContain('`/api/opportunities/${props.opportunityId}/proposal`, { method: \'POST\' }')
+  })
+
+  it('draft: editable, can issue, no PDF or signed upload, no revise', () => {
+    const view = proposalWorkspaceView(bundle([revision(1, 1, 'draft')], 1), null, today)
+    expect(view).toMatchObject({
+      state: 'draft',
+      label: 'P-2026-0041 r1',
+      status: 'Draft',
+      editable: true,
+      immutable: false,
+      canIssue: true,
+      canRecordIssued: false,
+      canRevise: false,
+      canUploadSigned: false,
+      pdfHref: null,
+      previewHref: '/proposals/41/r/1',
+    })
+    expect(proposalStateTone(view.state)).toBe('warning')
+  })
+
+  it('issued current revision: immutable, PDF, record Sent / Accepted / Declined, revise', () => {
+    const view = proposalWorkspaceView(bundle([revision(1, 1, 'issued')], 1), 1, today)
+    expect(view).toMatchObject({
+      state: 'issued',
+      editable: false,
+      immutable: true,
+      canIssue: false,
+      canRecordIssued: true,
+      canRevise: true,
+      canUploadSigned: true,
+      pdfHref: '/api/proposals/41/revisions/1/pdf',
+      hasSigned: false,
+      signedViewHref: null,
+    })
+  })
+
+  it('sent: shows Issued · Sent and keeps the issued actions', () => {
+    const view = proposalWorkspaceView(bundle([revision(1, 1, 'issued', { sentAt: '2026-12-10T17:00:00Z' })], 1), 1, today)
+    expect(view).toMatchObject({ state: 'sent', status: 'Issued · Sent', canRecordIssued: true })
+  })
+
+  it('new revision drafting: the superseded / older revision stays immutable with no record actions', () => {
+    const revisions = [revision(1, 1, 'issued'), revision(2, 2, 'draft')]
+    const older = proposalWorkspaceView(bundle(revisions, 2), 1, today)
+    expect(older).toMatchObject({ isCurrent: false, immutable: true, canRecordIssued: false, canRevise: false, canUploadSigned: true })
+    const current = proposalWorkspaceView(bundle(revisions, 2), 2, today)
+    expect(current).toMatchObject({ label: 'P-2026-0041 r2', editable: true, canIssue: true })
+    const superseded = proposalWorkspaceView(bundle([revision(1, 1, 'superseded'), revision(2, 2, 'issued')], 2), 1, today)
+    expect(superseded).toMatchObject({ state: 'superseded', immutable: true, canRecordIssued: false, canRevise: true })
+    expect(proposalStateTone(superseded.state)).toBe('muted')
+  })
+
+  it('accepted and declined: immutable, revise allowed, no record actions', () => {
+    for (const status of ['accepted', 'declined'] as const) {
+      const view = proposalWorkspaceView(bundle([revision(1, 1, status)], 1), 1, today)
+      expect(view).toMatchObject({ state: status, immutable: true, canRecordIssued: false, canRevise: true })
+    }
+  })
+
+  it('signed document: view and download links for that revision', () => {
+    const view = proposalWorkspaceView(bundle([revision(1, 1, 'accepted', {
+      signedPdfPath: 'signed/41-1.pdf',
+      signedPdfOriginalName: 'Signed agreement - a very long synthetic file name for overflow checks.pdf',
+    })], 1), 1, today)
+    expect(view).toMatchObject({
+      hasSigned: true,
+      signedName: 'Signed agreement - a very long synthetic file name for overflow checks.pdf',
+      signedViewHref: '/api/proposals/41/revisions/1/signed?view=1',
+      signedDownloadHref: '/api/proposals/41/revisions/1/signed',
+    })
+    expect(proposal).toContain('`/api/proposals/${bundle.proposal.id}/revisions/${revision.id}/signed`')
+  })
+
+  it('labels a past valid-through date without changing status', () => {
+    const view = proposalWorkspaceView(bundle([revision(1, 1, 'issued', { validThrough: '2026-12-01' })], 1), 1, today)
+    expect(view.pastValidThrough).toBe(true)
+    expect(view.status).toBe('Issued')
+  })
+
+  it('unknown selection falls back to the current revision', () => {
+    const view = proposalWorkspaceView(bundle([revision(1, 1, 'superseded'), revision(2, 2, 'issued')], 2), 999, today)
+    expect(view.revision?.id).toBe(2)
+  })
+
+  it('every proposal action keeps its endpoint', () => {
+    for (const endpoint of ['/issue`', '/revise`', '/mark-sent`', '/accept`', '/decline`']) {
+      expect(proposal).toContain(endpoint)
+    }
+    expect(proposal).toContain('`/api/proposals/${bundle.proposal.id}`, {\n      method: \'PATCH\'')
+  })
+})

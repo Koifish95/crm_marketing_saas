@@ -47,8 +47,10 @@ describe('dry-run stumbles: approval scope and intake switch', () => {
 
 describe('Proposal issue confirmation', () => {
   it('the Issue button only opens a confirm step; the API call runs from Confirm Issue', () => {
-    const src = read('app/pages/opportunities/[id].vue')
-    expect(src).toMatch(/@click="confirmIssue = true"\s*>\s*Issue\s*</)
+    // The proposal section moved into its own component in UI-7 (issue #5).
+    const src = read('app/components/opportunities/WorkspaceProposal.vue')
+    expect(src).toMatch(/@click="openIssueConfirm"\s*>\s*Issue\s*</)
+    expect(src).toMatch(/async function openIssueConfirm\(\) \{\s*confirmIssue\.value = true/)
     expect(src).not.toMatch(/@click="issueCurrentProposal"\s*>\s*Issue\s*</)
     expect(src).toMatch(/@click="issueCurrentProposal"\s*>\s*Confirm Issue/)
   })
