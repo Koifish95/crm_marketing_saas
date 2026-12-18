@@ -46,9 +46,9 @@ describe('Sales UI cleanup 2/4: panels, fields, buttons and tables', () => {
   })
 
   it('the public intake pages (/inquire and /t/{token}) render through AppField with the hint slot', () => {
-    expect(read('app/pages/t/[token].vue')).toContain('<PublicIntakeForm')
-    expect(read('app/pages/inquire.vue')).toContain('PublicIntakeForm')
-    const form = read('app/components/PublicIntakeForm.vue')
+    expect(read('app/pages/t/[token].vue')).toContain('<PublicInquiryExperience')
+    expect(read('app/pages/inquire.vue')).toContain('PublicInquiryExperience')
+    const form = read('app/components/PublicInquiryExperience.vue')
     expect(form).toContain('<AppField')
     expect(form).toContain(':hint="field.helpText')
   })

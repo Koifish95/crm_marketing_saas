@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { prospectCategoryLabel } from '#shared/utils/prospect-categories'
 import { prospectStatusLabel } from '#shared/utils/prospect'
+import {
+  cancelProspectApprove,
+  moveFocusToProspectConfirm,
+  requestProspectApprove,
+  requestProspectBulkApprove,
+} from '~/utils/prospects-review'
 
 definePageMeta({
   layout: 'internal',
@@ -330,17 +336,27 @@ function errorMessage(caught: unknown, fallback: string) {
 }
 
 async function beginApprove(id: number) {
-  confirmingBulk.value = false
-  confirmingId.value = id
-  await nextTick()
-  focusConfirm()
+  const next = requestProspectApprove(id)
+  confirmingBulk.value = next.confirmingBulk
+  confirmingId.value = next.confirmingId
+  if (next.focusConfirm) {
+    await moveFocusToProspectConfirm(nextTick, focusConfirm)
+  }
 }
 
 async function beginBulkApprove() {
-  confirmingId.value = null
-  confirmingBulk.value = true
-  await nextTick()
-  focusConfirm()
+  const next = requestProspectBulkApprove()
+  confirmingId.value = next.confirmingId
+  confirmingBulk.value = next.confirmingBulk
+  if (next.focusConfirm) {
+    await moveFocusToProspectConfirm(nextTick, focusConfirm)
+  }
+}
+
+function cancelApprove() {
+  const next = cancelProspectApprove()
+  confirmingBulk.value = next.confirmingBulk
+  confirmingId.value = next.confirmingId
 }
 
 async function approve(ids: number[]) {
@@ -679,7 +695,7 @@ onBeforeUnmount(stopWatchingRun)
           type="button"
           variant="secondary"
           :disabled="acting"
-          @click="confirmingBulk = false"
+          @click="cancelApprove"
         >
           Cancel
         </AppButton>
@@ -790,7 +806,7 @@ onBeforeUnmount(stopWatchingRun)
                   type="button"
                   variant="secondary"
                   :disabled="acting"
-                  @click="confirmingId = null"
+                  @click="cancelApprove"
                 >
                   Cancel
                 </AppButton>
