@@ -132,6 +132,11 @@ describe('opportunity workspace: next action', () => {
 
   it('asks for a next action when open work has none', () => {
     expect(opportunityNextAction({ stage: 'decision', activities: [task(1, NOW, 'cancelled')], nowMs: NOW })).toEqual({ kind: 'none' })
+    // An open completion form holds its task in the header when an earlier task is added, and lets go when it closes.
+    const earlierAdded = [task(1, NOW), task(2, NOW - 86_400_000)]
+    expect(opportunityNextAction({ stage: 'working', activities: earlierAdded, heldId: 1, nowMs: NOW })).toMatchObject({ kind: 'task', activity: { id: 1 }, moreOpen: 1 })
+    expect(opportunityNextAction({ stage: 'working', activities: earlierAdded, heldId: null, nowMs: NOW })).toMatchObject({ activity: { id: 2 } })
+    expect(opportunityNextAction({ stage: 'working', activities: [task(1, NOW, 'completed'), task(2, NOW)], heldId: 1, nowMs: NOW })).toMatchObject({ activity: { id: 2 } })
     expect(opportunityNextAction({ stage: 'working', activities: null, nowMs: NOW })).toEqual({ kind: 'none' })
   })
 

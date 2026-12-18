@@ -248,6 +248,7 @@ const nextAction = computed(() => opportunity.value
       lossReason: opportunity.value.lossReason,
       activities: activities.value,
       activitiesFailed: Boolean(activitiesError.value),
+      heldId: completingFrom.value === 'next' ? completingId.value : null,
       nowMs: nowMs.value,
     })
   : null)

@@ -119,6 +119,8 @@ export function opportunityNextAction<T extends WorkspaceActivity>(input: {
   activities: T[] | null | undefined
   /** Activities failed to load: the next action is unknown, not missing. */
   activitiesFailed?: boolean
+  /** Task whose completion form is open in the header. It stays the next action until that form closes, so typed text is kept. */
+  heldId?: number | null
   nowMs: number
 }): OpportunityNextAction<T> {
   if (input.stage === 'won') {
@@ -131,7 +133,7 @@ export function opportunityNextAction<T extends WorkspaceActivity>(input: {
     return { kind: 'unavailable' }
   }
   const open = openActivitiesByDue(input.activities)
-  const first = open[0]
+  const first = open.find(row => row.id === input.heldId) ?? open[0]
   if (!first) {
     return { kind: 'none' }
   }
