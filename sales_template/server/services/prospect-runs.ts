@@ -13,9 +13,16 @@ import { chooseSiteEmail, extractPublicContacts, pageMentionsBusiness, robotsAll
 import { readProspectDeskConfig } from './prospect-desk-settings'
 import { applyLookupToProspect, ingestProspect, requalifyStoredProspects, type ProspectIngestInput } from './prospects'
 
-const OVERPASS_ENDPOINTS = ['https://overpass-api.de/api/interpreter']
+// The main public server first; a second public instance when it is busy or slow.
+export const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+]
 const OVERPASS_RETRY_STATUSES = [429, 502, 503, 504]
 const OVERPASS_RETRY_WAIT_MS = 5000
+// Slightly longer than the query's own [timeout:90], so the server answers first when it can.
+const OVERPASS_REQUEST_TIMEOUT_MS = 100_000
 
 export const LOOKUPS_PER_RUN = 100
 const LOOKUP_TIMEOUT_MS = 8000
@@ -131,15 +138,30 @@ export async function ingestDiscoveryElements(
   elements: OverpassElement[],
   fetchImpl: typeof fetch = fetch,
   categories?: string[],
+  onProgress?: IngestProgress,
 ) {
   const parsed = prospectsFromOverpassDocument({ elements }, {
     query: discoveryQueryLabel(stateCode, categories),
     defaultState: stateCode,
     categories,
   })
-  const result = await ingestCandidates(db, parsed.prospects, fetchImpl)
-  return { ...result, rejected: result.rejected + parsed.skipped.length }
+  const skipped = parsed.skipped.length
+  const result = await ingestCandidates(db, parsed.prospects, fetchImpl, onProgress
+    ? progress => onProgress({ ...progress, rejected: progress.rejected + skipped })
+    : undefined)
+  return { ...result, rejected: result.rejected + skipped }
 }
+
+export type IngestProgressState = {
+  done: number
+  total: number
+  stored: number
+  rejected: number
+  lookedUp: number
+}
+export type IngestProgress = (progress: IngestProgressState) => Promise<void> | void
+
+const PROGRESS_INTERVAL_MS = 1500
 
 // Stores candidates from any source: dedupes, looks up homepages for an email (capped per
 // run, robots.txt respected), and lets each one qualify or be kept with a reason.
@@ -147,6 +169,7 @@ export async function ingestCandidates(
   db: Database,
   candidates: ProspectIngestInput[],
   fetchImpl: typeof fetch = fetch,
+  onProgress?: IngestProgress,
 ) {
   const lookups = new Map((await db.select().from(salesProspectLookups)).map(row => [row.homepageUrl, row]))
   const sites = new Set(candidates.filter(needsLookup).map(prospect => homepageKey(prospect.website)!))
@@ -155,7 +178,19 @@ export async function ingestCandidates(
   let known = 0
   let updated = 0
   let fetches = 0
+  let done = 0
+  let reportedAt = 0
+  const report = async (force = false) => {
+    if (!onProgress || (!force && utcNowMs() - reportedAt < PROGRESS_INTERVAL_MS)) {
+      return
+    }
+    reportedAt = utcNowMs()
+    await onProgress({ done, total: candidates.length, stored, rejected, lookedUp: fetches })
+  }
+  await report(true)
   for (const prospect of candidates) {
+    await report()
+    done += 1
     const [seen] = await db.select({ prospectId: salesProspectObservations.prospectId }).from(salesProspectObservations).where(and(
       eq(salesProspectObservations.source, prospect.source),
       eq(salesProspectObservations.externalId, prospect.externalId),
@@ -219,6 +254,7 @@ export async function ingestCandidates(
       known += 1
     }
   }
+  await report(true)
   const looked = [...sites].filter(key => lookups.has(key)).length
   return {
     stored,
@@ -305,7 +341,7 @@ export async function startProspectImport(
 
 async function executeImport(db: Database, runId: number, candidates: ProspectIngestInput[], fetchImpl: typeof fetch) {
   try {
-    const result = await ingestCandidates(db, candidates, fetchImpl)
+    const result = await ingestCandidates(db, candidates, fetchImpl, progressReporter(db, runId))
     const parts = [`${candidates.length} in the list`]
     if (result.known) {
       parts.push(`${result.known} already known`)
@@ -349,14 +385,20 @@ async function runningRun(db: Database) {
   return null
 }
 
+class QueryRefusedError extends Error {}
+
 export async function fetchOverpass(query: string, options: {
   fetchImpl?: typeof fetch
   wait?: (ms: number) => Promise<void>
+  onRetry?: (message: string) => Promise<void> | void
 } = {}) {
   const fetchImpl = options.fetchImpl ?? fetch
   const wait = options.wait ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)))
   const errors: string[] = []
-  for (const endpoint of OVERPASS_ENDPOINTS) {
+  for (const [index, endpoint] of OVERPASS_ENDPOINTS.entries()) {
+    if (index > 0) {
+      await options.onRetry?.('That OpenStreetMap server did not answer. Trying another one.')
+    }
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
         const response = await fetchImpl(endpoint, {
@@ -367,29 +409,38 @@ export async function fetchOverpass(query: string, options: {
             'accept': 'application/json',
           },
           body: `data=${encodeURIComponent(query)}`,
-          signal: AbortSignal.timeout(180_000),
+          signal: AbortSignal.timeout(OVERPASS_REQUEST_TIMEOUT_MS),
         })
         if (!response.ok) {
           errors.push(`${endpoint} returned ${response.status}`)
           if (attempt === 1 && OVERPASS_RETRY_STATUSES.includes(response.status)) {
+            await options.onRetry?.('OpenStreetMap is busy. Trying again in a few seconds.')
             await wait(OVERPASS_RETRY_WAIT_MS)
             continue
           }
+          // A 400 means the query itself is wrong; every server would refuse it the same way.
+          if (response.status === 400) {
+            throw new QueryRefusedError(`OpenStreetMap refused the search. (${errors.join('; ')})`)
+          }
           break
         }
-        const document = await response.json() as { elements?: OverpassElement[] }
+        // A busy server can answer 200 with an HTML error page instead of JSON.
+        const document = await response.json().catch(() => ({})) as { elements?: OverpassElement[] }
         if (!Array.isArray(document.elements)) {
           errors.push(`${endpoint} did not return elements`)
           break
         }
         return document.elements
       } catch (error) {
+        if (error instanceof QueryRefusedError) {
+          throw error
+        }
         errors.push(`${endpoint} failed: ${error instanceof Error ? error.message : 'request error'}`)
         break
       }
     }
   }
-  throw new Error(`Overpass request failed. ${errors.join('; ')}`)
+  throw new Error(`OpenStreetMap's free servers did not answer; they are often busy. Try again later, or use Add or import. (${errors.join('; ')})`)
 }
 
 export async function latestProspectRun(db: Database) {
@@ -432,11 +483,35 @@ export async function startProspectDiscovery(db: Database, stateCode: string) {
   return run
 }
 
+// While a run works, its detail says what it is doing and its counts move, so the page can
+// show progress instead of a silent "running".
+async function setRunProgress(db: Database, runId: number, detail: string, counts?: { stored: number, rejected: number }) {
+  await db.update(salesProspectRuns).set({
+    detail,
+    ...(counts ? { storedCount: counts.stored, rejectedCount: counts.rejected } : {}),
+  }).where(and(eq(salesProspectRuns.id, runId), eq(salesProspectRuns.status, 'running')))
+}
+
+export function ingestProgressDetail(progress: IngestProgressState) {
+  const base = `Checking place ${progress.done} of ${progress.total}`
+  return progress.lookedUp
+    ? `${base}; ${progress.lookedUp} ${progress.lookedUp === 1 ? 'website' : 'websites'} checked for an email so far.`
+    : `${base}.`
+}
+
+function progressReporter(db: Database, runId: number): IngestProgress {
+  return progress => setRunProgress(db, runId, ingestProgressDetail(progress), progress)
+}
+
 async function executeDiscovery(db: Database, runId: number, state: string, categories: string[]) {
   try {
     await requalifyStoredProspects(db)
-    const elements = await fetchOverpass(overpassQueryForState(state, categories))
-    const result = await ingestDiscoveryElements(db, state, elements, fetch, categories)
+    await setRunProgress(db, runId, `Asking OpenStreetMap for businesses in ${state}. This usually takes under a minute.`)
+    const elements = await fetchOverpass(overpassQueryForState(state, categories), {
+      onRetry: message => setRunProgress(db, runId, message),
+    })
+    await setRunProgress(db, runId, `OpenStreetMap returned ${elements.length} ${elements.length === 1 ? 'place' : 'places'}. Checking each one.`)
+    const result = await ingestDiscoveryElements(db, state, elements, fetch, categories, progressReporter(db, runId))
     await db.update(salesProspectRuns).set({
       status: 'done',
       storedCount: result.stored,

@@ -34,6 +34,8 @@ type Run = {
   rejectedCount: number
   detail: string | null
   error: string | null
+  startedAt: string | number
+  finishedAt: string | number | null
 }
 
 type Desk = {
@@ -79,6 +81,52 @@ const formError = ref('')
 const notice = ref('')
 const run = ref<Run | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | undefined
+const clock = ref(Date.now())
+let clockTimer: ReturnType<typeof setInterval> | undefined
+
+const runIsActive = computed(() => run.value?.status === 'running')
+const runElapsed = computed(() => {
+  if (!run.value) {
+    return ''
+  }
+  const start = new Date(run.value.startedAt).getTime()
+  const end = run.value.finishedAt ? new Date(run.value.finishedAt).getTime() : clock.value
+  const seconds = Math.max(0, Math.round((end - start) / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+})
+const runName = computed(() => run.value?.stateCode === 'IMPORT' ? 'Import' : `Search in ${run.value?.stateCode}`)
+
+// Polls a running search every two seconds, also when the page is opened mid-run.
+function watchRun(id: number) {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+  }
+  pollTimer = setInterval(() => {
+    void pollRun(id)
+  }, 2000)
+  if (!clockTimer) {
+    clockTimer = setInterval(() => {
+      clock.value = Date.now()
+    }, 1000)
+  }
+}
+
+function stopWatchingRun() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+  if (clockTimer) {
+    clearInterval(clockTimer)
+    clockTimer = undefined
+  }
+}
+
+onMounted(() => {
+  if (run.value?.status === 'running') {
+    watchRun(run.value.id)
+  }
+})
 
 watch(data, (value) => {
   if (!state.value && value?.config.practiceStates[0]) {
@@ -170,10 +218,7 @@ async function pollRun(id: number) {
   if (current.status === 'running') {
     return
   }
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = undefined
-  }
+  stopWatchingRun()
   await refresh()
 }
 
@@ -186,12 +231,8 @@ async function discover() {
       body: { state: state.value },
     })
     run.value = created
-    if (pollTimer) {
-      clearInterval(pollTimer)
-    }
-    pollTimer = setInterval(() => {
-      void pollRun(created.id)
-    }, 2000)
+    clock.value = Date.now()
+    watchRun(created.id)
     await pollRun(created.id)
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
@@ -260,11 +301,7 @@ async function resume() {
   }
 }
 
-onBeforeUnmount(() => {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-  }
-})
+onBeforeUnmount(stopWatchingRun)
 </script>
 
 <template>
@@ -415,9 +452,9 @@ onBeforeUnmount(() => {
         <div class="sm:col-span-2 form-actions">
           <AppButton
             type="submit"
-            :loading="starting"
+            :loading="starting || runIsActive"
           >
-            Find businesses
+            {{ runIsActive ? 'Searching…' : 'Find businesses' }}
           </AppButton>
         </div>
       </form>
@@ -425,20 +462,40 @@ onBeforeUnmount(() => {
         Searches OpenStreetMap for: {{ (data?.config.targetCategories ?? []).map(prospectCategoryLabel).join(', ') }}.
         Change the list in Desk settings. Coverage is thin for home-based trades; import a list for those.
       </p>
-      <p
-        v-if="run"
-        class="mt-3 text-sm text-muted"
+      <div
+        v-if="run && runIsActive"
+        class="mt-3 flex items-start gap-3 rounded-md bg-brand-50 px-3 py-2 text-sm text-navy-800"
+        role="status"
+        aria-live="polite"
       >
-        {{ run.stateCode === 'IMPORT' ? 'Import' : run.stateCode }} · {{ run.status }}
-        · stored {{ run.storedCount }}
-        · rejected {{ run.rejectedCount }}
-        <span v-if="run.detail">
-          · {{ run.detail }}
-        </span>
-        <span v-if="run.error">
-          · {{ run.error }}
-        </span>
-      </p>
+        <span
+          class="mt-0.5 inline-block size-4 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
+          aria-hidden="true"
+        />
+        <div>
+          <p class="font-medium">
+            {{ runName }} is running · {{ runElapsed }}
+          </p>
+          <p>{{ run.detail || 'Starting…' }}</p>
+          <p class="mt-1 text-muted">
+            So far: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside. You can leave this page; the search keeps going.
+          </p>
+        </div>
+      </div>
+      <AppAlert
+        v-else-if="run && run.status === 'failed'"
+        class="mt-3"
+      >
+        {{ runName }} stopped after {{ runElapsed }}. {{ run.error }}
+      </AppAlert>
+      <AppAlert
+        v-else-if="run"
+        tone="success"
+        class="mt-3"
+      >
+        {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside (no email found, or not a fit).
+        <span v-if="run.detail">{{ run.detail }}.</span>
+      </AppAlert>
     </AppPanel>
     <div class="flex flex-wrap items-center justify-between gap-3">
       <p class="text-sm text-muted">

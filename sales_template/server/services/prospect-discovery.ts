@@ -39,7 +39,7 @@ export function overpassQueryForState(stateCode: string, categoryIds: string[] =
   if (!filters.length) {
     throw new Error('Discovery needs at least one business category.')
   }
-  return `[out:json][timeout:180];
+  return `[out:json][timeout:90];
 area["ISO3166-2"="US-${code}"]->.searchArea;
 (
 ${filters.join('\n')}

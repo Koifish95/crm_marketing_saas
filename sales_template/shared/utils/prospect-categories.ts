@@ -190,12 +190,21 @@ function overpassValue(pattern: string) {
   return pattern.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
 }
 
+// One Overpass statement per tag key: every chosen category's patterns for that key are joined
+// into one case-insensitive alternation. Each statement is a pass over the state, so ten
+// categories cost three or four passes instead of thirty (the slow part is the name search).
 export function overpassFiltersFor(categoryIds: string[]) {
-  const lines = new Set<string>()
-  for (const id of categoryIds) {
+  const patternsByKey = new Map<string, Set<string>>()
+  for (const id of new Set(categoryIds)) {
     for (const selector of prospectCategory(id)?.selectors ?? []) {
-      lines.add(`  nwr["${selector.key}"~"${overpassValue(selector.pattern)}",i](area.searchArea);`)
+      const patterns = patternsByKey.get(selector.key) ?? new Set<string>()
+      patterns.add(selector.pattern)
+      patternsByKey.set(selector.key, patterns)
     }
   }
-  return [...lines]
+  return [...patternsByKey].map(([key, patterns]) => {
+    const list = [...patterns]
+    const value = list.length === 1 ? list[0]! : list.map(pattern => `(${pattern})`).join('|')
+    return `  nwr["${key}"~"${overpassValue(value)}",i](area.searchArea);`
+  })
 }

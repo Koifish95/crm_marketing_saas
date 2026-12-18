@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { salesProspectLookups, salesProspects } from '../../server/database/schema'
 import { extractPublicContacts } from '../../server/services/prospect-enrichment'
 import { listDeskProspects, prospectDeskSummary } from '../../server/services/prospect-outreach'
-import { fetchOverpass, ingestDiscoveryElements, LOOKUPS_PER_RUN } from '../../server/services/prospect-runs'
+import { fetchOverpass, ingestDiscoveryElements, LOOKUPS_PER_RUN, OVERPASS_ENDPOINTS } from '../../server/services/prospect-runs'
 import { applyLookupToProspect, createManualProspect, requalifyStoredProspects } from '../../server/services/prospects'
 import { normalizeEmailAddress } from '../../shared/utils/prospect'
 import { qualificationFailure } from '../../shared/utils/prospect-desk'
@@ -228,6 +228,29 @@ describe('overpass retry', () => {
     }) as typeof fetch
     await expect(fetchOverpass('q', { fetchImpl: fatal, wait: async () => {} })).rejects.toThrow(/400/)
     expect(fatalCalls).toBe(1)
+  })
+
+  it('moves to the next server after a timeout or an HTML error page, and says so', async () => {
+    const endpoints: string[] = []
+    const messages: string[] = []
+    const fallback = (async (url: string | URL | Request) => {
+      endpoints.push(String(url))
+      if (endpoints.length === 1) {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      }
+      if (endpoints.length === 2) {
+        return new Response('<html>runtime error: server busy</html>', { status: 200 })
+      }
+      return new Response(JSON.stringify({ elements: [{ type: 'node', id: 1 }] }))
+    }) as typeof fetch
+    const elements = await fetchOverpass('q', { fetchImpl: fallback, wait: async () => {}, onRetry: message => void messages.push(message) })
+    expect(elements).toHaveLength(1)
+    expect(endpoints).toEqual(OVERPASS_ENDPOINTS)
+    expect(messages).toHaveLength(2)
+    expect(messages[0]).toMatch(/Trying another/)
+
+    const allDown = (async () => new Response('<html>busy</html>', { status: 200 })) as typeof fetch
+    await expect(fetchOverpass('q', { fetchImpl: allDown, wait: async () => {} })).rejects.toThrow(/Add or import/)
   })
 })
 

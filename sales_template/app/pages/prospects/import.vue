@@ -123,7 +123,11 @@ onBeforeUnmount(stopPolling)
       :tone="run.status === 'failed' ? 'warning' : (run.status === 'done' ? 'success' : 'info')"
     >
       <template v-if="run.status === 'running'">
-        Importing… looking up email addresses on websites can take a minute.
+        <span
+          class="mr-2 inline-block size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent align-[-2px]"
+          aria-hidden="true"
+        />
+        Importing… {{ run.detail || 'looking up email addresses on websites can take a minute.' }}
       </template>
       <template v-else-if="run.status === 'done'">
         Done: {{ run.storedCount }} waiting for your OK, {{ run.rejectedCount }} kept without an email they can be sent to.

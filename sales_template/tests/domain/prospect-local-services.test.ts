@@ -4,7 +4,7 @@ import { upsertAppSetting } from '@crm/core/server/services/app-settings'
 import { salesOpportunities, salesProspectRuns, salesProspects, users } from '../../server/database/schema'
 import { readProspectDeskConfig, writeProspectDeskConfig } from '../../server/services/prospect-desk-settings'
 import { overpassQueryForState, prospectsFromOverpassDocument } from '../../server/services/prospect-discovery'
-import { importRowToCandidate, IMPORT_RUN_STATE, startProspectImport } from '../../server/services/prospect-runs'
+import { importRowToCandidate, IMPORT_RUN_STATE, ingestCandidates, ingestProgressDetail, startProspectImport, type IngestProgressState } from '../../server/services/prospect-runs'
 import { opportunityName, promoteProspect } from '../../server/services/prospects'
 import { pageMentionsBusiness } from '../../server/services/prospect-enrichment'
 import {
@@ -69,13 +69,25 @@ describe('business categories', () => {
   it('builds the map search from the chosen categories only', () => {
     const query = overpassQueryForState('UT', ['landscaping', 'cleaning'])
     expect(query).toContain('area["ISO3166-2"="US-UT"]')
-    expect(query).toContain('nwr["craft"~"^(gardener|landscaper)$",i](area.searchArea);')
+    expect(query).toContain('nwr["craft"~"(^(gardener|landscaper)$)|(^(cleaning|window_cleaner)$)",i](area.searchArea);')
     expect(query).toContain('cleaning')
     expect(query).not.toContain('karate')
     expect(() => overpassQueryForState('UT', [])).toThrow(/category/)
     // The pnpm prospect:discover default is unchanged.
     expect(overpassQueryForState('UT')).toContain('karate')
     expect(overpassFiltersFor(['plumbing', 'plumbing'])).toHaveLength(2)
+  })
+
+  it('searches each tag key once, however many categories are chosen', () => {
+    const filters = overpassFiltersFor(DEFAULT_PROSPECT_CATEGORIES)
+    // craft, office and name: three passes over the state instead of one per selector.
+    expect(filters).toHaveLength(3)
+    expect(filters.filter(line => line.includes('nwr["name"'))).toHaveLength(1)
+    expect(filters.join('\n')).toContain('(plumbing|plumber|drain)')
+    expect(overpassFiltersFor(['plumbing'])).toEqual([
+      '  nwr["craft"~"^plumber$",i](area.searchArea);',
+      '  nwr["name"~"plumbing|plumber|drain",i](area.searchArea);',
+    ])
   })
 
   it('keeps places that match a chosen category and labels them with it', () => {
@@ -241,6 +253,21 @@ describe('prospect import', () => {
     expect(second?.detail).toContain('1 updated')
     const [fixed] = await dbHandle.db.select().from(salesProspects).where(eq(salesProspects.name, 'No Contact Co'))
     expect(fixed).toMatchObject({ email: 'owner@nocontact.example', emailEvidence: 'manual', outreachStatus: 'awaiting_approval', rejectionReason: null })
+  })
+
+  it('reports progress while it works, so the page is not a silent "running"', async () => {
+    dbHandle = await openTestDatabase()
+    await enableDesk()
+    const seen: IngestProgressState[] = []
+    const candidates = [
+      importRowToCandidate({ name: 'One Lawn', email: 'one@gmail.com', city: 'Lehi', state: 'UT' })!,
+      importRowToCandidate({ name: 'Two Maids', email: 'two@gmail.com', city: 'Orem', state: 'UT' })!,
+    ]
+    await ingestCandidates(dbHandle.db, candidates, pages({}), progress => void seen.push(progress))
+    expect(seen[0]).toMatchObject({ done: 0, total: 2, stored: 0 })
+    expect(seen.at(-1)).toMatchObject({ done: 2, total: 2, stored: 2, rejected: 0 })
+    expect(ingestProgressDetail({ done: 3, total: 40, stored: 1, rejected: 1, lookedUp: 2 })).toBe('Checking place 3 of 40; 2 websites checked for an email so far.')
+    expect(ingestProgressDetail({ done: 1, total: 5, stored: 0, rejected: 0, lookedUp: 0 })).toBe('Checking place 1 of 5.')
   })
 
   it('keys a row by its domain, else by name and place', () => {
