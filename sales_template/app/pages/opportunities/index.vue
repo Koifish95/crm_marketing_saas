@@ -239,7 +239,7 @@ async function onCreated(id: number) {
       :inert="overlayOpen ? true : undefined"
     >
       <header class="opp-desk-head">
-        <div class="min-w-0">
+        <div class="opp-desk-copy min-w-0">
           <h1
             id="opp-desk-title"
             tabindex="-1"
@@ -247,7 +247,7 @@ async function onCreated(id: number) {
           >
             Opportunities
           </h1>
-          <p class="mt-1 max-w-2xl text-sm text-muted">
+          <p class="opp-desk-lead mt-1 max-w-2xl text-sm text-muted">
             Pipeline: Working → Proposal / Quote → Decision → Won or Lost. Create after the Company and Contacts exist.
           </p>
         </div>
@@ -429,10 +429,15 @@ main.page-width:has(> .opp-desk) {
 
 .opp-desk-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
   gap: 1rem;
+}
+
+.opp-desk-copy,
+.opp-desk-lead {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .opp-desk-tools {
@@ -461,13 +466,7 @@ main.page-width:has(> .opp-desk) {
 }
 
 @media (min-width: 768px) {
-  .opp-desk-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
   .opp-desk-tools {
-    width: auto;
     flex-wrap: nowrap;
   }
 

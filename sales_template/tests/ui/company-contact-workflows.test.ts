@@ -263,6 +263,67 @@ describe('missing contact fields and association rules', () => {
     expect((await listNotes(dbHandle.db, 'contact', contact.id)).map(row => row.body)).toContain('Prefers a brief call in the morning.')
   })
 
+  it('lists every deal that names the contact as primary, including a previous company', async () => {
+    dbHandle = await openTestDatabase()
+    const first = await createCompany(dbHandle.db, { name: 'Previous Co - Synthetic' })
+    const second = await createCompany(dbHandle.db, { name: 'Current Co - Synthetic' })
+    const contact = await createContact(dbHandle.db, {
+      accountId: first.id,
+      firstName: 'Avery',
+      lastName: 'Rivera',
+    })
+    const previousDeal = await createOpportunity(dbHandle.db, {
+      accountId: first.id,
+      primaryContactId: contact.id,
+      name: 'Previous company deal - Synthetic',
+      ownerUserId: await ownerId(),
+    })
+    await updateContact(dbHandle.db, contact.id, { accountId: second.id })
+    const currentDeal = await createOpportunity(dbHandle.db, {
+      accountId: second.id,
+      primaryContactId: contact.id,
+      name: 'Current company deal - Synthetic',
+      ownerUserId: await ownerId(),
+    })
+    const otherContact = await createContact(dbHandle.db, {
+      accountId: second.id,
+      firstName: 'Riley',
+      lastName: 'Chen',
+    })
+    await createOpportunity(dbHandle.db, {
+      accountId: second.id,
+      primaryContactId: otherContact.id,
+      name: 'Someone else deal - Synthetic',
+      ownerUserId: await ownerId(),
+    })
+
+    const linked = await listOpportunities(dbHandle.db, { primaryContactId: contact.id })
+    expect(linked.map(row => row.id).sort((left, right) => left - right)).toEqual([previousDeal.id, currentDeal.id].sort((left, right) => left - right))
+    expect(linked.find(row => row.id === previousDeal.id)?.companyName).toBe('Previous Co - Synthetic')
+    expect(linked.find(row => row.id === currentDeal.id)?.companyName).toBe('Current Co - Synthetic')
+    expect((await listOpportunities(dbHandle.db, { accountId: second.id, primaryContactId: contact.id })).map(row => row.id)).toEqual([currentDeal.id])
+  })
+
+  it('keeps the opportunities list behind the same View Sales check and accepts a primary contact filter', () => {
+    const handler = read('server/api/opportunities.get.ts')
+    expect(handler).toContain('await requireSalesAccess(event, \'VIEW_SALES\')')
+    expect(handler).toContain('primaryContactId: z.coerce.number().int().positive().optional()')
+    expect(handler).toContain('listOpportunities(useDb()')
+    expect(contactDetail).toContain('primaryContactId: String(id.value)')
+    expect(contactDetail).toContain('dealCompanyName(deal)')
+  })
+
+  it('retries a failed company or contact panel without reloading the page', () => {
+    expect(companyDetail).toContain('@click="refresh()"')
+    expect(companyDetail).toContain('@click="refreshContacts()"')
+    expect(companyDetail).toContain('@click="refreshOpps()"')
+    expect(companyDetail).toContain('@click="refreshActivities()"')
+    expect(contactDetail).toContain('@click="refresh()"')
+    expect(contactDetail).toContain('@click="refreshCompanies()"')
+    expect(contactDetail).toContain('@click="refreshOpps()"')
+    expect(contactDetail).toContain('@click="refreshActivities()"')
+  })
+
   it('does not change a saved contact when a later update names a missing company', async () => {
     dbHandle = await openTestDatabase()
     const company = await createCompany(dbHandle.db, { name: 'Form Recovery Co' })

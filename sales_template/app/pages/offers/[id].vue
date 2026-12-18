@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { OFFER_PRICING_TYPES, offerPricingTypeLabel } from '#shared/utils/catalog'
+import {
+  offerPriceDollarsFromCents,
+  offerPriceLabel,
+  offerSaveBody,
+  offerSaveError,
+  offerStatusLabel,
+} from '~/utils/offer-catalog'
 
 definePageMeta({
   layout: 'internal',
@@ -31,32 +38,49 @@ const active = ref(true)
 const saving = ref(false)
 const notice = ref('')
 const formError = ref('')
+const editingDetails = ref(false)
 
-watch(offer, (value) => {
-  if (!value) {
-    return
-  }
+function fillForm(value: Offer) {
   name.value = value.name
   description.value = value.description || ''
   pricingType.value = value.pricingType
-  price.value = String(value.defaultUnitPriceCents / 100)
+  price.value = offerPriceDollarsFromCents(value.defaultUnitPriceCents)
   active.value = value.active
+}
+
+function toggleDetails() {
+  if (editingDetails.value && offer.value) {
+    fillForm(offer.value)
+    formError.value = ''
+    notice.value = ''
+  }
+  editingDetails.value = !editingDetails.value
+}
+
+watch(offer, (value) => {
+  if (!value || editingDetails.value) {
+    return
+  }
+  fillForm(value)
 }, { immediate: true })
 
 async function save() {
-  formError.value = ''
+  formError.value = offerSaveError(name.value, price.value)
   notice.value = ''
+  if (formError.value) {
+    return
+  }
   saving.value = true
   try {
     await $fetch(`/api/offers/${id.value}`, {
       method: 'PATCH',
-      body: {
+      body: offerSaveBody({
         name: name.value,
         description: description.value,
         pricingType: pricingType.value,
-        defaultUnitPriceCents: Math.round(Number(price.value || '0') * 100),
+        price: price.value,
         active: active.value,
-      },
+      }),
     })
     await refresh()
     notice.value = 'Saved. Existing Opportunity lines keep their quoted prices.'
@@ -70,7 +94,16 @@ async function save() {
 </script>
 
 <template>
-  <AppRecordWorkspace :loading="pending && !offer">
+  <AppRecordWorkspace
+    class="offer-record [overflow-wrap:anywhere]"
+    :loading="pending && !offer"
+  >
+    <template #toolbar>
+      <NuxtLink
+        to="/offers"
+        class="btn btn-subtle"
+      >Back to offers</NuxtLink>
+    </template>
     <template #header>
       <p class="record-kind">
         Offer
@@ -80,6 +113,9 @@ async function save() {
       </h1>
       <p class="record-meta">
         {{ offer ? offerPricingTypeLabel(offer.pricingType) : '' }}
+        <span v-if="offer">
+          · {{ offerPriceLabel(offer) }}
+        </span>
       </p>
     </template>
     <AppAlert v-if="error || formError">
@@ -91,8 +127,49 @@ async function save() {
     >
       {{ notice }}
     </AppAlert>
-    <form
+    <AppPanel
       v-if="offer"
+      title="Pricing and status"
+    >
+      <dl class="offer-facts">
+        <div>
+          <dt>Pricing type</dt>
+          <dd>{{ offerPricingTypeLabel(offer.pricingType) }}</dd>
+        </div>
+        <div>
+          <dt>Default unit price</dt>
+          <dd>{{ offerPriceLabel(offer) }}</dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd>
+            <AppBadge :tone="offer.active ? 'success' : 'muted'">
+              {{ offerStatusLabel(offer.active) }}
+            </AppBadge>
+          </dd>
+        </div>
+      </dl>
+      <p class="mt-3 whitespace-pre-wrap text-sm">
+        {{ offer.description || 'No description added.' }}
+      </p>
+      <p class="mt-3 text-sm text-muted">
+        Offer edits do not rewrite existing Opportunity lines.
+      </p>
+    </AppPanel>
+    <AppButton
+      v-if="offer"
+      class="mb-4"
+      type="button"
+      variant="secondary"
+      :aria-expanded="editingDetails"
+      aria-controls="offer-edit"
+      @click="toggleDetails"
+    >
+      {{ editingDetails ? 'Hide details' : 'Edit details' }}
+    </AppButton>
+    <form
+      v-if="offer && editingDetails"
+      id="offer-edit"
       class="form-measure space-y-4"
       @submit.prevent="save"
     >
@@ -104,6 +181,7 @@ async function save() {
           v-model="name"
           class="control"
           required
+          maxlength="200"
         >
       </AppField>
       <AppField label="Description">
@@ -154,3 +232,32 @@ async function save() {
     </form>
   </AppRecordWorkspace>
 </template>
+
+<style scoped>
+.offer-record :deep(.record-identity-name),
+.offer-record :deep(.record-meta) {
+  overflow-wrap: anywhere;
+}
+
+.offer-facts {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.offer-facts dt {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.offer-facts dd {
+  margin: 0.2rem 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 640px) {
+  .offer-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+</style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { mailtoHref, telHref } from '#shared/utils/lead-triage'
+import { activityTypeLabel, opportunityStageLabel } from '#shared/utils/pipeline'
 
 definePageMeta({
   layout: 'internal',
@@ -19,15 +20,23 @@ type Contact = {
   phone: string | null
   title: string | null
 }
+type LinkedDeal = {
+  id: number
+  name: string
+  stage: string
+  accountId: number
+  companyName?: string
+  primaryContactId: number | null
+}
 
-const { data: companies, error: companiesError, refresh: refreshCompanies } = await useFetch<Company[]>('/api/companies')
+const { data: companies, error: companiesError, pending: companiesPending, refresh: refreshCompanies } = await useFetch<Company[]>('/api/companies')
 const { data: contact, error, pending, refresh } = await useFetch<Contact>(() => `/api/contacts/${id.value}`)
 
-const { data: opportunities, error: opportunitiesError, pending: opportunitiesPending } = await useFetch<{ id: number, name: string, primaryContactId: number | null }[]>('/api/opportunities', {
-  query: computed(() => ({ accountId: contact.value?.accountId })),
+const { data: opportunities, error: opportunitiesError, pending: opportunitiesPending, refresh: refreshOpps } = await useFetch<LinkedDeal[]>('/api/opportunities', {
+  query: computed(() => ({ primaryContactId: String(id.value) })),
 })
-const linkedDeals = computed(() => opportunities.value?.filter(row => row.primaryContactId === id.value) || [])
-const { data: activities, error: activitiesError, pending: activitiesPending } = await useFetch<{ id: number, description: string, type: string }[]>('/api/activities', {
+const linkedDeals = computed(() => opportunities.value || [])
+const { data: activities, error: activitiesError, pending: activitiesPending, refresh: refreshActivities } = await useFetch<{ id: number, description: string, type: string }[]>('/api/activities', {
   query: computed(() => ({ contactId: id.value, queue: 'open' })),
 })
 
@@ -65,6 +74,20 @@ function toggleEdit() {
   editing.value = !editing.value
 }
 
+function opportunityTone(stage: string): 'success' | 'danger' | 'brand' {
+  if (stage === 'won') {
+    return 'success'
+  }
+  if (stage === 'lost') {
+    return 'danger'
+  }
+  return 'brand'
+}
+
+function dealCompanyName(deal: LinkedDeal) {
+  return deal.companyName || companies.value?.find(row => row.id === deal.accountId)?.name || `Company #${deal.accountId}`
+}
+
 watch(contact, (value) => {
   if (!value || editing.value) {
     return
@@ -89,6 +112,7 @@ async function save() {
       },
     })
     await refresh()
+    await refreshOpps()
     notice.value = 'Saved.'
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
@@ -101,13 +125,13 @@ async function save() {
 
 <template>
   <AppRecordWorkspace
-    class="[overflow-wrap:anywhere]"
+    class="contact-record [overflow-wrap:anywhere]"
     :loading="pending && !contact"
   >
     <template #toolbar>
       <NuxtLink
         to="/contacts"
-        class="btn btn-subtle"
+        class="btn btn-subtle contact-back"
       >Back to contacts</NuxtLink>
     </template>
     <template #header>
@@ -135,6 +159,14 @@ async function save() {
     </template>
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load this contact.' }}
+      <button
+        v-if="error && !formError"
+        type="button"
+        class="underline"
+        @click="refresh()"
+      >
+        Retry
+      </button>
     </AppAlert>
     <AppAlert
       v-if="notice"
@@ -144,7 +176,7 @@ async function save() {
     </AppAlert>
     <div
       v-if="contact"
-      class="grid gap-5 lg:grid-cols-2 [overflow-wrap:anywhere]"
+      class="grid items-start gap-5 lg:grid-cols-2 [overflow-wrap:anywhere]"
     >
       <AppPanel
         title="Communication"
@@ -179,44 +211,76 @@ async function save() {
         title="Linked company"
         description="Continue with the wider relationship and its deals."
       >
-        <NuxtLink
-          :to="`/companies/${contact.accountId}`"
-          class="record-item-title underline"
-        >{{ linkedCompany?.name || `Company #${contact.accountId}` }}</NuxtLink>
-        <p class="mt-3 text-sm text-muted">
-          View the company's contacts, opportunities and activity history.
-        </p>
+        <AppAlert v-if="companiesError">
+          Could not load the linked company.
+          <button
+            type="button"
+            class="underline"
+            @click="refreshCompanies()"
+          >
+            Retry
+          </button>
+        </AppAlert>
+        <SalesLoading
+          v-else-if="companiesPending && !linkedCompany"
+          label="Loading linked company"
+          :rows="1"
+        />
+        <template v-else>
+          <NuxtLink
+            :to="`/companies/${contact.accountId}`"
+            class="record-item-title underline"
+          >{{ linkedCompany?.name || `Company #${contact.accountId}` }}</NuxtLink>
+          <p class="mt-3 text-sm text-muted">
+            View the company's contacts, opportunities and activity history.
+          </p>
+        </template>
       </AppPanel>
     </div>
     <div
       v-if="contact"
-      class="grid gap-5 lg:grid-cols-2"
+      class="grid items-start gap-5 lg:grid-cols-2"
     >
       <AppPanel title="Linked opportunities">
         <AppAlert v-if="opportunitiesError">
           Could not load linked opportunities.
+          <button
+            type="button"
+            class="underline"
+            @click="refreshOpps()"
+          >
+            Retry
+          </button>
         </AppAlert>
         <SalesLoading
-          v-else-if="opportunitiesPending"
+          v-else-if="opportunitiesPending && !linkedDeals.length"
           label="Loading linked opportunities"
+          :rows="2"
         />
         <ul
           v-else-if="linkedDeals.length"
-          class="space-y-3 text-sm"
+          class="detail-rows"
         >
           <li
             v-for="deal in linkedDeals"
             :key="deal.id"
+            class="detail-row"
           >
             <NuxtLink
               :to="`/opportunities/${deal.id}`"
-              class="underline"
-            >{{ deal.name }}</NuxtLink>
+              class="detail-row-main"
+            >
+              <span class="detail-row-title">{{ deal.name }}</span>
+              <span class="detail-row-meta">{{ dealCompanyName(deal) }}</span>
+            </NuxtLink>
+            <AppBadge :tone="opportunityTone(deal.stage)">
+              {{ opportunityStageLabel(deal.stage) }}
+            </AppBadge>
           </li>
         </ul>
         <p
           v-else
-          class="text-sm text-muted"
+          class="detail-empty"
         >
           No opportunities name this person as primary contact.
         </p>
@@ -224,31 +288,43 @@ async function save() {
       <AppPanel title="Open activities">
         <AppAlert v-if="activitiesError">
           Could not load contact activities.
+          <button
+            type="button"
+            class="underline"
+            @click="refreshActivities()"
+          >
+            Retry
+          </button>
         </AppAlert>
         <SalesLoading
-          v-else-if="activitiesPending"
+          v-else-if="activitiesPending && !activities?.length"
           label="Loading contact activities"
+          :rows="2"
         />
         <ul
           v-else-if="activities?.length"
-          class="space-y-3 text-sm"
+          class="detail-rows"
         >
           <li
             v-for="activity in activities"
             :key="activity.id"
+            class="detail-row"
           >
-            {{ activity.description }} <span class="text-muted">· {{ activity.type }}</span>
+            <div class="detail-row-main">
+              <span class="detail-row-title">{{ activity.description }}</span>
+              <span class="detail-row-meta">{{ activityTypeLabel(activity.type) }}</span>
+            </div>
           </li>
         </ul>
         <p
           v-else
-          class="text-sm text-muted"
+          class="detail-empty"
         >
           No open activities for this contact.
         </p>
         <NuxtLink
           to="/activities"
-          class="btn btn-subtle mt-3"
+          class="btn btn-subtle detail-panel-link"
         >Activity queue</NuxtLink>
       </AppPanel>
     </div>
@@ -348,3 +424,73 @@ async function save() {
     </template>
   </AppRecordWorkspace>
 </template>
+
+<style>
+.contact-record .contact-back {
+  margin-left: 0;
+  padding-left: 1rem;
+  align-self: flex-start;
+}
+
+@media (min-width: 640px) {
+  .contact-record .contact-back {
+    padding-left: 1.25rem;
+  }
+}
+
+.contact-record .detail-panel-link {
+  margin-top: 0.5rem;
+  margin-left: -0.875rem;
+}
+
+.contact-record .detail-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.contact-record .detail-row {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-top: 1px solid var(--color-line);
+  padding: 0.75rem 0;
+}
+
+.contact-record .detail-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.contact-record .detail-row-main {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 0.125rem;
+}
+
+.contact-record .detail-row-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.contact-record .detail-row-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.contact-record .detail-empty {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.contact-record .sales-loading {
+  gap: 0.5rem;
+}
+</style>
