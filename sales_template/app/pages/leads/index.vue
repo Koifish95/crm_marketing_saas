@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { LEADS_LIST_DESCRIPTION } from '~/utils/leads-list-copy'
 import { LEAD_STAGES, leadStageLabel, type LeadStage } from '#shared/utils/pipeline'
 import { leadScreeningLabel, leadScreeningTone } from '#shared/utils/screening'
 import {
@@ -214,7 +215,7 @@ async function create() {
   <section class="space-y-5">
     <AppPageHeader
       title="Leads"
-      description="Inbound or public-intake interest. For outbound academies, create a Company first, then Contacts, then an Opportunity."
+      :description="LEADS_LIST_DESCRIPTION"
     >
       <template #actions>
         <AppButton @click="openCreate">
