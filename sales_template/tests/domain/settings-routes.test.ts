@@ -10,7 +10,7 @@ import { readLeadScreeningSettings, writeLeadScreeningSettings } from '../../ser
 import { readProposalLetterhead } from '../../server/services/proposal-letterhead'
 import { readProspectDeskConfig } from '../../server/services/prospect-desk-settings'
 import { readPublicIntakeConfig } from '../../server/services/public-intake'
-import { prospectSettingsPayload, statesToText } from '../../app/utils/sales-settings'
+import { prospectSettingsPayload, screeningErrors, screeningPayload, statesToText } from '../../app/utils/sales-settings'
 import { TEST_ADMIN_EMAIL, openTestDatabase } from '../helpers/db'
 
 let dbHandle: Awaited<ReturnType<typeof openTestDatabase>>
@@ -122,6 +122,15 @@ describe('settings routes: invalid input is refused and nothing changes', () => 
       expect(result.status, JSON.stringify(body)).toBe(400)
     }
     expect(await readLeadScreeningSettings(dbHandle.db)).toEqual(before)
+  })
+
+  it('lead screening: states the form accepts are stored exactly as sent', async () => {
+    const draft = { zipPrefixes: '84', states: 'ut, id NV', digestHour: 7, digestTimeZone: 'America/Denver', recipients: [] }
+    expect(screeningErrors(draft)).toEqual({})
+    const body = screeningPayload(draft)
+    expect((await call(await route('lead-screening.patch'), 'PATCH', adminId, body)).status).toBe(200)
+    expect((await readLeadScreeningSettings(dbHandle.db)).serviceAreaStates).toEqual(body.serviceAreaStates)
+    expect(screeningErrors({ ...draft, states: 'UT XX' }).states).toContain('XX')
   })
 
   it('public intake: empty button label and unknown field', async () => {

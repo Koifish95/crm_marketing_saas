@@ -2,6 +2,7 @@
 import {
   LOGO_TYPES,
   apiErrorMessage,
+  draftAfterReload,
   hasUnsavedChanges,
   letterheadErrors,
   logoFileError,
@@ -52,9 +53,10 @@ const logoInput = ref<HTMLInputElement | null>(null)
 const logoVersion = ref(0)
 const letterheadLogoUrl = computed(() => `/api/settings/proposals/logo${logoVersion.value ? `?v=${logoVersion.value}` : ''}`)
 
-watch(letterhead, (value) => {
+// A logo upload or removal reloads the letterhead; keep any unsaved field edits.
+watch(letterhead, (value, previous) => {
   if (value) {
-    draft.value = toDraft(value)
+    draft.value = draftAfterReload(draft.value, previous ? toDraft(previous) : null, toDraft(value))
   }
 }, { immediate: true })
 
@@ -92,6 +94,9 @@ async function submit() {
       body: { ...draft.value },
     })
     await refresh()
+    if (letterhead.value) {
+      draft.value = toDraft(letterhead.value)
+    }
     savedLabel.value = savedAtLabel(new Date())
     notice.value = 'Saved. This is instance configuration, not a theme CMS.'
   } catch (caught: unknown) {

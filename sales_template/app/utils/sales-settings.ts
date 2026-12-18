@@ -14,6 +14,17 @@ export function hasUnsavedChanges(draft: unknown, saved: unknown) {
   return settingsSnapshot(draft) !== settingsSnapshot(saved)
 }
 
+/**
+ * Draft to show after the saved settings reload. Unsaved edits are kept;
+ * a draft with no edits follows the newly saved value.
+ */
+export function draftAfterReload<T>(draft: T | null, previousSaved: T | null, nextSaved: T): T {
+  if (draft !== null && previousSaved !== null && hasUnsavedChanges(draft, previousSaved)) {
+    return draft
+  }
+  return nextSaved
+}
+
 export function apiErrorMessage(caught: unknown, fallback: string) {
   const err = caught as { data?: { message?: string, statusMessage?: string }, statusMessage?: string }
   return err?.data?.message || err?.data?.statusMessage || fallback
@@ -219,9 +230,10 @@ export function screeningErrors(draft: ScreeningDraft): FieldErrors {
   if (badZips.length) {
     errors.zipPrefixes = `ZIP prefixes are 1 to 5 digits. Fix ${badZips.join(', ')}.`
   }
-  const badStates = splitList(draft.states).filter(state => state.length < 2 || state.length > 40)
+  // Only US state codes survive the save, so anything else is rejected here instead of being dropped silently.
+  const badStates = splitList(draft.states).filter(state => !isUsStateCode(state.toUpperCase()))
   if (badStates.length) {
-    errors.states = `Use two-letter codes, for example UT. Fix ${badStates.join(', ')}.`
+    errors.states = `Not a US state code: ${badStates.join(', ')}. Use two letters, for example UT.`
   }
   const hour = wholeNumberError(draft.digestHour, 0, 23)
   if (hour) {
@@ -254,7 +266,7 @@ export function addRecipient(recipients: string[], typed: string): { recipients:
 export function screeningPayload(draft: ScreeningDraft) {
   return {
     serviceAreaZipPrefixes: splitList(draft.zipPrefixes),
-    serviceAreaStates: splitList(draft.states),
+    serviceAreaStates: [...new Set(splitList(draft.states).map(state => state.toUpperCase()))],
     digestHour: Number(draft.digestHour),
     digestTimeZone: draft.digestTimeZone.trim(),
     alertRecipients: draft.recipients,

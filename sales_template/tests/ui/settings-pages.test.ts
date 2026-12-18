@@ -17,6 +17,7 @@ import {
   prospectConsequences,
   prospectSettingsErrors,
   prospectSettingsPayload,
+  draftAfterReload,
   screeningConsequences,
   screeningErrors,
   screeningPayload,
@@ -85,6 +86,15 @@ describe('settings index groups sections by operator task', () => {
 })
 
 describe('unsaved edits', () => {
+  it('keeps unsaved edits when the saved settings reload, for example after a logo upload', () => {
+    const before = { businessName: 'Synthetic Co', footer: 'Old' }
+    const reloaded = { businessName: 'Synthetic Co', footer: 'Old' }
+    const edited = { businessName: 'Edited name', footer: 'Old' }
+    expect(draftAfterReload(edited, before, reloaded)).toBe(edited)
+    expect(draftAfterReload({ ...before }, before, { businessName: 'Server', footer: 'Old' })).toEqual({ businessName: 'Server', footer: 'Old' })
+    expect(draftAfterReload(null, null, reloaded)).toBe(reloaded)
+  })
+
   it('notices a change and its undo', () => {
     const saved = deskDraft()
     const draft = deskDraft()
@@ -193,6 +203,13 @@ describe('lead screening settings', () => {
     expect(errors.states).toContain('U')
     expect(errors.digestHour).toBe('Use a number from 0 to 23.')
     expect(errors.digestTimeZone).toContain('Unknown time zone')
+  })
+
+  it('rejects state tokens the save would drop, so the saved area matches what was typed', () => {
+    expect(screeningErrors({ ...base, states: 'UT, XX' }).states).toContain('XX')
+    expect(screeningErrors({ ...base, states: 'Utah' }).states).toContain('Utah')
+    expect(screeningErrors({ ...base, states: 'ut id' })).toEqual({})
+    expect(screeningPayload({ ...base, states: 'ut, ID ut' }).serviceAreaStates).toEqual(['UT', 'ID'])
   })
 
   it('adds addresses lowercased, refuses bad, duplicate and eleventh addresses', () => {
