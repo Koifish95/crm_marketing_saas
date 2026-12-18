@@ -329,11 +329,15 @@ function setFilter(next: ProposalListFilter) {
   gap: 0.5rem;
 }
 
-@media (min-width: 1024px) {
+/* The Sales rail takes 14rem from 1024px, so the five-column table only
+   fits from 1280px. Below that rows stay cards. The actions column has a
+   fixed width shared with the header and stacks its two links, so they are
+   never clipped by the table's rounded border. */
+@media (min-width: 1280px) {
   .proposal-table-head,
   .proposal-row {
     display: grid;
-    grid-template-columns: 8.5rem minmax(0, 1fr) 13rem 8.5rem auto;
+    grid-template-columns: 6.5rem minmax(0, 1fr) 11rem 8rem 9.5rem;
     grid-template-areas: "status identity dates value actions";
     gap: 1rem;
     align-items: center;
@@ -365,8 +369,9 @@ function setFilter(next: ProposalListFilter) {
   }
 
   .proposal-row-actions {
-    justify-content: flex-end;
-    flex-wrap: nowrap;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
   }
 }
 </style>
