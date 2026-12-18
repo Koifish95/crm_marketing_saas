@@ -147,7 +147,7 @@ pnpm install
 
 - Local sqlite is `data/app.sqlite` in each product folder (gitignored). `pnpm db:setup` = migrate then seed, safe to repeat.
 - Development sign-in for both products: `admin` or `admin@local` with the `NUXT_AUTH_PASSWORD` in `.env`.
-- Martial Arts and Sales `pnpm dev` go through `scripts/run-nuxt.mjs`, which frees the product port and falls back to the next few ports if needed.
+- Martial Arts and Sales `pnpm dev` go through `scripts/run-nuxt.mjs`, which uses the product port when it is free and otherwise the next free one. It never stops another program; read the printed address.
 - The laptop Control Plane and the VPS tunnel both use `localhost:52100`. Run one at a time.
 - `sales_template/data/app.sqlite` is the internal SIC dogfood database. Back it up with `pnpm backup:local` from `sales_template/` (details in [[Current-State]]).
 

@@ -274,7 +274,7 @@ Decision: Public confirmation includes the submitted household contact name plus
 
 ## 2026-09-02 — Never bind port 3000
 
-Status: superseded 2026-09-06 for preferred 5000 (still never bind 3000)
+Status: superseded 2026-09-06 for preferred 5000 (still never bind 3000), and 2026-12-18 for stopping other programs: `pnpm dev` now leaves a busy port alone and uses the next free one, because it tried to stop a Windows service
 
 Context: Host port 3000 is used by other applications. Nuxt/listhen can silently move to 3000 when 5000 is busy, which collides with those apps.
 

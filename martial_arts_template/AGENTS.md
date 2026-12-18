@@ -76,7 +76,7 @@ On macOS/Linux use `cp .env.example .env`.
 
 STAFF starts with no marketing Access Rights. Forced first login lands on `/account/password`.
 
-If something is already on port 5030, `pnpm dev` stops that process and binds 5030. It never uses 3000, 5000, 5010, or 5020 (Docker PRODUCTION / STAGE / DEV). If 5030 still cannot bind, it tries 5031–5035 and then exits.
+If something is already on port 5030, `pnpm dev` leaves it running and uses the first free port of 5031–5035. It never uses 3000, 5000, 5010, or 5020 (Docker PRODUCTION / STAGE / DEV). If all of them are busy, it exits.
 
 Before finishing a behavior change:
 

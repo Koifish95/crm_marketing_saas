@@ -1,11 +1,11 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   FALLBACK_PORTS,
   FORBIDDEN_PORT,
   PREFERRED_PORT,
+  chooseListenPort,
   isForbiddenPort,
-  parseListeningPids,
-  readNuxtLockPid,
 } from '../scripts/listen-port.mjs'
 
 describe('listen port helpers', () => {
@@ -22,18 +22,14 @@ describe('listen port helpers', () => {
     expect(FALLBACK_PORTS).not.toContain(5000)
   })
 
-  it('parses Windows LISTENING pids for the exact port only', () => {
-    const output = [
-      'TCP    0.0.0.0:5000           0.0.0.0:0              LISTENING       23840',
-      'TCP    [::]:5000              [::]:0                 LISTENING       23840',
-      'TCP    0.0.0.0:50000          0.0.0.0:0              LISTENING       99',
-      'TCP    127.0.0.1:5000         127.0.0.1:54321        ESTABLISHED     12',
-    ].join('\n')
-    expect(parseListeningPids(output, 5000)).toEqual([23840])
+  it('leaves a busy port alone and uses the next free one', async () => {
+    expect(await chooseListenPort(async () => true)).toBe(5030)
+    expect(await chooseListenPort(async port => port !== 5030)).toBe(5031)
+    expect(await chooseListenPort(async port => port === 5034)).toBe(5034)
+    await expect(chooseListenPort(async () => false)).rejects.toThrow(/5030, 5031, 5032, 5033, 5034, 5035 are all in use/)
   })
 
-  it('reads the Nuxt lock pid', () => {
-    expect(readNuxtLockPid('{"pid":26120,"command":"dev","port":5000}')).toBe(26120)
-    expect(readNuxtLockPid('not-json')).toBeNull()
+  it('cannot stop another program', () => {
+    expect(readFileSync(new URL('../scripts/listen-port.mjs', import.meta.url), 'utf8')).not.toMatch(/child_process|taskkill|kill\(/)
   })
 })
