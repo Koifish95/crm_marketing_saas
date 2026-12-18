@@ -180,11 +180,26 @@ describe('opportunity workspace: next action buckets and load errors', () => {
   })
 })
 
+describe('opportunity workspace: record change', () => {
+  it('resets activity type and cancel-open choice when the id changes on the same page', () => {
+    const block = page.slice(page.indexOf('watch(id, () => {'))
+    const body = block.slice(0, block.indexOf('\n})'))
+    expect(body).toContain('activityType.value = \'call\'')
+    expect(body).toContain('cancelOpenOnClose.value = true')
+    expect(body).toContain('confirmClose.value = null')
+    expect(body).toContain('activityDescription.value = \'\'')
+  })
+})
+
 describe('opportunity workspace: owner', () => {
   it('keeps an inactive current owner selectable and does not resend an unchanged owner', () => {
     const options = opportunityOwnerOptions([{ id: 2, displayName: 'Synthetic Rep' }], 9)
     expect(options).toEqual([{ id: 9, label: 'Current owner (inactive)' }, { id: 2, label: 'Synthetic Rep' }])
     expect(opportunityOwnerOptions([{ id: 2, displayName: 'Synthetic Rep' }], 2)).toHaveLength(1)
+    // Assignees failed to load: the owner is unknown, never reported inactive.
+    expect(opportunityOwnerOptions(null, 9)).toEqual([{ id: 9, label: 'Current owner' }])
+    expect(opportunityOwnerOptions(undefined, 9)).toEqual([{ id: 9, label: 'Current owner' }])
+    expect(opportunityOwnerOptions([], 9)).toEqual([{ id: 9, label: 'Current owner (inactive)' }])
     expect(ownerPatchValue(9, '9')).toBeUndefined()
     expect(ownerPatchValue(9, '2')).toBe(2)
     expect(ownerPatchValue(null, '')).toBeUndefined()

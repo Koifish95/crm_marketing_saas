@@ -222,8 +222,10 @@ const detailsDirty = computed(() => opportunity.value ? formDiffers(detailsFrom(
 // A different opportunity (same page, new id) starts with clean task and close state.
 watch(id, () => {
   activityDescription.value = ''
+  activityType.value = 'call'
   activityDue.value = ''
   completingId.value = null
+  cancelOpenOnClose.value = true
   confirmClose.value = null
   editingDetails.value = false
   showLost.value = false

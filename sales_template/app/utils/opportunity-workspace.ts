@@ -336,7 +336,8 @@ export function opportunityOwnerOptions(
 ) {
   const rows = (assignees ?? []).map(row => ({ id: row.id, label: row.displayName }))
   if (currentOwnerId != null && !rows.some(row => row.id === currentOwnerId)) {
-    rows.unshift({ id: currentOwnerId, label: 'Current owner (inactive)' })
+    // Without a loaded assignee list the owner's status is unknown, not inactive.
+    rows.unshift({ id: currentOwnerId, label: assignees ? 'Current owner (inactive)' : 'Current owner' })
   }
   return rows
 }
