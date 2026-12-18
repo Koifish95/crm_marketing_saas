@@ -120,7 +120,8 @@ async function save() {
         email: email.value || null,
         phone: phone.value || null,
         reachabilityNote: reachabilityNote.value || null,
-        ownerUserId: ownerUserId.value ? Number(ownerUserId.value) : undefined,
+        // Only when changed: the server refuses a deactivated owner, which would block every other edit.
+        ownerUserId: ownerUserId.value && Number(ownerUserId.value) !== lead.value?.ownerUserId ? Number(ownerUserId.value) : undefined,
         sourceId: sourceId.value ? Number(sourceId.value) : null,
         campaignId: campaignId.value ? Number(campaignId.value) : null,
         sourceDetail: sourceDetail.value || null,
@@ -204,6 +205,16 @@ function ownerName(ownerUserId: number | null) {
   }
   return assignees.value?.find(person => person.id === ownerUserId)?.displayName || `User #${ownerUserId}`
 }
+
+// Assignees are active users only, so a deactivated current owner needs its own
+// option. Without one the select would show blank.
+const missingOwner = computed(() => {
+  const ownerId = lead.value?.ownerUserId
+  if (!ownerId || assignees.value?.some(person => person.id === ownerId)) {
+    return null
+  }
+  return { id: ownerId, label: assignees.value ? `${ownerName(ownerId)} (inactive)` : ownerName(ownerId) }
+})
 
 // Waiting time is client-only so server and browser render the same HTML.
 const nowMs = ref<number | null>(null)
@@ -509,6 +520,12 @@ function companyName(accountId: number | null) {
                 disabled
               >
                 Unassigned
+              </option>
+              <option
+                v-if="missingOwner"
+                :value="String(missingOwner.id)"
+              >
+                {{ missingOwner.label }}
               </option>
               <option
                 v-for="person in assignees"

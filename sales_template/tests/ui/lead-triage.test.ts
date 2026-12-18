@@ -56,11 +56,17 @@ describe('lead list filters in the URL', () => {
 
   it('the list page reads and writes the route query and remembers it for the detail Back link', () => {
     expect(list).toContain('leadFiltersFromQuery(route.query)')
-    expect(list).toContain('router.replace({ query: leadFiltersToQuery(filters.value) })')
+    expect(list).toContain('router.replace({ path: listRoutePath, query: leadFiltersToQuery(filters.value) })')
     expect(list).toContain('listPath.value = path')
-    expect(list).toMatch(/const onList = \(\) => route\.path === listRoutePath/)
     expect(detail).toContain('const listPath = useLeadListPath()')
     expect(detail).toMatch(/:to="listPath"[\s\S]*Back to leads/)
+  })
+
+  it('never writes list filters onto the page being opened', () => {
+    // The page's own useRoute() stays on the list once navigation away starts.
+    expect(list).toContain('const onList = () => router.currentRoute.value.path === listRoutePath')
+    expect(list).toContain('onBeforeRouteLeave(() => clearTimeout(searchTimer))')
+    expect(list).not.toMatch(/router\.replace\(\{ query/)
   })
 
   it('holds filter URL updates while the New lead drawer is open', () => {
@@ -147,6 +153,16 @@ describe('lead detail triage', () => {
     expect(detail).toContain('title="Converted"')
     expect(detail).toContain('`/opportunities/${lead.convertedOpportunityId}`')
     expect(detail).toContain('Converted leads stay Converted.')
+  })
+
+  it('the Owner select never shows blank, for unassigned or deactivated owners', () => {
+    const select = detail.slice(detail.indexOf('<AppField label="Owner">'), detail.indexOf('label="Display name"'))
+    expect(select).toMatch(/value=""\s+disabled\s*>\s*Unassigned/)
+    expect(select).toMatch(/v-if="missingOwner"\s+:value="String\(missingOwner\.id\)"/)
+    expect(detail).toContain('assignees.value?.some(person => person.id === ownerId)')
+    expect(detail).toContain('(inactive)')
+    // Re-sending a deactivated owner is refused, so it is sent only when changed.
+    expect(detail).toContain('Number(ownerUserId.value) !== lead.value?.ownerUserId')
   })
 
   it('assignment comes first in the details form', () => {

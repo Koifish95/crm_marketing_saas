@@ -69,15 +69,18 @@ watch(search, (value) => {
 })
 onBeforeUnmount(() => clearTimeout(searchTimer))
 
-// Only react while the route is still this list, not while leaving for a lead.
+// Only react while the browser is still on this list, not while leaving for a lead.
+// This page's own route stays on the list once leaving starts, so ask the router.
 const listRoutePath = route.path
-const onList = () => route.path === listRoutePath
+const onList = () => router.currentRoute.value.path === listRoutePath
+// A search typed just before opening a lead must not fire during the navigation.
+onBeforeRouteLeave(() => clearTimeout(searchTimer))
 
 // The New lead drawer closes on any route change, so hold URL updates while it
 // is open and write the latest filters once it closes.
 function syncFilterQuery() {
   if (onList() && !creating.value) {
-    router.replace({ query: leadFiltersToQuery(filters.value) })
+    router.replace({ path: listRoutePath, query: leadFiltersToQuery(filters.value) })
   }
 }
 watch(filters, syncFilterQuery)
