@@ -20,10 +20,12 @@ describe('Sales UI cleanup 1/4: layout shell and CSS tokens', () => {
   })
 
   it('keeps the design tokens on the approved scale', () => {
-    expect(css).toMatch(/--color-muted:\s*#5c6673/)
-    expect(css).toMatch(/--color-canvas:\s*#f3f5f8/)
+    // UI-1 Pine scale: porcelain canvas, pine brand, restrained radius.
+    expect(css).toMatch(/--color-muted:\s*#5a5f5b/)
+    expect(css).toMatch(/--color-canvas:\s*#faf9f6/)
+    expect(css).toMatch(/--color-navy-900:\s*#124b32/)
     expect(css).toMatch(/--color-paper:\s*#ffffff/)
-    expect(css).toMatch(/--radius-md:\s*0\.5rem/)
+    expect(css).toMatch(/--radius-md:\s*0\.375rem/)
   })
 
   it('shell components only use spacing classes the scan can see', () => {

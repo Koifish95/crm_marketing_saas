@@ -31,7 +31,7 @@ The tracker's child issue numbers are not recorded in the repository. Slices bel
 | Key | Slice | Pages | Other Vue files |
 |---|---|---|---|
 | UI-0 | Work order and route inventory (this note). Documentation only | — | — |
-| UI-1 | Theme foundation: Pine (default) and Charcoal (dark) tokens, theme choice, Sales-local shell and primitives, public and auth layouts | — | `app.vue`, `layouts/auth.vue`, `layouts/default.vue`, `AppAlert`, `AppBadge`, `AppButton`, `AppEmpty`, `AppField`, `AppPanel`, `assets/css/main.css` |
+| UI-1 | Theme foundation: Pine (default) and Charcoal (dark) tokens, theme choice, Sales-local shell and primitives, public and auth layouts | — | `app.vue`, `layouts/auth.vue`, `layouts/default.vue`, `AppAlert`, `AppBadge`, `AppButton`, `AppEmpty`, `AppField`, `AppPanel`, `assets/css/main.css`. Added in UI-1: `layouts/internal.vue` (Sales shell), `SalesThemeSwitch`, `SalesIcon`, `SalesDrawer`, `SalesRowGroup`, `SalesLoading` |
 | UI-2 | Sign-in and account | `index`, `login`, `account/password` | — |
 | UI-3 | Dashboard | `dashboard` | — |
 | UI-4 | Prospect desk | `prospects/index`, `prospects/[id]`, `prospects/import`, `settings/prospects` | — |
@@ -45,7 +45,7 @@ The tracker's child issue numbers are not recorded in the repository. Slices bel
 
 `SalesHistory` is owned by UI-5. UI-6 and UI-7 consume it and must not fork it.
 
-Total: 32 pages in UI-2 to UI-10, plus 13 other Vue files (`app.vue`, 2 layouts, 10 components), 45 Vue files in `sales_template`.
+Total at `8e9b8af`: 32 pages in UI-2 to UI-10, plus 13 other Vue files (`app.vue`, 2 layouts, 10 components), 45 Vue files in `sales_template`. UI-1 adds 6 (1 layout, 5 components): 51 Vue files, still 32 pages.
 
 ---
 
@@ -55,7 +55,7 @@ Sales `extends: ['@crm/core']` (`sales_template/nuxt.config.ts`). The work order
 
 | Inherited from `packages/crm-core` | Used by | Notes |
 |---|---|---|
-| Layout `internal` (`app/layouts/internal.vue`) | every staff page | Staff shell: brand, nav from the registry, signed-in user, hard-coded **Account** `NuxtLink` to `/account`, Log out, env switcher. Below 1024 px a **Menu / Close** button opens the nav as a drawer with a backdrop and locks body scroll; at 1024 px and up the nav is a sticky rail (`app/assets/css/staff-shell.css`). Navigating closes the drawer. A Sales restyle needs a Sales-local layout or Sales-scoped CSS, not edits here |
+| Layout `internal` (`app/layouts/internal.vue`) | every staff page | Staff shell: brand, nav from the registry, signed-in user, hard-coded **Account** `NuxtLink` to `/account`, Log out, env switcher. Below 1024 px a **Menu / Close** button opens the nav as a drawer with a backdrop and locks body scroll; at 1024 px and up the nav is a sticky rail (`app/assets/css/staff-shell.css`). Navigating closes the drawer. **Shadowed since UI-1** by `sales_template/app/layouts/internal.vue`, which keeps the same Account link, Log out and env switcher; core's file and `staff-shell.css` are unchanged but no longer render the Sales shell |
 | `staff-shell.css` | every staff page | Loaded by the core layer's `css` |
 | Plugin `00.core-shell` | all | Imports core shell registration |
 | Components `AppPageHeader`, `AppEnvBanner`, `AppEnvSwitcher`, `AppBrandMark`, `AppRecordWorkspace` | headers on most pages; `AppEnvBanner` in all three Sales layouts (`default`, `auth`, inherited `internal`); `AppEnvSwitcher` in `auth` and inherited `internal` only (not `default`) | Sales can wrap or shadow them with Sales-local components |
@@ -178,13 +178,26 @@ Names come from the work order. The color values are a UI-1 design decision and 
 
 - **Pine** is the default theme for every user and every environment. **Charcoal** is the dark theme.
 - Themes are CSS custom properties on `<html data-sales-theme="pine|charcoal">`, defined in Sales-local CSS (`sales_template/app/assets/css/`). Pages and Sales components use semantic tokens (canvas, paper, ink, muted, line, brand, success, warning, danger). No hard-coded hex values in pages.
-- Each person's choice is stored on their device. With no stored choice, use Pine. Whether to follow the OS dark-mode setting is UI-1's call and must be written here when decided.
+- Each person's choice is stored on their device. With no stored choice, use Pine. UI-1 decided: **do not follow the OS dark-mode setting.** Pine is the default until the person picks Charcoal.
 - Set the theme before first paint so pages do not flash the wrong theme.
 - `color-scheme` follows the theme (`light` for Pine, `dark` for Charcoal).
 - **Keep the environment cue.** Today `html[data-app-env="dev"]` turns the header and rail red and `stage` turns them green (`main.css`, `AppEnvBanner`). Both themes must keep DEV and STAGE visibly different from PRODUCTION.
 - The proposal document (`ProposalDocumentView`) and its print output stay light in both themes.
 - Contrast meets WCAG AA (4.5:1 body text, 3:1 large text and controls) in both themes, including focus rings.
 - Do not edit `packages/crm-core`. Shell restyling happens in Sales-local layouts, components, or CSS scoped to Sales.
+
+## UI-1 theme foundation (as built)
+
+- Tokens: `@theme` in `app/assets/css/main.css` holds Pine, so the page is Pine with no attribute, no storage, or no JavaScript. `html[data-sales-theme="charcoal"]` overrides them. The `navy-*` token names are kept so existing pages and core components re-theme without edits; in Sales they carry pine (Pine) or ivory text (Charcoal).
+- Pine: canvas porcelain `#faf9f6`, paper `#ffffff`, ink `#16181a`, brand/primary pine `#124b32` with white text. Charcoal: canvas `#14181e`, paper `#1b2028`, ink ivory `#f3eee2`, primary gold `#ffb526` with dark text `#14181e`. Solid fills use `--sales-accent` / `--sales-on-accent`, not `bg-navy-900`.
+- Type: serif headings (`--font-display`: Iowan Old Style, Palatino Linotype, Georgia), sans controls (Segoe UI / system). System fonts only. Radius `sm/md/lg` = 0.25 / 0.375 / 0.5 rem.
+- Choice: `localStorage["sales-theme"]` (`pine` or `charcoal`). An inline head script (`app/utils/sales-theme.ts`, injected by `app.vue`) sets `data-sales-theme` and `color-scheme` before first paint. The server never renders `data-sales-theme`, so hydration cannot reset it. If saving fails, the choice applies until reload and the switch says so.
+- Control: `SalesThemeSwitch` (a labelled group of two `aria-pressed` buttons) in the rail footer, the mobile header and the auth layout. Public pages (`default` layout) follow the stored choice without a control.
+- Environment cue: the core `AppEnvBanner` stays on all three layouts. DEV (`#c62828`) and STAGE (`#2e8b57`) also draw a 3 px stripe on the rail, mobile header and auth page (`--sales-env`). PRODUCTION has neither. DEV/STAGE no longer recolor the brand tokens.
+- Light surfaces: `.proposal-doc` and `.sales-light-surface` re-declare Pine tokens, so the proposal document stays light in both themes and in print.
+- Shell: compact 14 rem rail with icons from the shared nav registry (role and access-right gating unchanged). Below 1024 px the rail is a drawer: the Menu button sets `aria-expanded`, focus moves to Close, Tab stays inside, Escape or the backdrop closes it and returns focus to Menu, a route change closes it, and the closed drawer is `visibility: hidden` so Tab cannot reach it.
+- Shared primitives for later slices: `SalesDrawer` (native modal `<dialog>`, Escape and backdrop close, focus restored, closes on route change), `SalesRowGroup` + `.sales-row` / `.sales-row-title` / `.sales-row-meta`, `.sales-form` grid, `SalesLoading` (skeleton with `role="status"`), `AppEmpty` (with icon), `AppAlert` (error/warning/success/info), `SalesIcon`.
+- Known pre-existing gap: the rail's **Account** link goes to `/account`, which has no Sales page (only `/account/password`). Kept as is to preserve behavior; UI-2 or Scott should decide.
 
 ## Screenshot conventions
 
