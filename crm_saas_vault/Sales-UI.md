@@ -180,40 +180,42 @@ Screenshots committed under `agent-screenshots/` at `785ef6f` plus this closeout
 | Route | Pine desktop | Pine mobile | Charcoal desktop | Charcoal mobile | Tests |
 |---|---|---|---|---|---|
 | `/` | n/a (redirect) | n/a | n/a | n/a | `sales-journeys` |
-| `/login` | #21, #47 | — | #21 | #47 | `account-security`, `sales-theme-shell` |
-| `/account` | #47 | — | — | #47 | `account-security` |
-| `/account/password` | — | #47 | #15 | — | `account-security` |
+| `/login` | #21, #47 | #15 (qa2) | #21 | #47 | `account-security`, `sales-theme-shell` |
+| `/account` | #47 | #15 (qa2) | #15 (qa2) | #47 | `account-security` |
+| `/account/password` | #15 (qa2) | #47 | #15 | #15 (qa2) | `account-security` |
 | `/dashboard` | #21, #23 | #21, #23 | #21, #23 | #21, #23 (+ menu open #21) | `daily-work` |
-| `/prospects` | #27, #41 | #27 | #27 | — | `prospects-review` |
-| `/prospects/[id]` | — | — | #41 | #27 | `prospects-review` |
-| `/prospects/import` | #27, #41 | — | — | #27 | `prospects-review` |
-| `/settings/prospects` | #46 | — | — | #46 | `settings-pages` |
-| `/companies` | #26 | — | — | #15 | `company-contact-workflows` |
-| `/companies/[id]` | #26, #44 | — | — | #26, #44 | `company-contact-workflows` |
-| `/contacts` | #15 | — | — | #26 | `company-contact-workflows` |
-| `/contacts/[id]` | #44 | #26 | #26, #44 | — | `company-contact-workflows` |
+| `/prospects` | #27, #41 | #27 | #27 | #15 (qa2) | `prospects-review` |
+| `/prospects/[id]` | #15 (qa2) | #15 (qa2) | #41 | #27 | `prospects-review` |
+| `/prospects/import` | #27, #41 | #15 (qa2) | #15 (qa2) | #27 | `prospects-review` |
+| `/settings/prospects` | #46 | #15 (qa2) | #15 (qa2) | #46 | `settings-pages` |
+| `/companies` | #26 | #15 (qa2) | #15 (qa2) | #15 | `company-contact-workflows` |
+| `/companies/[id]` | #26, #44 | #15 (qa2) | #15 (qa2) | #26, #44 | `company-contact-workflows` |
+| `/contacts` | #15 | #15 (qa2) | #15 (qa2) | #26 | `company-contact-workflows` |
+| `/contacts/[id]` | #44 | #26 | #26, #44 | #15 (qa2) | `company-contact-workflows` |
 | `/leads` | #25, #43 | #25 | #25 | #25 | `lead-triage` |
 | `/leads/[id]` | #25 | #25 | #25 | #25 | `lead-triage` |
-| `/settings/screening` | — | #15 | #46 | — | `settings-pages` |
+| `/settings/screening` | #15 (qa2) | #15 | #46 | #15 (qa2) | `settings-pages` |
 | `/opportunities` | #24, #43 | #24, #43 | #24 | #24 | `opportunities-desk`, `opportunities-header-layout` |
 | `/opportunities/[id]` | #32 | #32 | #32 | #32 | `opportunity-workspace` |
 | `/activities` | #23 | #23 | #23 | #23 | `daily-work` |
-| `/offers` | — | #40 | #40 | — | `campaigns-offers` |
-| `/offers/[id]` | #40 | — | — | #40 | `campaigns-offers` |
+| `/offers` | #15 (qa2) | #40 | #40 | #15 (qa2) | `campaigns-offers` |
+| `/offers/[id]` | #40 | #15 (qa2) | #15 (qa2) | #40 | `campaigns-offers` |
 | `/proposals` | #45 | #45 | #45 | #45 | `proposal-review` |
 | `/proposals/[id]/r/[revisionId]` | #45 | #45 | #45 | #45 | `proposal-review`, `proposal-footer` |
-| `/settings/proposals` | — | #15 | #46 | — | `settings-pages` |
-| `/campaigns` | #40 | — | — | #40 | `campaigns-offers` |
-| `/campaigns/[id]` | — | #40 | #40 | — | `campaigns-offers` |
+| `/settings/proposals` | #15 (qa2) | #15 | #46 | #15 (qa2) | `settings-pages` |
+| `/campaigns` | #40 | #15 (qa2) | #15 (qa2) | #40 | `campaigns-offers` |
+| `/campaigns/[id]` | #15 (qa2) | #40 | #40 | #15 (qa2) | `campaigns-offers` |
 | `/inquire` | #42 | #42 | #42 | #42 | `public-inquiry` |
 | `/t/[token]` | #42 | #42 | #42 | #42 | `public-inquiry` |
-| `/settings/intake` | — | #46 | #15 | — | `settings-pages` |
-| `/users` | #47 | — | — | #47 | `users-directory` |
-| `/security` | — | #15 | #47 | — | `account-security` |
-| `/settings` | #46 | — | — | #46 | `settings-pages` |
-| `/settings/access` | — | #46 | #15 | — | `settings-pages` |
+| `/settings/intake` | #15 (qa2) | #46 | #15 | #15 (qa2) | `settings-pages` |
+| `/users` | #47 | #15 (qa2) | #15 (qa2) | #47 | `users-directory` |
+| `/security` | #15 (qa2) | #15 | #47 | #15 (qa2) | `account-security` |
+| `/settings` | #46 | #15 (qa2) | #15 (qa2) | #46 | `settings-pages` |
+| `/settings/access` | #15 (qa2) | #46 | #15 | #15 (qa2) | `settings-pages` |
 
-Every route is in `tests/ui/sales-journeys.test.ts` (layout and guards, link resolution). After #15, every route except `/prospects/[id]` (no Pine capture) has at least one capture in each theme and each viewport. 41 of 128 cells (32 routes × 4) are still empty; filling them all was not possible within one PR's limit of 8 reviewed screenshots.
+Every route is in `tests/ui/sales-journeys.test.ts` (layout and guards, link resolution). **#15 (qa2)** marks the 41 cells filled by the second closeout pass, in `agent-screenshots/sales-ui/UI-11/issue-15-qa2/` as `<route-slug>--<theme>--<viewport>.png`. With them, **all 128 cells (32 routes × 4) have a capture**, including Pine desktop and mobile for `/prospects/[id]` (prospect desk enabled in the lab database). Those captures grow the browser to the page's full height before capturing, so the sticky settings save bar sits at the end of the form instead of over the fields, and the dev-only Nuxt DevTools pill is hidden. No capture has horizontal overflow (checked as `scrollWidth <= innerWidth`).
+
+The rendered journey script `sales_template/tests/e2e/sales-journey.e2e.mjs` adds step captures of the same journey in `issue-15-qa2/journey-desktop/` and `issue-15-qa2/journey-mobile/`: dashboard after sign-in, intake confirm step, issued proposal, Won with handoff.
 
 ---
 
@@ -272,6 +274,7 @@ Re-verified at the closeout (`785ef6f`, issue #15):
 - `git ls-files 'sales_template/*.vue'` → **62** files: 33 pages, `app.vue`, 3 layouts (`auth`, `default`, `internal`), 25 components.
 - Middleware: still 5 (`admin`, `auth`, `guest`, `prospect-desk`, `sales`). Plugins: still 2. Every page keeps the layout and guards from the `8e9b8af` inventory.
 - `sales_template/tests/ui/sales-journeys.test.ts` makes these checks permanent: page list and per-page layout and guards, this note listing each page file once, every internal link, redirect and registry destination resolving to a page, and one end-to-end journey (public intake on → inquiry → lead → convert → opportunity → lines → proposal draft → Issue → call completed with follow-up → Won → serve handoff; plus a Lost outcome).
+- That vitest file drives the **services** behind the pages and reads page **source**; it cannot catch broken UI wiring. `sales_template/tests/e2e/sales-journey.e2e.mjs` (second closeout pass) drives the **rendered pages** in headless Chrome or Edge over the DevTools protocol, with no added dependency: signed-out redirect to `/login?redirect=`; empty sign-in refused (`aria-invalid`) then real sign-in → `/dashboard`; Charcoal persists across a reload (`data-sales-theme`, `color-scheme`, `localStorage`), then back to Pine; rail **Account** → `/account`; intake switched off through `/settings/intake` (confirm step) → `/inquire` unavailable; switched on (confirm step); empty inquiry refused, synthetic inquiry → **Inquiry received**; `/leads` search → lead detail → **Convert Lead** → `/opportunities/{id}`; **Add line**; **Create Draft Proposal** → **Issue** → **Confirm Issue**; `/activities` New activity → **Complete** with outcome and a follow-up; **Mark Won** → focused **Confirm Won** (open follow-up) → handoff; converted lead offers no Convert; **Log out** → `/login` and staff pages redirect again. It checks for no horizontal overflow at each main step. It is not in `pnpm test` (it needs a dev server and a lab database). Run it with `SALES_E2E_PASSWORD=<lab admin password> node tests/e2e/sales-journey.e2e.mjs --base http://localhost:<port> [--mobile] [--shots <dir>]`. Second pass result: **15 of 15 steps passed at 1440 × 900 and at 390 × 844** (mobile opens the drawer for Account and Log out).
 
 **Omissions:**
 
@@ -282,12 +285,14 @@ Re-verified at the closeout (`785ef6f`, issue #15):
 
 **The work order stays active.** UI-11 was asked to close it only when complete. These items are unresolved:
 
-1. **Screenshot gaps.** The matrix above still has 41 empty cells. #15 filled 8 (`agent-screenshots/sales-ui/UI-11/issue-15/`), chosen so each route had one capture in each theme and each viewport. `/prospects/[id]` still has no Pine capture. A prospect page needs the desk enabled in the lab database. No slice besides UI-1 has a `--menu-open` capture.
-2. **#28 and #36 not checked.** The issue asks to fill the screenshot gaps listed in #28 and #36. The unattended run has no GitHub access, so those lists were not read. The 8 captures follow the matrix instead. Someone needs to compare #28 and #36 with the matrix.
+1. **Screenshot gaps: closed.** The second pass filled the remaining 41 cells (`agent-screenshots/sales-ui/UI-11/issue-15-qa2/`), including Pine `/prospects/[id]`. Every route now has all four theme × viewport captures. Only UI-1 has a `--menu-open` capture; the rendered journey opens the mobile drawer for Account and Log out and passes.
+2. **#28 and #36 not checked.** The issue asks to fill the screenshot gaps listed in #28 and #36. The unattended runs have no GitHub access, so those lists were never read. Both passes worked from the matrix instead, and the matrix now has no empty cell. Someone still needs to confirm #28 and #36 name nothing beyond the matrix, such as a state capture like a dialog open or an error.
 3. **Visual defects seen during QA** (not fixed here, no new features in a closeout):
    - `/account/password` (Charcoal desktop): **Back to account** and **Sign out** sit at different heights.
    - `/security` (Pine mobile): the **Success** result badge stretches the full width of its column instead of fitting its text.
-4. **Capture artifact, not a defect.** In full-page captures the settings save bar is drawn where the 844 px or 900 px viewport ends, over the content. On screen it stays at the bottom of the window. The fixed desktop rail ends at 900 px for the same reason.
+   - `/security` (Charcoal mobile, second pass): same stretched **Success** badge.
+   - Question, not necessarily a defect: the serve handoff after Won (seen in the rendered journey) always says "Add a Martial Arts product instance" (`server/services/sales.ts`, `opportunityServeHandoff`), whatever was sold. That may be intended while Martial Arts is the only product served. It is business copy, so a closeout does not change it.
+4. **Capture artifact: fixed in the second pass.** The first pass's full-page captures drew the sticky save bar over the fields. The second pass grows the viewport to the page height before capturing, so the bar sits at the end of the form. The first pass's 8 files are left in `issue-15/` as they were. Lab-data note: the letterhead business name in `settings-proposals--pine--desktop` reads "Martial Arts". A first lab start had no brand variables, and that value was saved into the throwaway database. It is not a product default.
 5. **Stale durable note.** `Current-State.md` still says the order has "documentation registered, no redesign code yet". The closeout rule says to update it only when the order closes, so it was not changed here.
 6. **Owner acceptance.** Scott has not accepted the redesign. When it closes, record it as **code-shipped, owner acceptance pending**.
 
