@@ -1,8 +1,44 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'vue/compiler-sfc'
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
+
+// NodeTypes values from the Vue template AST.
+const ELEMENT = 1
+const ATTRIBUTE = 6
+const DIRECTIVE = 7
+
+type TemplateProp = { type: number, name: string, value?: { content: string }, exp?: { content: string } }
+type TemplateNode = { type: number, props?: TemplateProp[], children?: TemplateNode[] }
+
+const conditions = (node: TemplateNode) => (node.props ?? [])
+  .filter(prop => prop.type === DIRECTIVE && ['if', 'else-if', 'else'].includes(prop.name))
+  .map(prop => prop.exp ? `v-${prop.name}="${prop.exp.content}"` : `v-${prop.name}`)
+
+/** First matching element, with every v-if / v-else-if / v-else on it and above it. */
+function findWithConditions(node: TemplateNode, match: (node: TemplateNode) => boolean, above: string[] = []): { node: TemplateNode, conditions: string[] } | null {
+  const here = [...above, ...conditions(node)]
+  if (node.type === ELEMENT && match(node)) {
+    return { node, conditions: here }
+  }
+  for (const child of node.children ?? []) {
+    const found = findWithConditions(child, match, here)
+    if (found) {
+      return found
+    }
+  }
+  return null
+}
+
+/** What the Reporting panel and the period select inside it are conditional on. */
+function reportingPlacement(source: string) {
+  const ast = parse(source).descriptor.template!.ast as unknown as TemplateNode
+  const panel = findWithConditions(ast, node => !!node.props?.some(prop => prop.type === ATTRIBUTE && prop.name === 'title' && prop.value?.content === 'Reporting'))
+  const period = panel && findWithConditions({ ...panel.node, props: [] }, node => !!node.props?.some(prop => prop.type === DIRECTIVE && prop.name === 'model' && prop.exp?.content === 'preset'), panel.conditions)
+  return { panel: panel?.conditions, period: period?.conditions }
+}
 
 describe('Dashboard prioritizes daily work', () => {
   const src = read('app/pages/dashboard.vue')
@@ -39,17 +75,15 @@ describe('Dashboard prioritizes daily work', () => {
   })
 
   it('keeps reporting period controls available when the dashboard request fails', () => {
-    const tpl = src.slice(src.indexOf('<template>'))
-    const reporting = tpl.indexOf('title="Reporting"')
-    const successOpen = tpl.indexOf('<template v-else-if="data">')
-    const successClose = tpl.indexOf('</template>', successOpen)
-    // Reporting panel sits outside the error/loading/success chain, so a bad
-    // period that makes the request 400 can still be changed.
-    expect(successClose).toBeGreaterThan(successOpen)
-    expect(reporting).toBeGreaterThan(successClose)
-    const reportsOpen = tpl.indexOf('<template v-if="data && !error">')
-    expect(reportsOpen).toBeGreaterThan(reporting)
-    expect(tpl.slice(successClose, reportsOpen)).toContain('v-model="preset"')
+    // Outside the error/loading/success chain, so a bad period that makes the
+    // request 400 can still be changed.
+    expect(reportingPlacement(src)).toEqual({ panel: [], period: [] })
+  })
+
+  it('the placement check sees a Reporting panel moved inside the success branch', () => {
+    const inside = src.replace('<template v-else-if="data">', '<template v-else-if="data"><AppPanel title="Reporting"><select v-model="preset" /></AppPanel>')
+    expect(inside).not.toBe(src)
+    expect(reportingPlacement(inside)).toEqual({ panel: ['v-else-if="data"'], period: ['v-else-if="data"'] })
   })
 })
 
