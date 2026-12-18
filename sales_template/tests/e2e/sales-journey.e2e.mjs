@@ -304,8 +304,19 @@ async function step(name, body) {
 
 const noOverflow = () => waitFor('no horizontal page overflow', () => document.documentElement.scrollWidth <= window.innerWidth + 1)
 
-/** Sets the Accept inquiries switch through /settings/intake, answering the confirm step. */
-async function setIntake(on, shotName) {
+/** Reads the saved Accept inquiries switch from a fresh load of /settings/intake. */
+async function savedIntake() {
+  await goto('/settings/intake')
+  await waitFor('intake switch', () => Boolean(document.querySelector('#intake-settings input[type="checkbox"]')))
+  return run(() => document.querySelector('#intake-settings input[type="checkbox"]').checked)
+}
+
+/**
+ * Sets the Accept inquiries switch through /settings/intake, answering the confirm step.
+ * With `mustChange`, the switch must actually flip (toggle, save, confirm); finding it already
+ * in the requested state fails the step instead of passing silently.
+ */
+async function setIntake(on, shotName, mustChange = false) {
   await goto('/settings/intake')
   await waitFor('intake switch', () => Boolean(document.querySelector('#intake-settings input[type="checkbox"]')))
   const changed = await run((on) => {
@@ -317,6 +328,9 @@ async function setIntake(on, shotName) {
     return true
   }, on)
   if (!changed) {
+    if (mustChange) {
+      throw new Error(`Public intake was already ${on ? 'on' : 'off'}; the toggle, save and confirm were not exercised.`)
+    }
     return
   }
   await waitFor('unsaved status', () => /unsaved/i.test(document.querySelector('[data-testid="settings-save-status"]')?.textContent || ''))
@@ -330,6 +344,9 @@ async function setIntake(on, shotName) {
   }
   await click('Yes, save these changes')
   await waitFor('saved', () => !document.querySelector('[data-testid="settings-confirm"]') && !/unsaved/i.test(document.querySelector('[data-testid="settings-save-status"]')?.textContent || ''))
+  if (mustChange && (await savedIntake()) !== on) {
+    throw new Error(`Public intake did not stay ${on ? 'on' : 'off'} after saving and reloading.`)
+  }
 }
 
 let leadPath = ''
@@ -388,14 +405,19 @@ async function journey() {
   })
 
   await step('settings: switching public intake off asks to confirm, then /inquire shows the unavailable state', async () => {
-    // A fresh lab database starts with intake off; a re-run finds it on and turns it off first.
-    await setIntake(false)
+    // A fresh lab database starts with intake off, so open it first (setup only) and then
+    // require a real off toggle, save and confirm. Already being off must not pass this step.
+    await setIntake(true)
+    if (!(await savedIntake())) {
+      throw new Error('Setup could not turn public intake on before testing the off toggle.')
+    }
+    await setIntake(false, 'settings-intake-off-confirm', true)
     await goto('/inquire')
     await seeText('Inquiry form unavailable')
   })
 
   await step('settings: turning public intake on asks to confirm, then saves', async () => {
-    await setIntake(true, 'settings-intake-confirm')
+    await setIntake(true, 'settings-intake-confirm', true)
   })
 
   await step('public: /inquire refuses missing required fields, then accepts a synthetic inquiry', async () => {
@@ -527,11 +549,18 @@ async function journey() {
     await goto(opportunityPath)
     await seeText('Mark Won')
     await click('Mark Won')
-    const confirm = await waitFor('confirm step or Won', () => (document.querySelector('[aria-label="Confirm Won"]') ? 'confirm' : document.querySelector('#handoff') ? 'won' : ''))
-    if (confirm === 'confirm') {
-      await waitFor('focus on the confirm step', () => document.activeElement === document.querySelector('[aria-label="Confirm Won"]'))
-      await click('Confirm Won', '[aria-label="Confirm Won"]')
+    // The activity step left an open follow-up, so Won must stop at the confirm step.
+    // Reaching the handoff without it means the confirmation was bypassed: fail.
+    const reached = await waitFor('confirm step (or a bypassed Won)', () => (document.querySelector('[aria-label="Confirm Won"]') ? 'confirm' : document.querySelector('#handoff') ? 'won' : ''))
+    if (reached !== 'confirm') {
+      throw new Error('Mark Won reached the handoff without the Confirm Won step, despite an open follow-up.')
     }
+    await waitFor('focus on the confirm step', () => document.activeElement === document.querySelector('[aria-label="Confirm Won"]'))
+    if (await run(() => Boolean(document.querySelector('#handoff')))) {
+      throw new Error('The handoff appeared before Confirm Won was pressed.')
+    }
+    await shot('opportunity-confirm-won')
+    await click('Confirm Won', '[aria-label="Confirm Won"]')
     await waitFor('the handoff section', () => Boolean(document.querySelector('#handoff')))
     await seeText('E2E onboarding package', '#handoff')
     await noOverflow()
