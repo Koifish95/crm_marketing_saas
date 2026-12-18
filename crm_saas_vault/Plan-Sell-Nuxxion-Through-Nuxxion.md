@@ -136,6 +136,8 @@ The desk's "Postal address" field is required for cold email (CAN-SPAM): use a b
 
 **2026-12-17, applied to Strategic Insights PROD** (after backup `ed079d03-8255-49e5-8a81-ff9cee8ae4e6`): these three drafts installed with `{{business}}` and `{{address}}` above `{{unsubscribe}}`; all 50 states; the ten default business types; "What you are selling" = "Website + Sales CRM"; offers #3 and #4 set inactive; the 18 Texas gyms skipped. Still needed from Scott: postal address, wording review, the first Utah businesses.
 
+**2026-12-17, map search made faster and visible** (`274a362099e6`; Strategic Insights DEV and PROD upgraded to `274a362099e6@3ce2e05047bb` after backups `bc24fdc0-70fd-40c8-884b-dcedafd1ec68` and `6bb9b33e-e4c0-4d5d-a316-42d7d0b3bd90`): the first two Utah searches timed out at 180s (27 separate Overpass statements). Now one statement per tag key (3 for the default trades), a 90s query, two backup public servers, and a progress box with step, counts and elapsed time. That evening every public Overpass server was refusing even a one-node query (429 and timeouts), so the new search could not be timed live. Import stays the dependable source.
+
 ## Open questions for Scott
 
 1. ~~Who first?~~ Answered above.
