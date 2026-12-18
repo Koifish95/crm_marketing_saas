@@ -2,7 +2,7 @@
 type: reference
 status: current
 area: sales
-updated: 2026-12-17
+updated: 2026-12-18
 aliases:
   - Sales UI
   - Sales route inventory
@@ -55,15 +55,15 @@ Sales `extends: ['@crm/core']` (`sales_template/nuxt.config.ts`). The work order
 
 | Inherited from `packages/crm-core` | Used by | Notes |
 |---|---|---|
-| Layout `internal` (`app/layouts/internal.vue`) | every staff page | Staff shell: brand, nav from the registry, signed-in user, sign out, env switcher. Below 1024 px a **Menu / Close** button opens the nav as a drawer with a backdrop and locks body scroll; at 1024 px and up the nav is a sticky rail (`app/assets/css/staff-shell.css`). Navigating closes the drawer. **Shadowed since UI-1** by `sales_template/app/layouts/internal.vue`; core's file and `staff-shell.css` are unchanged but no longer render the Sales shell |
+| Layout `internal` (`app/layouts/internal.vue`) | every staff page | Staff shell: brand, nav from the registry, signed-in user, hard-coded **Account** `NuxtLink` to `/account`, Log out, env switcher. Below 1024 px a **Menu / Close** button opens the nav as a drawer with a backdrop and locks body scroll; at 1024 px and up the nav is a sticky rail (`app/assets/css/staff-shell.css`). Navigating closes the drawer. **Shadowed since UI-1** by `sales_template/app/layouts/internal.vue`, which keeps the same Account link, Log out and env switcher; core's file and `staff-shell.css` are unchanged but no longer render the Sales shell |
 | `staff-shell.css` | every staff page | Loaded by the core layer's `css` |
 | Plugin `00.core-shell` | all | Imports core shell registration |
-| Components `AppPageHeader`, `AppEnvBanner`, `AppEnvSwitcher`, `AppBrandMark`, `AppRecordWorkspace` | headers on most pages; banner and switcher in all three Sales layouts | Sales can wrap or shadow them with Sales-local components |
+| Components `AppPageHeader`, `AppEnvBanner`, `AppEnvSwitcher`, `AppBrandMark`, `AppRecordWorkspace` | headers on most pages; `AppEnvBanner` in all three Sales layouts (`default`, `auth`, inherited `internal`); `AppEnvSwitcher` in `auth` and inherited `internal` only (not `default`) | Sales can wrap or shadow them with Sales-local components |
 | Nav registry (`shared/utils/nav`) | `sales_template/lib/register-sales-shell.ts` | Sales registers Prospects (11), Companies (12), Opportunities (16), Activities (20), Contacts (24), Leads (32), Campaigns (55), Offers (58), Proposals (59). Visible to ADMIN, or STAFF with `VIEW_SALES`. Prospects is also hidden unless the prospect desk is enabled |
 | Settings registry (`shared/utils/settings-registry`) | `settings/index` | Sales registers Access (10), Public intake (20), Lead screening (25), Proposal letterhead (30), Prospect desk (40) |
 | Permission catalog | `settings/access` | Lists Sales Access Rights registered on core |
 
-Core contributes **no pages**: there are no inherited routes beyond the layout, components, and registries above. Every route in the table below comes from `sales_template/app/pages/`.
+Core contributes **no pages**. Every route in the inventory table below comes from `sales_template/app/pages/`. The inherited shell still hard-codes destinations outside the nav registry: **Account** → `/account` (see Omissions; Sales has no `account/index.vue` or `account.vue`, so this link does not resolve). That destination is separate from `/account/password`, which Sales does implement.
 
 ---
 
@@ -226,6 +226,9 @@ Verified at `8e9b8af`:
 - Middleware: 5 files (`admin`, `auth`, `guest`, `prospect-desk`, `sales`), all listed. Plugins: 2, both listed.
 - `packages/crm-core` Vue files: `layouts/internal.vue` and 5 components, listed as inherited. Core has no pages.
 
-**Omissions:** none among Sales pages. Left out on purpose, because they are not Sales UI routes: server API routes (`sales_template/server/api/`), the Control Plane, Martial Arts, and `marketing_site`.
+**Omissions:**
+
+- `/account` — inherited shell destination (`packages/crm-core/app/layouts/internal.vue` Account link). Unresolved in Sales: no `sales_template/app/pages/account/index.vue` or `account.vue`. Distinct from `/account/password`, which is inventoried under UI-2 and does resolve.
+- Left out on purpose, because they are not Sales UI routes: server API routes (`sales_template/server/api/`), the Control Plane, Martial Arts, and `marketing_site`.
 
 Re-run before closeout. If any slice adds, removes, or renames a page, update the inventory and these counts in the same PR.
