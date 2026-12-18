@@ -13,7 +13,11 @@ withDefaults(defineProps<{
     class="px-4 py-8 text-center"
     :class="bare ? '' : 'panel'"
   >
-    <p class="font-medium text-navy-900">
+    <SalesIcon
+      name="empty"
+      class="sales-empty-icon"
+    />
+    <p class="font-display text-base font-semibold text-ink">
       {{ title }}
     </p>
     <p

@@ -2,67 +2,185 @@
 @source "../../../../packages/crm-core/app";
 
 @theme {
-  --font-sans: "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Bahnschrift", "Segoe UI Semibold", "Arial Narrow", ui-sans-serif, system-ui, sans-serif;
+  /* Sales UI-1: serif headings, sans controls. System fonts only. */
+  --font-sans: "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, ui-serif, serif;
 
-  --color-navy-950: #071018;
-  --color-navy-900: #0c1828;
-  --color-navy-800: #132338;
-  --color-navy-700: #1b3250;
-  --color-navy-600: #26456b;
+  /*
+    Pine (default). The navy-* names are kept so existing pages and
+    @crm/core components re-theme without edits; in Sales they carry pine.
+  */
+  --color-navy-950: #0a2a1c;
+  --color-navy-900: #124b32;
+  --color-navy-800: #175c3e;
+  --color-navy-700: #1d6e4a;
+  --color-navy-600: #2a7f57;
 
-  --color-brand-50: #eef4fb;
-  --color-brand-100: #d6e6f5;
-  --color-brand-200: #b4d0eb;
-  --color-brand-500: #1e5aa8;
-  --color-brand-600: #184a8c;
-  --color-brand-700: #143b70;
+  --color-brand-50: #eef4ef;
+  --color-brand-100: #d5e6da;
+  --color-brand-200: #a8ccb5;
+  --color-brand-500: #1f6b47;
+  --color-brand-600: #185c3c;
+  --color-brand-700: #124b32;
 
-  --color-ink: #121820;
-  --color-muted: #5c6673;
-  --color-line: #d7dee6;
-  --color-canvas: #f3f5f8;
+  --color-ink: #16181a;
+  --color-muted: #5a5f5b;
+  --color-line: #e3dfd6;
+  --color-canvas: #faf9f6;
   --color-paper: #ffffff;
 
-  --color-success-50: #ecf8f1;
-  --color-success-700: #176b3a;
-  --color-warning-50: #fff6eb;
-  --color-warning-800: #8a4b12;
-  --color-danger-50: #fdeeee;
-  --color-danger-700: #b42318;
+  --color-success-50: #eaf5ee;
+  --color-success-700: #17633a;
+  --color-warning-50: #fcf3e4;
+  --color-warning-800: #7f4710;
+  --color-danger-50: #fcedec;
+  --color-danger-700: #a8261b;
 
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
 }
 
 /*
-  Must stay unlayered. Tailwind @theme writes --color-navy-* on :root outside
-  any layer; @layer base cannot override those. html[data-app-env] remaps every
-  navy-* utility (header, rail, auth, primary buttons, and navy text/borders).
-  PRODUCTION leaves the academy navy from @theme.
+  Sales-only tokens that Tailwind does not need to know about. Pine values
+  live on :root so the page is Pine with no attribute, no storage, or no JS.
+*/
+:root {
+  --sales-accent: #124b32;
+  --sales-accent-hover: #0e3d29;
+  --sales-on-accent: #ffffff;
+  --sales-danger-solid: #a8261b;
+  --sales-danger-solid-hover: #8c1f16;
+  --sales-on-danger: #ffffff;
+  --sales-rail-bg: #f3f1eb;
+  --sales-rail-active-bg: #e4ede6;
+  --sales-rail-active-ink: #124b32;
+  --sales-auth-bg: #124b32;
+  --sales-skeleton: #ece9e1;
+  --sales-shadow: 0 1px 2px rgb(22 24 26 / 0.06), 0 8px 24px rgb(22 24 26 / 0.08);
+  --sales-env: transparent;
+}
+
+/*
+  Charcoal (opt-in dark). Must stay unlayered so it beats Tailwind's :root
+  theme variables. navy-* becomes ivory because pages use it for heading
+  text; solid fills use --sales-accent (gold with dark foreground) instead.
+*/
+html[data-sales-theme="charcoal"] {
+  color-scheme: dark;
+
+  --color-navy-950: #07090c;
+  --color-navy-900: #f3eee2;
+  --color-navy-800: #e6e0d2;
+  --color-navy-700: #d7d0c0;
+  --color-navy-600: #c8c0ae;
+
+  --color-brand-50: #2a2618;
+  --color-brand-100: #3a3320;
+  --color-brand-200: #f2cf7e;
+  --color-brand-500: #ffb526;
+  --color-brand-600: #ffc550;
+  --color-brand-700: #ffc857;
+
+  --color-ink: #f3eee2;
+  --color-muted: #a9aba6;
+  --color-line: #2f3640;
+  --color-canvas: #14181e;
+  --color-paper: #1b2028;
+
+  --color-success-50: #15291e;
+  --color-success-700: #86d6a6;
+  --color-warning-50: #2e2412;
+  --color-warning-800: #f5c46b;
+  --color-danger-50: #321b1b;
+  --color-danger-700: #ff9a90;
+
+  /* Tailwind palette colors that a few pages still use directly. */
+  --color-red-100: #4a2424;
+  --color-red-200: #5a2a2a;
+  --color-red-800: #ff9a90;
+  --color-amber-100: #4a3a16;
+  --color-amber-200: #5a4518;
+  --color-emerald-100: #1b3d2b;
+  --color-emerald-200: #1f4a33;
+  --color-gray-200: #2f3640;
+  --color-slate-100: #232932;
+  --color-slate-200: #2f3640;
+
+  --sales-accent: #ffb526;
+  --sales-accent-hover: #ffc550;
+  --sales-on-accent: #14181e;
+  --sales-danger-solid: #ff8a80;
+  --sales-danger-solid-hover: #ffa49c;
+  --sales-on-danger: #14181e;
+  --sales-rail-bg: #101318;
+  --sales-rail-active-bg: #2a2618;
+  --sales-rail-active-ink: #ffc857;
+  --sales-auth-bg: #14181e;
+  --sales-skeleton: #262c35;
+  --sales-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
+}
+
+/*
+  Surfaces that stay light in both themes: the proposal document (screen
+  and print) and anything marked .sales-light-surface. Values repeat Pine.
+*/
+.proposal-doc,
+.sales-light-surface {
+  color-scheme: light;
+
+  --color-navy-950: #0a2a1c;
+  --color-navy-900: #124b32;
+  --color-navy-800: #175c3e;
+  --color-navy-700: #1d6e4a;
+  --color-navy-600: #2a7f57;
+  --color-ink: #16181a;
+  --color-muted: #5a5f5b;
+  --color-line: #e3dfd6;
+  --color-canvas: #faf9f6;
+  --color-paper: #ffffff;
+  --color-red-800: #9f1f17;
+}
+
+/*
+  Environment cue. Must stay unlayered. DEV and STAGE keep the core banner
+  and add a colored stripe on the Sales rail, mobile header and auth pages.
+  PRODUCTION has neither.
 */
 :root[data-app-env="dev"],
 html[data-app-env="dev"] {
-  --color-navy-950: #1a0707;
-  --color-navy-900: #6b1515;
-  --color-navy-800: #8a1d1d;
-  --color-navy-700: #a82424;
-  --color-navy-600: #c43a3a;
+  --sales-env: #c62828;
 }
 
 :root[data-app-env="stage"],
 html[data-app-env="stage"] {
-  --color-navy-950: #06140c;
-  --color-navy-900: #0f3d24;
-  --color-navy-800: #14532d;
-  --color-navy-700: #176b3a;
-  --color-navy-600: #1d7a44;
+  --sales-env: #2e8b57;
+}
+
+/*
+  Charcoal: the few solid navy fills (core env switcher, active record tab)
+  would be ivory with white text. Paint them gold with dark text instead.
+*/
+html[data-sales-theme="charcoal"] .bg-navy-900,
+html[data-sales-theme="charcoal"] .hover\:bg-navy-900:hover {
+  background-color: var(--sales-accent);
+  color: var(--sales-on-accent);
+}
+
+/* Charcoal: white cards (sign-in, password) become dark paper; the proposal
+   document is excluded and stays light. */
+html[data-sales-theme="charcoal"] .bg-white:not(.proposal-doc, .sales-light-surface) {
+  background-color: var(--color-paper);
 }
 
 @layer base {
   html {
     color-scheme: light;
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-display);
   }
 
   body {
@@ -89,7 +207,12 @@ html[data-app-env="stage"] {
   }
 
   .btn-primary {
-    @apply bg-navy-900 text-white hover:bg-navy-800;
+    background-color: var(--sales-accent);
+    color: var(--sales-on-accent);
+  }
+
+  .btn-primary:hover {
+    background-color: var(--sales-accent-hover);
   }
 
   .btn-secondary {
@@ -101,7 +224,12 @@ html[data-app-env="stage"] {
   }
 
   .btn-danger {
-    @apply bg-danger-700 text-white hover:bg-red-800;
+    background-color: var(--sales-danger-solid);
+    color: var(--sales-on-danger);
+  }
+
+  .btn-danger:hover {
+    background-color: var(--sales-danger-solid-hover);
   }
 
   .btn-subtle {
@@ -309,8 +437,10 @@ html[data-app-env="stage"] {
     @apply hover:bg-brand-50 hover:text-navy-900;
   }
 
-  .record-tab-active {
-    @apply bg-navy-900 text-white hover:bg-navy-800 hover:text-white;
+  .record-tab-active,
+  .record-tab-active:hover {
+    background-color: var(--sales-accent);
+    color: var(--sales-on-accent);
   }
 
   .record-tabpanel {
@@ -469,5 +599,317 @@ html[data-app-env="stage"] {
 
   .directory-actions {
     @apply flex flex-wrap gap-2;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Sales shell and shared Sales controls (UI-1). Sales-local: the core
+   staff-shell.css classes are no longer used by the Sales internal layout.
+--------------------------------------------------------------------------- */
+@layer components {
+  .sales-heading {
+    @apply font-display font-semibold tracking-tight text-ink;
+  }
+
+  .sales-shell {
+    --sales-banner-h: 0px;
+    --sales-rail-w: 14rem;
+
+    min-height: 100vh;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  .sales-shell:has(.app-env-banner) {
+    --sales-banner-h: 1.75rem;
+  }
+
+  .sales-shell-body {
+    @apply flex min-h-0 min-w-0 flex-1;
+  }
+
+  .sales-skip-link {
+    @apply sr-only;
+  }
+
+  .sales-skip-link:focus {
+    @apply not-sr-only absolute left-4 top-4 z-[70] rounded-md bg-paper px-3 py-2 text-ink;
+    box-shadow: var(--sales-shadow);
+  }
+
+  .sales-rail-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgb(7 9 12 / 0.45);
+  }
+
+  .sales-rail {
+    position: fixed;
+    inset: var(--sales-banner-h) auto 0 0;
+    z-index: 50;
+    display: flex;
+    width: min(var(--sales-rail-w), 86vw);
+    flex-shrink: 0;
+    flex-direction: column;
+    overflow-y: auto;
+    border-top: 3px solid var(--sales-env);
+    border-right: 1px solid var(--color-line);
+    background: var(--sales-rail-bg);
+    color: var(--color-ink);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 150ms ease, visibility 0s linear 150ms;
+  }
+
+  .sales-rail.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 150ms ease;
+    box-shadow: var(--sales-shadow);
+  }
+
+  .sales-rail-head {
+    @apply border-b border-line px-4 pb-4 pt-4;
+  }
+
+  .sales-rail-nav {
+    @apply flex flex-1 flex-col gap-0.5 px-2 py-3;
+  }
+
+  .sales-rail-link {
+    @apply relative flex min-h-10 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-medium text-muted transition-colors;
+  }
+
+  .sales-rail-link:hover {
+    @apply bg-paper text-ink;
+  }
+
+  .sales-rail-link.is-active {
+    background: var(--sales-rail-active-bg);
+    color: var(--sales-rail-active-ink);
+  }
+
+  .sales-rail-link.is-active::before {
+    content: "";
+    position: absolute;
+    inset: 0.5rem auto 0.5rem -0.5rem;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--sales-rail-active-ink);
+  }
+
+  .sales-rail-link-quiet {
+    @apply min-h-9 px-2 font-normal;
+  }
+
+  .sales-rail-foot {
+    @apply border-t border-line px-3 py-4;
+  }
+
+  .sales-main-column {
+    @apply flex min-w-0 flex-1 flex-col;
+  }
+
+  .sales-main-column > main {
+    padding-bottom: 3rem;
+  }
+
+  .sales-main-column > main:focus {
+    outline: none;
+  }
+
+  .sales-mobile-header {
+    position: sticky;
+    top: var(--sales-banner-h);
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+    background: var(--color-paper);
+    box-shadow: inset 0 3px 0 var(--sales-env);
+    padding: 0.625rem 1rem;
+  }
+
+  @media (min-width: 1024px) {
+    .sales-rail {
+      position: sticky;
+      top: var(--sales-banner-h);
+      height: calc(100vh - var(--sales-banner-h));
+      align-self: flex-start;
+      transform: none;
+      visibility: visible;
+      transition: none;
+      box-shadow: none;
+    }
+
+    .sales-rail-backdrop,
+    .sales-mobile-header {
+      display: none;
+    }
+  }
+
+  .sales-icon-btn {
+    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted transition-colors;
+  }
+
+  .sales-icon-btn:hover {
+    @apply bg-canvas text-ink;
+  }
+
+  /* Theme switch */
+  .sales-segmented {
+    @apply inline-flex rounded-md border border-line bg-paper p-0.5;
+  }
+
+  .sales-segment {
+    @apply inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-sm px-2 text-xs font-medium text-muted transition-colors;
+  }
+
+  .sales-segment:hover {
+    @apply text-ink;
+  }
+
+  .sales-segment[aria-pressed="true"] {
+    background: var(--sales-accent);
+    color: var(--sales-on-accent);
+  }
+
+  /* Drawer (native modal dialog) */
+  dialog.sales-drawer {
+    margin: 0 0 0 auto;
+    height: 100%;
+    max-height: none;
+    width: min(28rem, 100vw);
+    max-width: 100vw;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--color-line);
+    background: var(--color-paper);
+    color: var(--color-ink);
+    box-shadow: var(--sales-shadow);
+  }
+
+  dialog.sales-drawer-left {
+    margin: 0 auto 0 0;
+    border-left: 0;
+    border-right: 1px solid var(--color-line);
+  }
+
+  dialog.sales-drawer::backdrop {
+    background: rgb(7 9 12 / 0.45);
+  }
+
+  .sales-drawer-panel {
+    @apply flex h-full flex-col;
+  }
+
+  .sales-drawer-head {
+    @apply flex items-start justify-between gap-3 border-b border-line py-3 pl-5 pr-2;
+  }
+
+  .sales-drawer-body {
+    @apply min-h-0 flex-1 space-y-4 overflow-y-auto p-5;
+  }
+
+  .sales-drawer-foot {
+    @apply flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3;
+  }
+
+  /* Grouped rows */
+  .sales-row-group {
+    @apply min-w-0;
+  }
+
+  .sales-row-group-head {
+    @apply mb-2 flex flex-wrap items-end justify-between gap-2;
+  }
+
+  .sales-row-group-title {
+    @apply font-display text-base font-semibold text-ink;
+  }
+
+  .sales-rows {
+    @apply divide-y divide-line overflow-hidden rounded-lg border border-line bg-paper;
+  }
+
+  .sales-row {
+    @apply flex min-w-0 items-start justify-between gap-3 px-4 py-3 sm:px-5;
+  }
+
+  a.sales-row,
+  button.sales-row {
+    @apply w-full text-left transition-colors;
+  }
+
+  a.sales-row:hover,
+  button.sales-row:hover {
+    @apply bg-canvas;
+  }
+
+  .sales-row > :first-child {
+    @apply min-w-0;
+  }
+
+  .sales-row > :last-child:not(:first-child) {
+    @apply shrink-0;
+  }
+
+  .sales-row-title {
+    @apply min-w-0 break-words font-medium text-ink;
+  }
+
+  .sales-row-meta {
+    @apply mt-0.5 break-words text-sm text-muted;
+  }
+
+  /* Forms */
+  .sales-form {
+    @apply grid gap-4 sm:grid-cols-2;
+  }
+
+  .sales-form > .sales-form-wide {
+    @apply sm:col-span-2;
+  }
+
+  /* Loading / empty / error */
+  .sales-loading {
+    @apply divide-y divide-line overflow-hidden rounded-lg border border-line bg-paper;
+  }
+
+  .sales-skeleton-row {
+    @apply flex items-center justify-between gap-4 px-4 py-4 sm:px-5;
+  }
+
+  .sales-skeleton {
+    @apply block h-3 rounded-sm;
+    background: var(--sales-skeleton);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .sales-skeleton {
+      animation: sales-pulse 1.4s ease-in-out infinite;
+    }
+  }
+
+  .sales-empty-icon {
+    @apply mx-auto mb-2 size-6 text-muted;
+  }
+
+  /* Auth / public */
+  .sales-auth {
+    position: relative;
+    min-height: 100vh;
+    background: var(--sales-auth-bg);
+    color: #fff;
+    box-shadow: inset 0 3px 0 var(--sales-env);
+  }
+}
+
+@keyframes sales-pulse {
+  50% {
+    opacity: 0.55;
   }
 }
