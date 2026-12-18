@@ -2,7 +2,7 @@
 # Human map: Current-State.md. This file is an index, not a second essay.
 # Update in the same commit as the work that changes these fields.
 schema_version: 1
-updated: 2026-12-10
+updated: 2026-12-17
 repo: crm_marketing_saas
 branch: working
 remote: https://github.com/Koifish95/crm_marketing_saas.git
@@ -37,7 +37,7 @@ tracks:
     d2_d4: product_owned_modified_2026-09-17
 
 authorization:
-  active_work_order: null  # Desk overnight improvements closed 2026-12-18 (23f5df340, Strategic Insights upgraded)
+  active_work_order: WO-2026-12-17-sales-ui  # Sales UI redesign umbrella (tracker #1), registered 2026-12-17 at 8e9b8af; map Sales-UI.md. Previous: desk overnight improvements closed 2026-12-18
   rule: "Roadmaps, ADRs, plans, ChatGPT memory, and archived prompts never authorize implementation."
 
 hard_stops:

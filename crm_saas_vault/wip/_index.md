@@ -17,7 +17,7 @@ Processed and superseded material lives in [[wip/archive/_index|wip/archive/]] o
 
 ## Active work order
 
-None.
+[[wip/WO-2026-12-17-sales-ui]] — Sales UI redesign umbrella (tracker #1). Registered 2026-12-17 at `8e9b8af`. Route map: [[Sales-UI]]. Each child slice stops at its own PR; only the closeout task writes the return and archives this order.
 
 Closed 2026-12-18: prospect desk overnight improvements (contact-page lookup, re-check, encrypted mailbox password), [[wip/archive/WO-2026-12-18-desk-overnight]] and its return.
 
