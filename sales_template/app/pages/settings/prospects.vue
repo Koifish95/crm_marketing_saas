@@ -12,6 +12,7 @@ import {
   statesToText,
   type FieldErrors,
   type ProspectDraft,
+  nextSubmitStep,
 } from '~/utils/sales-settings'
 
 definePageMeta({
@@ -76,13 +77,14 @@ async function submit() {
   }
   formError.value = ''
   errors.value = prospectSettingsErrors(draft.value)
-  if (Object.keys(errors.value).length) {
+  const step = nextSubmitStep({ errors: errors.value, consequences: consequences.value, confirming: confirming.value })
+  if (step === 'fix') {
     formError.value = 'Fix the highlighted fields, then save again.'
     await nextTick()
     document.querySelector<HTMLElement>('#prospect-settings [aria-invalid="true"]')?.focus()
     return
   }
-  if (consequences.value.length && !confirming.value) {
+  if (step === 'confirm') {
     confirming.value = true
     return
   }

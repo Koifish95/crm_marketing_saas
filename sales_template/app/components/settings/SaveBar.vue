@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { focusIfLost } from '~/utils/sales-settings'
+
 /**
  * Save row for the Sales settings pages (issue #12). Shows whether the page has unsaved
  * edits, the last save, and, before a consequential save, what will change with a second
@@ -24,12 +26,17 @@ const emit = defineEmits<{
 }>()
 
 const heading = ref<HTMLElement | null>(null)
+const bar = ref<HTMLElement | null>(null)
 
+// Opening the confirm list moves focus to it. Closing it (Keep editing, a finished save, or
+// an edit) removes the focused button, so focus returns to the main Save button.
 watch(() => props.confirming, async (value) => {
+  await nextTick()
   if (value) {
-    await nextTick()
     heading.value?.focus()
+    return
   }
+  focusIfLost(bar.value?.querySelector<HTMLElement>('.settings-save-row button[type="submit"]'), document)
 })
 
 const status = computed(() => {
@@ -44,7 +51,10 @@ const status = computed(() => {
 </script>
 
 <template>
-  <div class="settings-save-bar">
+  <div
+    ref="bar"
+    class="settings-save-bar"
+  >
     <div
       v-if="confirming && consequences.length"
       class="settings-confirm"

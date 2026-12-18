@@ -25,6 +25,36 @@ export function draftAfterReload<T>(draft: T | null, previousSaved: T | null, ne
   return nextSaved
 }
 
+export type SubmitStep = 'fix' | 'confirm' | 'save'
+
+/**
+ * What the Save button does next: fix invalid fields first, then show the confirm list
+ * once for a consequential save, then save (the second click or a plain save).
+ */
+export function nextSubmitStep(state: { errors: FieldErrors, consequences: string[], confirming: boolean }): SubmitStep {
+  if (Object.keys(state.errors).length) {
+    return 'fix'
+  }
+  if (state.consequences.length && !state.confirming) {
+    return 'confirm'
+  }
+  return 'save'
+}
+
+export type Focusable = { focus: () => void }
+
+/**
+ * When a confirm step closes, the button that had focus is removed and focus falls back to
+ * the page body. Hand it to the next control, but never take focus the operator moved.
+ */
+export function focusIfLost(next: Focusable | null | undefined, doc: { activeElement: unknown, body: unknown }) {
+  if (!next || (doc.activeElement && doc.activeElement !== doc.body)) {
+    return false
+  }
+  next.focus()
+  return true
+}
+
 export function apiErrorMessage(caught: unknown, fallback: string) {
   const err = caught as { data?: { message?: string, statusMessage?: string }, statusMessage?: string }
   return err?.data?.message || err?.data?.statusMessage || fallback
@@ -137,9 +167,8 @@ export function prospectSettingsErrors(draft: ProspectDraft): FieldErrors {
   if (!errors.sendStartHour && !errors.sendEndHour && Number(form.sendEndHour) <= Number(form.sendStartHour)) {
     errors.sendEndHour = 'The window must end after it starts.'
   }
-  if (!errors.secondTouchDays && !errors.thirdTouchDays && Number(form.thirdTouchDays) <= Number(form.secondTouchDays)) {
-    errors.thirdTouchDays = 'The last touch must come after the second.'
-  }
+  // Each touch offset is checked on its own, as the server does. The send order already
+  // requires the second touch before the last, so equal offsets stay a supported schedule.
   form.templates.forEach((template, index) => {
     const unknown = unknownTemplateTokens([template])
     if (unknown.length) {

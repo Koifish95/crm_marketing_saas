@@ -4,7 +4,7 @@
 // page files only because definePageMeta cannot run outside Nuxt.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { baseProspectDeskConfig, publicProspectDeskConfig } from '#shared/utils/prospect-desk'
 import {
   addRecipient,
@@ -18,6 +18,8 @@ import {
   prospectSettingsErrors,
   prospectSettingsPayload,
   draftAfterReload,
+  focusIfLost,
+  nextSubmitStep,
   screeningConsequences,
   screeningErrors,
   screeningPayload,
@@ -27,6 +29,7 @@ import {
   type IntakeDraft,
   type ProspectDraft,
 } from '../../app/utils/sales-settings'
+import { UNSAVED_LEAVE_MESSAGE, installUnsavedSettingsGuard } from '../../app/composables/useUnsavedSettingsGuard'
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8').replace(/\r\n/g, '\n')
 
@@ -130,8 +133,7 @@ describe('prospect desk settings', () => {
     draft.form.dailyCap = 51
     draft.form.sendStartHour = 18
     draft.form.sendEndHour = 9
-    draft.form.secondTouchDays = 7
-    draft.form.thirdTouchDays = 7
+    draft.form.secondTouchDays = 31
     draft.form.smtpPort = '' as never
     draft.form.templates[0].subject = 'Hello {{owner}}'
     draft.form.publicBaseUrl = 'example.com'
@@ -140,11 +142,24 @@ describe('prospect desk settings', () => {
     expect(errors.targetCategories).toBeTruthy()
     expect(errors.dailyCap).toBe('Use a number from 1 to 50.')
     expect(errors.sendEndHour).toBe('The window must end after it starts.')
-    expect(errors.thirdTouchDays).toBe('The last touch must come after the second.')
+    expect(errors.secondTouchDays).toBe('Use a number from 1 to 30.')
+    expect(errors.thirdTouchDays).toBeUndefined()
     expect(errors.smtpPort).toBe('Enter a whole number.')
     expect(errors.template0).toContain('{{owner}}')
     expect(errors.template1).toBeUndefined()
     expect(errors.publicBaseUrl).toBeTruthy()
+  })
+
+  it('keeps every touch schedule the server accepts, including equal offsets', () => {
+    for (const [second, third] of [[7, 7], [10, 3], [30, 2]]) {
+      const draft = deskDraft(savedDesk({ secondTouchDays: second, thirdTouchDays: third }))
+      expect(prospectSettingsErrors(draft), `${second}/${third}`).toEqual({})
+      draft.form.dailyCap += 1
+      expect(prospectSettingsErrors(draft), 'an unrelated edit still saves').toEqual({})
+      const payload = prospectSettingsPayload(draft, '')
+      expect(payload.secondTouchDays).toBe(second)
+      expect(payload.thirdTouchDays).toBe(third)
+    }
   })
 
   it('reads typed states the same way as before', () => {
@@ -296,5 +311,134 @@ describe('settings routes, guards and API calls are preserved', () => {
     const letterhead = read('app/pages/settings/proposals.vue')
     expect(letterhead).toContain('\'/api/settings/proposals\'')
     expect(letterhead).toContain('\'/api/settings/proposals/logo\'')
+  })
+})
+
+describe('unsaved-edit guard', () => {
+  function mountGuard(answer: boolean) {
+    const dirty = { value: false }
+    const calls = { leave: [] as Array<() => false | undefined>, mounted: [] as Array<() => void>, unmounted: [] as Array<() => void> }
+    const listeners = new Set<(event: { preventDefault: () => void, returnValue: unknown }) => void>()
+    const ask = vi.fn(() => answer)
+    installUnsavedSettingsGuard(dirty, {
+      onLeave: guard => calls.leave.push(guard),
+      onMounted: hook => calls.mounted.push(hook),
+      onUnmounted: hook => calls.unmounted.push(hook),
+      ask,
+      target: () => ({
+        addEventListener: (_type, listener) => listeners.add(listener),
+        removeEventListener: (_type, listener) => listeners.delete(listener),
+      }),
+    })
+    const unload = () => {
+      const event = { preventDefault: vi.fn(), returnValue: undefined as unknown }
+      listeners.forEach(listener => listener(event))
+      return event
+    }
+    return { dirty, calls, listeners, ask, unload, leave: () => calls.leave[0]!() }
+  }
+
+  it('lets in-app navigation through without asking when nothing changed', () => {
+    const guard = mountGuard(false)
+    expect(guard.leave()).toBeUndefined()
+    expect(guard.ask).not.toHaveBeenCalled()
+  })
+
+  it('asks before leaving with unsaved edits and stays when the operator cancels', () => {
+    const guard = mountGuard(false)
+    guard.dirty.value = true
+    expect(guard.leave()).toBe(false)
+    expect(guard.ask).toHaveBeenCalledWith(UNSAVED_LEAVE_MESSAGE)
+  })
+
+  it('leaves with unsaved edits when the operator accepts', () => {
+    const guard = mountGuard(true)
+    guard.dirty.value = true
+    expect(guard.leave()).toBeUndefined()
+    expect(guard.ask).toHaveBeenCalledOnce()
+  })
+
+  it('blocks closing or reloading the tab only while edits are unsaved, and cleans up on unmount', () => {
+    const guard = mountGuard(true)
+    expect(guard.listeners.size).toBe(0)
+    guard.calls.mounted.forEach(hook => hook())
+    expect(guard.listeners.size).toBe(1)
+
+    const clean = guard.unload()
+    expect(clean.preventDefault).not.toHaveBeenCalled()
+    expect(clean.returnValue).toBeUndefined()
+
+    guard.dirty.value = true
+    const blocked = guard.unload()
+    expect(blocked.preventDefault).toHaveBeenCalledOnce()
+    expect(blocked.returnValue).toBe('')
+
+    guard.calls.unmounted.forEach(hook => hook())
+    expect(guard.listeners.size).toBe(0)
+  })
+})
+
+describe('save and confirm flow', () => {
+  const consequences = ['Turns Prospects off.']
+
+  it('sends invalid input back to the fields before any confirm step', () => {
+    expect(nextSubmitStep({ errors: { dailyCap: 'Use a number from 1 to 50.' }, consequences, confirming: false })).toBe('fix')
+    expect(nextSubmitStep({ errors: { dailyCap: 'x' }, consequences, confirming: true })).toBe('fix')
+  })
+
+  it('asks once for a consequential save, then saves on the second click', () => {
+    let confirming = false
+    const saves: string[] = []
+    function clickSave() {
+      const step = nextSubmitStep({ errors: {}, consequences, confirming })
+      if (step === 'confirm') {
+        confirming = true
+      } else if (step === 'save') {
+        saves.push('saved')
+        confirming = false
+      }
+      return step
+    }
+    expect(clickSave()).toBe('confirm')
+    expect(saves).toEqual([])
+    // Keep editing closes the list without saving; the next click asks again.
+    confirming = false
+    expect(clickSave()).toBe('confirm')
+    expect(clickSave()).toBe('save')
+    expect(saves).toEqual(['saved'])
+    expect(confirming).toBe(false)
+  })
+
+  it('saves plain edits straight away', () => {
+    expect(nextSubmitStep({ errors: {}, consequences: [], confirming: false })).toBe('save')
+  })
+})
+
+describe('focus when a confirm step closes', () => {
+  const body = { tag: 'body' }
+
+  it('moves focus to the next control when the focused button was removed', () => {
+    const next = { focus: vi.fn() }
+    expect(focusIfLost(next, { activeElement: body, body })).toBe(true)
+    expect(focusIfLost(next, { activeElement: null, body })).toBe(true)
+    expect(next.focus).toHaveBeenCalledTimes(2)
+  })
+
+  it('never takes focus the operator already moved, such as to an invalid field', () => {
+    const next = { focus: vi.fn() }
+    expect(focusIfLost(next, { activeElement: { tag: 'input' }, body })).toBe(false)
+    expect(next.focus).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when there is no control to focus', () => {
+    expect(focusIfLost(null, { activeElement: body, body })).toBe(false)
+  })
+
+  it('wires the save row and the logo removal to hand focus on', () => {
+    const bar = read('app/components/settings/SaveBar.vue')
+    expect(bar).toContain('focusIfLost(bar.value?.querySelector')
+    const letterhead = read('app/pages/settings/proposals.vue')
+    expect(letterhead).toContain('removeQuestion.value?.focus()')
+    expect(letterhead).toContain('?? logoInput.value, document)')
   })
 })

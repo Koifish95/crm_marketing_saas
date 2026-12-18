@@ -10,6 +10,7 @@ import {
   settingsSnapshot,
   type FieldErrors,
   type LetterheadDraft,
+  focusIfLost,
 } from '~/utils/sales-settings'
 
 definePageMeta({
@@ -49,6 +50,19 @@ const logoError = ref('')
 const savedLabel = ref('')
 const errors = ref<FieldErrors>({})
 const logoInput = ref<HTMLInputElement | null>(null)
+const logoActions = ref<HTMLElement | null>(null)
+const removeQuestion = ref<HTMLElement | null>(null)
+
+// Each step of Remove logo replaces the focused button, so hand focus on: to the question
+// when it opens, back to Remove logo on Keep logo, and to the upload field once removed.
+watch(confirmingRemove, async (value) => {
+  await nextTick()
+  if (value) {
+    removeQuestion.value?.focus()
+    return
+  }
+  focusIfLost(logoActions.value?.querySelector<HTMLElement>('button') ?? logoInput.value, document)
+})
 // Bumped after each logo change so the preview does not show a cached image.
 const logoVersion = ref(0)
 const letterheadLogoUrl = computed(() => `/api/settings/proposals/logo${logoVersion.value ? `?v=${logoVersion.value}` : ''}`)
@@ -230,6 +244,7 @@ function invalid(key: string) {
           </AppField>
           <div
             v-if="letterhead?.logoFilename"
+            ref="logoActions"
             class="flex flex-wrap items-center gap-2"
           >
             <AppButton
@@ -241,7 +256,11 @@ function invalid(key: string) {
               Remove logo
             </AppButton>
             <template v-else>
-              <p class="text-sm text-ink">
+              <p
+                ref="removeQuestion"
+                tabindex="-1"
+                class="letterhead-remove-question text-sm text-ink"
+              >
                 Remove the logo from new Proposals?
               </p>
               <AppButton
@@ -372,6 +391,11 @@ function invalid(key: string) {
 </template>
 
 <style scoped>
+.letterhead-remove-question:focus-visible {
+  outline: 2px solid var(--sales-accent);
+  outline-offset: 2px;
+}
+
 .letterhead-logo {
   display: flex;
   min-height: 4.5rem;
