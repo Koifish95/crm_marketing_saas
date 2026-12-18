@@ -213,3 +213,16 @@ export function revisionTimeline(revision: ProposalRevisionSummary): ProposalDat
 export function revisionsNewestFirst<T extends Pick<ProposalRevisionSummary, 'revision'>>(revisions: T[]): T[] {
   return [...revisions].sort((a, b) => b.revision - a.revision)
 }
+
+export type PrintTarget = { print?: () => void } | null | undefined
+
+/**
+ * The review page's Print control. Opens the browser print dialog for the
+ * current page; the page's print styles leave only the document. Returns false
+ * (and does nothing) when the environment has no print dialog, e.g. during SSR.
+ */
+export function printProposalDocument(target: PrintTarget = typeof window === 'undefined' ? undefined : window): boolean {
+  if (!target || typeof target.print !== 'function') return false
+  target.print()
+  return true
+}

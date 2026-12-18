@@ -2,6 +2,7 @@
 import { formatUsdFromCents } from '#shared/utils/money'
 import {
   formatValidThrough,
+  printProposalDocument,
   proposalStatusText,
   proposalStatusTone,
   revisionDownloads,
@@ -96,7 +97,7 @@ const otherRevisions = computed(() => revisionsNewestFirst(bundle.value?.revisio
 const opportunityPath = computed(() => document.value ? `/opportunities/${document.value.opportunityId}` : '/proposals')
 
 function printDocument() {
-  window.print()
+  printProposalDocument()
 }
 </script>
 
@@ -589,8 +590,14 @@ function printDocument() {
     padding: 0;
   }
 
+  /* The theme boot script sets color-scheme inline on <html>; !important wins
+     over it so Charcoal never prints a dark page. */
   html:has(.proposal-review),
-  body:has(.proposal-review),
+  body:has(.proposal-review) {
+    background: #fff !important;
+    color-scheme: light !important;
+  }
+
   body:has(.proposal-review) .sales-shell,
   body:has(.proposal-review) .sales-shell-body,
   body:has(.proposal-review) .sales-main-column,

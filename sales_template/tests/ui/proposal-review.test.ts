@@ -6,6 +6,7 @@ import {
   filterProposals,
   formatProposalTimestamp,
   formatValidThrough,
+  printProposalDocument,
   proposalDocumentPath,
   proposalFilterCounts,
   proposalFilterFromQuery,
@@ -137,6 +138,25 @@ describe('revision review helpers', () => {
     expect(revisionTimeline({ id: 1, revision: 1, status: 'draft', updatedAt: DEC_3 }))
       .toEqual([{ key: 'updated', label: 'Updated', value: 'Dec 3, 2026' }])
     expect(revisionsNewestFirst([{ revision: 1 }, { revision: 3 }, { revision: 2 }]).map(row => row.revision)).toEqual([3, 2, 1])
+  })
+})
+
+describe('revision print control', () => {
+  it('opens the print dialog of the given window once', () => {
+    let calls = 0
+    const target = {
+      print: () => {
+        calls += 1
+      },
+    }
+    expect(printProposalDocument(target)).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('does nothing where there is no print dialog', () => {
+    expect(printProposalDocument(undefined)).toBe(false)
+    expect(printProposalDocument({})).toBe(false)
+    expect(printProposalDocument(null)).toBe(false)
   })
 })
 
