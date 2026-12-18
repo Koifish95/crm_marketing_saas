@@ -125,7 +125,7 @@ Repository verification required
 
 ## Current next decision
 
-Orientation: [[Current-State]]. Official S-track: [[SaaS-Milestones]]. S0–S6 are Successful. Official **S7** is not started. Architecture law: [[ADR-Product-Owned-Domains-Shared-Foundation]] (**accepted** 2026-09-17). D1 is **retained**. D2–D4 are **modified** (product-owned; Sales does not justify promotion). **C1 is code-shipped** (foundation). **C2A–B2 are Successful**. **C2 is Successful**. **No active work order.** Await Scott. Do not start C3, Beauty, Core-domain promotion, package rename, or S7 unless Scott asks. C2 closeout does **not** authorize C3 or SI migration. Martial Arts sequential multi-file Asset upload is template work already shipped.
+Orientation: [[Current-State]]. Official S-track: [[SaaS-Milestones]]. S0–S6 are Successful. Official **S7** is not started. Architecture law: [[ADR-Product-Owned-Domains-Shared-Foundation]] (**accepted** 2026-09-17). D1 is **retained**. D2–D4 are **modified** (product-owned; Sales does not justify promotion). **C1 is code-shipped** (foundation). **C2A–B2 are Successful**. **C2 is Successful**. **Active work order: [[wip/WO-2026-12-17-sales-ui]]** (Sales UI redesign only; route map [[Sales-UI]]). Nothing else is authorized; await Scott. Do not start C3, Beauty, Core-domain promotion, package rename, or S7 unless Scott asks. C2 closeout does **not** authorize C3 or SI migration. Martial Arts sequential multi-file Asset upload is template work already shipped.
 
 **Git:** this workspace is its own repo at `C:\Users\Scoy9\Projects\crm_marketing_saas`. `origin` is https://github.com/Koifish95/crm_marketing_saas.git (not `renzo-crm`).
 
