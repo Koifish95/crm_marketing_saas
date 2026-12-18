@@ -147,6 +147,7 @@ export async function salesDashboard(db: Database, input: {
       nowMs,
     })
     const opportunity = opportunities.find(row => row.id === activity.opportunityId)
+    const lead = leads.find(row => row.id === activity.leadId)
     return {
       id: activity.id,
       description: activity.description,
@@ -158,6 +159,8 @@ export async function salesDashboard(db: Database, input: {
       opportunityId: activity.opportunityId,
       opportunityName: opportunity?.name ?? null,
       leadId: activity.leadId,
+      leadName: lead?.displayName ?? null,
+      accountId: activity.accountId,
     }
   }
 
