@@ -600,6 +600,7 @@ export async function convertLead(db: Database, id: number, actorUserId: number)
 export async function listOpportunities(db: Database, filters: {
   search?: string
   accountId?: number
+  primaryContactId?: number
   stage?: string
   ownerUserId?: number
 } = {}) {
@@ -609,6 +610,9 @@ export async function listOpportunities(db: Database, filters: {
   const nowMs = utcNowMs()
   const filtered = rows.filter((row) => {
     if (filters.accountId != null && row.accountId !== filters.accountId) {
+      return false
+    }
+    if (filters.primaryContactId != null && row.primaryContactId !== filters.primaryContactId) {
       return false
     }
     if (filters.stage && row.stage !== filters.stage) {
