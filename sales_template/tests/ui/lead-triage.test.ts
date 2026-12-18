@@ -10,6 +10,7 @@ import {
   mailtoHref,
   telHref,
 } from '../../shared/utils/lead-triage'
+import { LEADS_LIST_DESCRIPTION } from '../../app/utils/leads-list-copy'
 import { convertLead, createLead, listLeads } from '../../server/services/sales'
 import { submitPublicIntake, writePublicIntakeConfig } from '../../server/services/public-intake'
 import { users } from '../../server/database/schema'
@@ -83,6 +84,14 @@ describe('lead list filters in the URL', () => {
 })
 
 describe('lead list states and creation', () => {
+  it('the list description talks about inbound contact and outbound companies, not academies', () => {
+    expect(LEADS_LIST_DESCRIPTION).toBe(
+      'People who contacted you or came in from your website. If you are reaching out first, create a company, then a contact, then an opportunity.',
+    )
+    expect(LEADS_LIST_DESCRIPTION.toLowerCase()).not.toContain('academ')
+    expect(list).toContain(':description="LEADS_LIST_DESCRIPTION"')
+  })
+
   it('creation lives in a drawer opened from the header, not above the list', () => {
     expect(list).toContain('<SalesDrawer')
     expect(list).toContain('v-model:open="creating"')

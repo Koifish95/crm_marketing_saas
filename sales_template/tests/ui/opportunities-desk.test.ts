@@ -187,6 +187,16 @@ describe('opportunities desk: stage filters', () => {
   })
 })
 
+describe('opportunities desk: header layout', () => {
+  it('keeps the title and description above the search tools so they are never a side column', () => {
+    expect(page).toContain('class="opp-desk-copy min-w-0"')
+    expect(page).toContain('class="opp-desk-lead mt-1 max-w-2xl text-sm text-muted"')
+    expect(page).toMatch(/\.opp-desk-head \{\s*display: flex;\s*flex-direction: column;/)
+    expect(page).not.toContain('grid-template-columns: minmax(0, 1fr) auto;')
+    expect(page).toMatch(/\.opp-desk-search \{\s*position: relative;\s*min-width: 0;\s*flex: 1 1 14rem;/)
+  })
+})
+
 describe('opportunities desk: search', () => {
   it('clips header search to the API maximum and treats blank input as no query', () => {
     expect(OPPORTUNITY_SEARCH_MAX).toBe(200)

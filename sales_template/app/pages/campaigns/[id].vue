@@ -1,5 +1,16 @@
 <script setup lang="ts">
 import { CAMPAIGN_STATUSES, campaignStatusLabel } from '#shared/utils/catalog'
+import {
+  campaignBudgetDollarsFromCents,
+  campaignBudgetLabel,
+  campaignClickToLeadLabel,
+  campaignPerformanceFor,
+  campaignSaveBody,
+  campaignStatusTone,
+  campaignTrackingFor,
+  type CampaignPerformance,
+  type TrackingOutcome,
+} from '~/utils/campaign-desk'
 
 definePageMeta({
   layout: 'internal',
@@ -28,11 +39,18 @@ type TrackingLink = {
   active: boolean
   clickCount: number
 }
+type DashboardPayload = {
+  campaigns: CampaignPerformance[]
+  trackingLinks: TrackingOutcome[]
+}
 
-const { data: sources, refresh: refreshSources } = await useFetch<Source[]>('/api/sources')
+const { data: sources, error: sourcesError, pending: sourcesPending, refresh: refreshSources } = await useFetch<Source[]>('/api/sources')
 const { data: campaign, error, pending, refresh } = await useFetch<Campaign>(() => `/api/campaigns/${id.value}`)
-const { data: links, refresh: refreshLinks } = await useFetch<TrackingLink[]>('/api/tracking-links', {
+const { data: links, error: linksError, pending: linksPending, refresh: refreshLinks } = await useFetch<TrackingLink[]>('/api/tracking-links', {
   query: computed(() => ({ campaignId: String(id.value) })),
+})
+const { data: dashboard, error: outcomesError, pending: outcomesPending, refresh: refreshOutcomes } = await useFetch<DashboardPayload>('/api/dashboard', {
+  query: { preset: 'this_year' },
 })
 
 useHead({
@@ -48,19 +66,39 @@ const linkSourceId = ref('')
 const saving = ref(false)
 const notice = ref('')
 const formError = ref('')
+const editingDetails = ref(false)
 const origin = computed(() => (import.meta.client ? window.location.origin : ''))
+const performance = computed(() => campaignPerformanceFor(id.value, dashboard.value?.campaigns))
+const trackingOutcomes = computed(() => campaignTrackingFor(id.value, dashboard.value?.trackingLinks))
 
-watch(campaign, (value) => {
-  if (!value) {
-    return
-  }
+function fillForm(value: Campaign) {
   name.value = value.name
   description.value = value.description || ''
-  budget.value = value.budgetCents != null ? String(value.budgetCents / 100) : ''
+  budget.value = campaignBudgetDollarsFromCents(value.budgetCents)
+}
+
+function toggleDetails() {
+  if (editingDetails.value && campaign.value) {
+    fillForm(campaign.value)
+    formError.value = ''
+    notice.value = ''
+  }
+  editingDetails.value = !editingDetails.value
+}
+
+watch(campaign, (value) => {
+  if (!value || editingDetails.value) {
+    return
+  }
+  fillForm(value)
 }, { immediate: true })
 
 function sourceLabel(sourceId: number) {
   return sources.value?.find(row => row.id === sourceId)?.name || `Source #${sourceId}`
+}
+
+function trackingOutcome(linkId: number) {
+  return trackingOutcomes.value.find(row => row.id === linkId)
 }
 
 async function save() {
@@ -68,16 +106,16 @@ async function save() {
   notice.value = ''
   saving.value = true
   try {
-    const dollars = budget.value.trim()
     await $fetch(`/api/campaigns/${id.value}`, {
       method: 'PATCH',
-      body: {
+      body: campaignSaveBody({
         name: name.value,
         description: description.value,
-        budgetCents: dollars ? Math.round(Number(dollars) * 100) : null,
-      },
+        budget: budget.value,
+      }),
     })
     await refresh()
+    await refreshOutcomes()
     notice.value = 'Saved.'
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
@@ -134,6 +172,7 @@ async function addLink() {
     })
     linkLabel.value = ''
     await refreshLinks()
+    await refreshOutcomes()
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
     formError.value = err.data?.message || 'Could not create tracking link.'
@@ -155,10 +194,26 @@ async function copyLink(token: string) {
   await navigator.clipboard.writeText(`${origin.value}/t/${token}`)
   notice.value = 'Copied tracking URL.'
 }
+
+function dateLabel(value: string | Date | null) {
+  if (!value) {
+    return 'Not set'
+  }
+  return new Date(value).toLocaleDateString()
+}
 </script>
 
 <template>
-  <AppRecordWorkspace :loading="pending && !campaign">
+  <AppRecordWorkspace
+    class="campaign-record [overflow-wrap:anywhere]"
+    :loading="pending && !campaign"
+  >
+    <template #toolbar>
+      <NuxtLink
+        to="/campaigns"
+        class="btn btn-subtle"
+      >Back to campaigns</NuxtLink>
+    </template>
     <template #header>
       <p class="record-kind">
         Campaign
@@ -168,6 +223,9 @@ async function copyLink(token: string) {
       </h1>
       <p class="record-meta">
         {{ campaign ? campaignStatusLabel(campaign.status) : '' }}
+        <span v-if="campaign">
+          · {{ campaignBudgetLabel(campaign.budgetCents) }}
+        </span>
       </p>
     </template>
     <AppAlert v-if="error || formError">
@@ -179,8 +237,60 @@ async function copyLink(token: string) {
     >
       {{ notice }}
     </AppAlert>
-    <form
+    <AppPanel
       v-if="campaign"
+      title="Campaign overview"
+    >
+      <div class="mb-3 flex flex-wrap items-center gap-2">
+        <AppBadge :tone="campaignStatusTone(campaign.status)">
+          {{ campaignStatusLabel(campaign.status) }}
+        </AppBadge>
+        <span class="text-sm text-muted">
+          {{ dateLabel(campaign.startsAt) }} – {{ dateLabel(campaign.endsAt) }}
+        </span>
+      </div>
+      <p class="whitespace-pre-wrap text-sm">
+        {{ campaign.description || 'No objective added.' }}
+      </p>
+    </AppPanel>
+    <AppPanel
+      v-if="campaign"
+      title="Attribution and outcomes"
+      description="Clicks, captured leads and wins sit next to the campaign controls."
+    >
+      <CampaignsOutcomes
+        :performance="performance ? { ...performance, budgetCents: campaign.budgetCents } : { id: campaign.id, name: campaign.name, clicks: 0, leads: 0, clickToLead: null, opportunities: 0, wonCount: 0, wonOneTimeCents: 0, wonMrrCents: 0, budgetCents: campaign.budgetCents }"
+        :pending="outcomesPending"
+        :error="Boolean(outcomesError)"
+      />
+    </AppPanel>
+    <div
+      v-if="campaign"
+      class="campaign-controls"
+    >
+      <AppButton
+        type="button"
+        variant="secondary"
+        :aria-expanded="editingDetails"
+        aria-controls="campaign-edit"
+        @click="toggleDetails"
+      >
+        {{ editingDetails ? 'Hide details' : 'Edit details' }}
+      </AppButton>
+      <AppButton
+        v-for="status in CAMPAIGN_STATUSES"
+        :key="status"
+        type="button"
+        variant="secondary"
+        :disabled="campaign.status === status || saving"
+        @click="setStatus(status)"
+      >
+        {{ campaignStatusLabel(status) }}
+      </AppButton>
+    </div>
+    <form
+      v-if="campaign && editingDetails"
+      id="campaign-edit"
       class="form-measure space-y-4"
       @submit.prevent="save"
     >
@@ -192,6 +302,7 @@ async function copyLink(token: string) {
           v-model="name"
           class="control"
           required
+          maxlength="200"
         >
       </AppField>
       <AppField label="Objective / description">
@@ -211,24 +322,12 @@ async function copyLink(token: string) {
           inputmode="decimal"
         >
       </AppField>
-      <div class="flex flex-wrap gap-2">
-        <AppButton
-          type="submit"
-          :loading="saving"
-        >
-          Save
-        </AppButton>
-        <AppButton
-          v-for="status in CAMPAIGN_STATUSES"
-          :key="status"
-          type="button"
-          variant="secondary"
-          :disabled="campaign.status === status || saving"
-          @click="setStatus(status)"
-        >
-          {{ campaignStatusLabel(status) }}
-        </AppButton>
-      </div>
+      <AppButton
+        type="submit"
+        :loading="saving"
+      >
+        Save
+      </AppButton>
     </form>
     <template #tabs>
       <div
@@ -279,7 +378,30 @@ async function copyLink(token: string) {
               Create tracking link
             </AppButton>
           </form>
-          <ul class="space-y-3 text-sm">
+          <AppAlert v-if="linksError">
+            Could not load tracking links.
+            <button
+              type="button"
+              class="underline"
+              @click="refreshLinks()"
+            >
+              Retry
+            </button>
+          </AppAlert>
+          <SalesLoading
+            v-else-if="linksPending"
+            label="Loading tracking links"
+          />
+          <p
+            v-else-if="!links?.length"
+            class="text-sm text-muted"
+          >
+            No tracking links yet.
+          </p>
+          <ul
+            v-else
+            class="space-y-3 text-sm"
+          >
             <li
               v-for="link in links"
               :key="link.id"
@@ -289,7 +411,7 @@ async function copyLink(token: string) {
                 {{ link.label }}
               </p>
               <p class="text-muted">
-                {{ sourceLabel(link.sourceId) }} · {{ link.clickCount }} clicks · {{ link.active ? 'Active' : 'Inactive' }}
+                {{ sourceLabel(link.sourceId) }} · {{ link.clickCount }} clicks · {{ trackingOutcome(link.id)?.leads ?? 0 }} leads · {{ campaignClickToLeadLabel(trackingOutcome(link.id)?.clickToLead ?? null) }} · {{ link.active ? 'Active' : 'Inactive' }}
               </p>
               <p class="mt-1 break-all text-xs">
                 {{ origin }}/t/{{ link.token }}
@@ -331,7 +453,24 @@ async function copyLink(token: string) {
               </AppButton>
             </div>
           </form>
-          <ul class="space-y-2 text-sm">
+          <AppAlert v-if="sourcesError">
+            Could not load sources.
+            <button
+              type="button"
+              class="underline"
+              @click="refreshSources()"
+            >
+              Retry
+            </button>
+          </AppAlert>
+          <SalesLoading
+            v-else-if="sourcesPending"
+            label="Loading sources"
+          />
+          <ul
+            v-else
+            class="space-y-2 text-sm"
+          >
             <li
               v-for="source in sources"
               :key="source.id"
@@ -354,3 +493,17 @@ async function copyLink(token: string) {
     </template>
   </AppRecordWorkspace>
 </template>
+
+<style scoped>
+.campaign-record :deep(.record-identity-name),
+.campaign-record :deep(.record-meta) {
+  overflow-wrap: anywhere;
+}
+
+.campaign-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+</style>

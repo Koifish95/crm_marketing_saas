@@ -9,6 +9,7 @@ import { OPPORTUNITY_STAGES } from '../../shared/utils/pipeline'
 const querySchema = z.object({
   search: z.string().trim().max(200).optional(),
   accountId: z.coerce.number().int().positive().optional(),
+  primaryContactId: z.coerce.number().int().positive().optional(),
   stage: z.enum(OPPORTUNITY_STAGES).optional(),
   ownerUserId: z.coerce.number().int().positive().optional(),
   mine: z.enum(['true', 'false']).optional(),
