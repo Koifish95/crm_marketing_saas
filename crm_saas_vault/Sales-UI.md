@@ -168,7 +168,7 @@ Layout: `internal` is the core staff shell; `auth` and `default` are Sales layou
 | `/settings` | `settings/index.vue` | internal | auth, admin | ADMIN | Links to registered settings sections | Record list |
 | `/settings/access` | `settings/access.vue` | internal | auth, admin | ADMIN | Read-only list of Sales Access Rights | Record list |
 
-All staff pages share these states: loading (`pending`), API error (`AppAlert`), and, on lists, empty (`AppEmpty`).
+For asynchronous staff views, check loading (`pending`), API errors (`AppAlert`) and empty lists (`AppEmpty`) where applicable. The settings index and access pages render registry entries synchronously and do not implement these states.
 
 ---
 
@@ -203,6 +203,8 @@ For documentation-only work with no visual change or reference inputs, report `{
 ---
 
 ## Coverage check
+
+Work order validation on `396f6a0e849a2390d5f2d32f5bab82273ac8d8df` passed. PyYAML 6.0.3 `yaml.safe_load` parsed both `project-state.yaml` and the YAML front matter of `wip/WO-2026-12-17-sales-ui.md`. The state’s `authorization.active_work_order` and the order’s `id` both matched `WO-2026-12-17-sales-ui`. Repeat these checks if either file changes before merge.
 
 Verified at `8e9b8af`:
 
