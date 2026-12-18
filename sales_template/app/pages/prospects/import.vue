@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { PROSPECT_CATEGORIES } from '#shared/utils/prospect-categories'
 import { parseProspectImport } from '#shared/utils/prospect-import'
+import {
+  PROSPECT_IMPORT_FILE_TOO_LARGE,
+  prospectImportFileIsTooLarge,
+  prospectImportListDisabled,
+} from '~/utils/prospects-review'
 
 definePageMeta({
   layout: 'internal',
@@ -40,18 +45,22 @@ const one = reactive({
 })
 const pasted = ref('')
 const fileNote = ref('')
+const fileTooLarge = ref(false)
 const parsePreview = computed(() => pasted.value.trim() ? parseProspectImport(pasted.value) : null)
+const importDisabled = computed(() => prospectImportListDisabled(pasted.value))
 
 // A .csv or .txt file fills the box, so the list can be checked before it is imported.
 async function loadFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   fileNote.value = ''
+  fileTooLarge.value = false
   if (!file) {
     return
   }
-  if (file.size > 500_000) {
-    fileNote.value = 'That file is over 500 KB. Split it into smaller lists.'
+  if (prospectImportFileIsTooLarge(file.size)) {
+    fileTooLarge.value = true
+    fileNote.value = PROSPECT_IMPORT_FILE_TOO_LARGE
     input.value = ''
     return
   }
@@ -84,6 +93,9 @@ async function pollRun(id: number) {
 }
 
 async function send(kind: 'one' | 'list') {
+  if (kind === 'list' && importDisabled.value) {
+    return
+  }
   formError.value = ''
   warnings.value = []
   sending.value = kind
@@ -287,14 +299,14 @@ onBeforeUnmount(stopPolling)
           >
         </AppField>
         <p
-          v-if="fileNote"
+          v-if="fileNote && !fileTooLarge"
           class="text-sm text-muted [overflow-wrap:anywhere]"
           role="status"
         >
           {{ fileNote }}
         </p>
         <AppAlert
-          v-if="fileNote.startsWith('That file is over')"
+          v-if="fileTooLarge"
           class="mt-0"
         >
           {{ fileNote }}
@@ -335,7 +347,7 @@ onBeforeUnmount(stopPolling)
           <AppButton
             type="submit"
             :loading="sending === 'list'"
-            :disabled="Boolean(parsePreview && !parsePreview.rows.length)"
+            :disabled="importDisabled"
           >
             Import list
           </AppButton>
