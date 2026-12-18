@@ -19,9 +19,11 @@ import {
   formDiffers,
   opportunityCloseRequest,
   opportunityNextAction,
+  opportunityOwnerOptions,
   opportunityStatusLine,
-  opportunityWorkspaceSectionFromHash,
+  opportunityWorkspaceTargetFromHash,
   openActivitiesByDue,
+  ownerPatchValue,
   shouldSyncForm,
   type OpportunityWorkspaceSection,
 } from '~/utils/opportunity-workspace'
@@ -129,7 +131,7 @@ const { data: contacts } = await useFetch<Contact[]>('/api/contacts', {
 const { data: activities, error: activitiesError, refresh: refreshActivities } = await useFetch<Activity[]>('/api/activities', {
   query: computed(() => ({ opportunityId: String(id.value) })),
 })
-const { data: proposalBundle, refresh: refreshProposal } = await useFetch<ProposalBundle | null>(() => `/api/opportunities/${id.value}/proposal`)
+const { data: proposalBundle, error: proposalError, pending: proposalPending, refresh: refreshProposal } = await useFetch<ProposalBundle | null>(() => `/api/opportunities/${id.value}/proposal`)
 const { data: handoff, refresh: refreshHandoff } = await useFetch<ServeHandoff>(() => `/api/opportunities/${id.value}/handoff`)
 
 useHead({
@@ -159,6 +161,8 @@ const notice = ref('')
 const editingDetails = ref(false)
 const showLost = ref(false)
 const formError = ref('')
+// Set only by a details/stage save. Lost reason and notes are never force-synced
+// by that save: the PATCH does not send them, so typed Lost input must survive.
 let forceDetailsSync = false
 
 function detailsFrom(value: Opportunity) {
@@ -206,7 +210,7 @@ watch(opportunity, (value, previous) => {
     sourceDetail.value = form.sourceDetail
   }
   const lossDirtyBefore = previous ? formDiffers(lossFrom(previous), { lossReason: lossReason.value, lossNotes: lossNotes.value }) : false
-  if (shouldSyncForm({ previousId: previous?.id, nextId: value.id, dirty: lossDirtyBefore, force: forceDetailsSync })) {
+  if (shouldSyncForm({ previousId: previous?.id, nextId: value.id, dirty: lossDirtyBefore })) {
     lossReason.value = lossFrom(value).lossReason
     lossNotes.value = lossFrom(value).lossNotes
   }
@@ -230,6 +234,8 @@ watch(id, () => {
 const terminal = computed(() => opportunity.value ? isTerminalOpportunityStage(opportunity.value.stage) : false)
 const opportunityHeaderStatus = computed(() => opportunityStatusLine(opportunity.value?.stage))
 const openActivities = computed(() => openActivitiesByDue(activities.value))
+/** Open task count, or null when activities failed to load (unknown, not zero). */
+const openCount = computed(() => activitiesError.value ? null : openActivities.value.length)
 const doneActivities = computed(() => (activities.value || []).filter(row => row.status !== 'open'))
 const nowMs = ref(utcNowMs())
 const nextAction = computed(() => opportunity.value
@@ -237,16 +243,21 @@ const nextAction = computed(() => opportunity.value
       stage: opportunity.value.stage,
       lossReason: opportunity.value.lossReason,
       activities: activities.value,
+      activitiesFailed: Boolean(activitiesError.value),
       nowMs: nowMs.value,
     })
   : null)
-const closeRequest = computed(() => opportunityCloseRequest(confirmClose.value ?? 'won', openActivities.value.length))
+const closeRequest = computed(() => opportunityCloseRequest(confirmClose.value ?? 'won', openCount.value))
 
 const sectionMeta = computed<Record<OpportunityWorkspaceSection, string>>(() => ({
   summary: '',
   lines: String(lines.value?.length ?? 0),
-  proposal: proposalBundle.value ? proposalStatusDisplay(proposalBundle.value.current.status, proposalBundle.value.current.sentAt) : 'None',
-  activities: openActivities.value.length ? `${openActivities.value.length} open` : '',
+  proposal: proposalError.value
+    ? 'Unavailable'
+    : proposalBundle.value
+      ? proposalStatusDisplay(proposalBundle.value.current.status, proposalBundle.value.current.sentAt)
+      : proposalBundle.value === null ? 'None' : '',
+  activities: activitiesError.value ? 'Unavailable' : openActivities.value.length ? `${openActivities.value.length} open` : '',
   history: '',
 }))
 
@@ -255,7 +266,8 @@ function companyName() {
 }
 
 const primaryContact = computed(() => contacts.value?.find(row => row.id === opportunity.value?.primaryContactId) ?? null)
-const ownerName = computed(() => assignees.value?.find(row => row.id === opportunity.value?.ownerUserId)?.displayName ?? null)
+const ownerOptions = computed(() => opportunityOwnerOptions(assignees.value, opportunity.value?.ownerUserId))
+const ownerName = computed(() => ownerOptions.value.find(row => row.id === opportunity.value?.ownerUserId)?.label ?? null)
 
 function contactLabel(contact: Contact) {
   return `${contact.firstName} ${contact.lastName}`.trim() || 'Unnamed contact'
@@ -269,10 +281,10 @@ function focusSection(section: string) {
 
 onMounted(() => {
   nowMs.value = utcNowMs()
-  const section = opportunityWorkspaceSectionFromHash(route.hash)
-  if (section) {
-    document.getElementById(section)?.scrollIntoView()
-    focusSection(section)
+  const target = opportunityWorkspaceTargetFromHash(route.hash)
+  if (target) {
+    document.getElementById(target)?.scrollIntoView()
+    focusSection(target)
   }
 })
 
@@ -288,7 +300,7 @@ async function save(nextStage?: 'working' | 'proposal_quote' | 'decision') {
         notes: notes.value,
         stage: nextStage,
         primaryContactId: primaryContactId.value ? Number(primaryContactId.value) : null,
-        ownerUserId: ownerUserId.value ? Number(ownerUserId.value) : undefined,
+        ownerUserId: ownerPatchValue(opportunity.value?.ownerUserId, ownerUserId.value),
         sourceId: sourceId.value ? Number(sourceId.value) : null,
         campaignId: campaignId.value ? Number(campaignId.value) : null,
         sourceDetail: sourceDetail.value || null,
@@ -313,7 +325,7 @@ async function askClose(kind: 'won' | 'lost') {
 }
 
 async function requestWon() {
-  if (opportunityCloseRequest('won', openActivities.value.length).confirm) {
+  if (opportunityCloseRequest('won', openCount.value).confirm) {
     await askClose('won')
     return
   }
@@ -321,7 +333,7 @@ async function requestWon() {
 }
 
 async function requestLost() {
-  if (opportunityCloseRequest('lost', openActivities.value.length).confirm) {
+  if (opportunityCloseRequest('lost', openCount.value).confirm) {
     await askClose('lost')
     return
   }
@@ -573,6 +585,21 @@ function when(value: string | Date | null) {
               @click="startNextAction"
             >Add next action</a>
           </template>
+          <template v-else-if="nextAction.kind === 'unavailable'">
+            <p class="mt-1 font-semibold text-ink">
+              Next action unavailable
+            </p>
+            <p class="mt-0.5 text-sm text-muted">
+              Activities could not be loaded.
+            </p>
+            <AppButton
+              variant="secondary"
+              class="mt-3"
+              @click="refreshActivities()"
+            >
+              Try again
+            </AppButton>
+          </template>
           <template v-else-if="nextAction.kind === 'won'">
             <p class="mt-1 font-semibold text-ink">
               Serve the customer
@@ -583,6 +610,7 @@ function when(value: string | Date | null) {
             <a
               href="#handoff"
               class="btn btn-secondary mt-3"
+              @click="focusSection('handoff')"
             >Open handoff</a>
           </template>
           <template v-else>
@@ -595,6 +623,7 @@ function when(value: string | Date | null) {
             <a
               href="#outcome"
               class="btn btn-secondary mt-3"
+              @click="focusSection('outcome')"
             >Go to Reopen</a>
           </template>
         </section>
@@ -811,6 +840,7 @@ function when(value: string | Date | null) {
           v-if="opportunity.stage === 'won' && handoff"
           id="handoff"
           class="opp-handoff"
+          tabindex="-1"
         >
           <h3 class="font-display text-base font-semibold text-ink">
             The sale is complete. Now serve the customer.
@@ -1065,11 +1095,11 @@ function when(value: string | Date | null) {
                   class="control"
                 >
                   <option
-                    v-for="person in assignees"
+                    v-for="person in ownerOptions"
                     :key="person.id"
                     :value="String(person.id)"
                   >
-                    {{ person.displayName }}
+                    {{ person.label }}
                   </option>
                 </select>
               </AppField>
@@ -1099,6 +1129,7 @@ function when(value: string | Date | null) {
           tabindex="-1"
         >
           <OpportunitiesWorkspaceLines
+            :key="`lines-${opportunity.id}`"
             :opportunity-id="opportunity.id"
             :lines="lines"
             :offers="offers"
@@ -1116,8 +1147,11 @@ function when(value: string | Date | null) {
           tabindex="-1"
         >
           <OpportunitiesWorkspaceProposal
+            :key="`proposal-${opportunity.id}`"
             :opportunity-id="opportunity.id"
             :bundle="proposalBundle"
+            :error="Boolean(proposalError)"
+            :pending="proposalPending && proposalBundle === undefined"
             :contacts="contacts"
             :refresh="refreshProposal"
             @notice="showNotice"

@@ -12,6 +12,7 @@ import {
   proposalStatusDisplay,
   resolveSelectedProposalRevision,
 } from '#shared/utils/proposals'
+import { localDateKey } from '#shared/utils/queue'
 
 /**
  * Pure helpers for the opportunity record (`/opportunities/[id]`). The page and
@@ -33,6 +34,23 @@ export type OpportunityWorkspaceSection = (typeof OPPORTUNITY_WORKSPACE_SECTIONS
 export function opportunityWorkspaceSectionFromHash(hash: string | null | undefined): OpportunityWorkspaceSection | null {
   const key = (hash ?? '').replace(/^#/, '')
   return OPPORTUNITY_WORKSPACE_SECTIONS.find(row => row.id === key)?.id ?? null
+}
+
+/** Anchors outside the section nav that deep links may also target. */
+export const OPPORTUNITY_WORKSPACE_EXTRA_TARGETS = ['outcome', 'handoff'] as const
+
+export type OpportunityWorkspaceTarget = OpportunityWorkspaceSection | (typeof OPPORTUNITY_WORKSPACE_EXTRA_TARGETS)[number]
+
+/** Any supported load hash: a section, `#outcome` (stage and close) or `#handoff` (won checklist). */
+export function opportunityWorkspaceTargetFromHash(hash: string | null | undefined): OpportunityWorkspaceTarget | null {
+  const section = opportunityWorkspaceSectionFromHash(hash)
+  if (section) {
+    return section
+  }
+  const key = (hash ?? '').replace(/^#/, '')
+  return (OPPORTUNITY_WORKSPACE_EXTRA_TARGETS as readonly string[]).includes(key)
+    ? key as OpportunityWorkspaceTarget
+    : null
 }
 
 export type WorkspaceActivity = {
@@ -62,7 +80,11 @@ export function openActivitiesByDue<T extends WorkspaceActivity>(activities: T[]
 
 export type NextActionFlag = 'Overdue' | 'Due today' | null
 
-/** Overdue / due-today flag in the given time zone (Sales works in America/Denver). */
+/**
+ * Overdue / due-today flag by calendar day in the given time zone (Sales works
+ * in America/Denver), matching the daily queue buckets: a task due earlier
+ * today is Due today, not Overdue.
+ */
 export function nextActionFlag(
   dueAt: WorkspaceActivity['dueAt'],
   nowMs: number,
@@ -72,16 +94,18 @@ export function nextActionFlag(
   if (!Number.isFinite(ms)) {
     return null
   }
-  if (ms < nowMs) {
+  const dueKey = localDateKey(ms, timeZone)
+  const todayKey = localDateKey(nowMs, timeZone)
+  if (dueKey < todayKey) {
     return 'Overdue'
   }
-  const day = (value: number) => new Date(value).toLocaleDateString('en-CA', { timeZone })
-  return day(ms) === day(nowMs) ? 'Due today' : null
+  return dueKey === todayKey ? 'Due today' : null
 }
 
 export type OpportunityNextAction<T extends WorkspaceActivity = WorkspaceActivity>
   = | { kind: 'task', activity: T, flag: NextActionFlag, moreOpen: number }
     | { kind: 'none' }
+    | { kind: 'unavailable' }
     | { kind: 'won' }
     | { kind: 'lost', reason: string | null }
 
@@ -93,6 +117,8 @@ export function opportunityNextAction<T extends WorkspaceActivity>(input: {
   stage: string
   lossReason?: string | null
   activities: T[] | null | undefined
+  /** Activities failed to load: the next action is unknown, not missing. */
+  activitiesFailed?: boolean
   nowMs: number
 }): OpportunityNextAction<T> {
   if (input.stage === 'won') {
@@ -100,6 +126,9 @@ export function opportunityNextAction<T extends WorkspaceActivity>(input: {
   }
   if (input.stage === 'lost') {
     return { kind: 'lost', reason: input.lossReason ? lossReasonLabel(input.lossReason) : null }
+  }
+  if (input.activitiesFailed) {
+    return { kind: 'unavailable' }
   }
   const open = openActivitiesByDue(input.activities)
   const first = open[0]
@@ -120,8 +149,18 @@ export function opportunityStatusLine(stage: string | null | undefined) {
 /**
  * Won and Lost ask first only when open tasks remain, so the person can choose
  * whether to cancel them. With no open tasks the call goes straight through.
+ * `null` means activities could not be loaded: ask anyway, because open tasks
+ * may still exist.
  */
-export function opportunityCloseRequest(kind: 'won' | 'lost', openCount: number) {
+export function opportunityCloseRequest(kind: 'won' | 'lost', openCount: number | null) {
+  const confirmLabel = kind === 'won' ? 'Confirm Won' : 'Confirm Lost'
+  if (openCount == null) {
+    return {
+      confirm: true as const,
+      message: 'Activities could not be loaded, so open activities may remain. Cancel any open ones so they leave the daily queue? Completed history is kept. Reopen will not restore cancelled tasks.',
+      confirmLabel,
+    }
+  }
   if (openCount <= 0) {
     return { confirm: false as const, message: '' }
   }
@@ -129,7 +168,7 @@ export function opportunityCloseRequest(kind: 'won' | 'lost', openCount: number)
   return {
     confirm: true as const,
     message: `${openCount} ${remain}. Cancel them so they leave the daily queue? Completed history is kept. Reopen will not restore cancelled tasks.`,
-    confirmLabel: kind === 'won' ? 'Confirm Won' : 'Confirm Lost',
+    confirmLabel,
   }
 }
 
@@ -266,6 +305,52 @@ export function proposalStateTone(state: ProposalWorkspaceState): 'brand' | 'suc
 /** True when any field differs. Used to keep unsaved input when data refreshes. */
 export function formDiffers(saved: Record<string, string>, current: Record<string, string>) {
   return Object.keys({ ...saved, ...current }).some(key => (saved[key] ?? '') !== (current[key] ?? ''))
+}
+
+/**
+ * The revision the draft form edits: the chain's Draft, if any. Only a Draft is
+ * editable, so selecting an issued revision never touches the draft fields.
+ */
+export function proposalDraftRevision<R extends ProposalRevisionLike>(bundle: ProposalBundleLike<R> | null | undefined): R | null {
+  if (!bundle) {
+    return null
+  }
+  if (bundle.current.status === 'draft') {
+    return bundle.current
+  }
+  return bundle.revisions.find(row => row.status === 'draft') ?? null
+}
+
+/**
+ * Issue is allowed only for a saved draft: never while the form holds unsaved
+ * text (the server snapshots the saved revision, not the form).
+ */
+export function proposalCanIssueNow(input: { canIssue: boolean, draftDirty: boolean, saving: boolean }) {
+  return input.canIssue && !input.draftDirty && !input.saving
+}
+
+/** Owner choices: active assignees, plus the current owner when inactive so the select never drops them. */
+export function opportunityOwnerOptions(
+  assignees: Array<{ id: number, displayName: string }> | null | undefined,
+  currentOwnerId: number | null | undefined,
+) {
+  const rows = (assignees ?? []).map(row => ({ id: row.id, label: row.displayName }))
+  if (currentOwnerId != null && !rows.some(row => row.id === currentOwnerId)) {
+    rows.unshift({ id: currentOwnerId, label: 'Current owner (inactive)' })
+  }
+  return rows
+}
+
+/**
+ * PATCH value for the owner: only a changed owner is sent, so saving other
+ * details never re-validates (and fails on) a deactivated current owner.
+ */
+export function ownerPatchValue(savedOwnerId: number | null | undefined, formValue: string): number | undefined {
+  if (!formValue) {
+    return undefined
+  }
+  const next = Number(formValue)
+  return next === (savedOwnerId ?? null) ? undefined : next
 }
 
 /**

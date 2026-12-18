@@ -9,7 +9,12 @@ import {
   opportunityCloseRequest,
   opportunityNextAction,
   opportunityStatusLine,
+  opportunityOwnerOptions,
   opportunityWorkspaceSectionFromHash,
+  opportunityWorkspaceTargetFromHash,
+  ownerPatchValue,
+  proposalCanIssueNow,
+  proposalDraftRevision,
   proposalStateTone,
   proposalWorkspaceView,
   shouldSyncForm,
@@ -72,7 +77,18 @@ describe('opportunity workspace: sections and deep links', () => {
       expect(template).toContain(`id="${section.id}"`)
     }
     expect(template).toContain(':href="`#${section.id}`"')
-    expect(page).toContain('opportunityWorkspaceSectionFromHash(route.hash)')
+    expect(page).toContain('opportunityWorkspaceTargetFromHash(route.hash)')
+  })
+
+  it('also lands #outcome and #handoff on load, and both can take focus', () => {
+    expect(opportunityWorkspaceTargetFromHash('#outcome')).toBe('outcome')
+    expect(opportunityWorkspaceTargetFromHash('#handoff')).toBe('handoff')
+    expect(opportunityWorkspaceTargetFromHash('#proposal')).toBe('proposal')
+    expect(opportunityWorkspaceTargetFromHash('#nope')).toBeNull()
+    expect(template).toMatch(/id="outcome"[\s\S]{0,120}tabindex="-1"/)
+    expect(template).toMatch(/id="handoff"\s+class="opp-handoff"\s+tabindex="-1"/)
+    expect(template).toContain('@click="focusSection(\'handoff\')"')
+    expect(template).toContain('@click="focusSection(\'outcome\')"')
   })
 
   it('shows identity, stage, value and next action before the sections', () => {
@@ -106,7 +122,8 @@ describe('opportunity workspace: next action', () => {
   })
 
   it('flags overdue and due-today tasks in Denver time', () => {
-    expect(nextActionFlag(NOW - 1, NOW)).toBe('Overdue')
+    expect(nextActionFlag(NOW - 1, NOW)).toBe('Due today')
+    expect(nextActionFlag(NOW - 24 * HOUR, NOW)).toBe('Overdue')
     expect(nextActionFlag(NOW + 4 * HOUR, NOW)).toBe('Due today')
     expect(nextActionFlag(NOW + 24 * HOUR, NOW)).toBeNull()
     expect(nextActionFlag(null, NOW)).toBeNull()
@@ -134,6 +151,45 @@ describe('opportunity workspace: next action', () => {
     expect(template).toContain('toggleComplete(nextAction.activity, \'next\')')
     expect(template).toMatch(/completeActivity\(nextAction\.activity, payload\)/)
     expect(page).toContain('nextActivity: payload.next')
+  })
+})
+
+describe('opportunity workspace: next action buckets and load errors', () => {
+  it('uses Denver calendar days like the daily queue: earlier today is Due today', () => {
+    // 2026-12-18 15:00 UTC (08:00 Denver) at 18:00 UTC is due today, not overdue.
+    expect(nextActionFlag(Date.UTC(2026, 11, 18, 15, 0), Date.UTC(2026, 11, 18, 18, 0))).toBe('Due today')
+    // 2026-12-18 06:00 UTC is 2026-12-17 23:00 in Denver: yesterday, so Overdue.
+    expect(nextActionFlag(Date.UTC(2026, 11, 18, 6, 0), NOW)).toBe('Overdue')
+    // 2026-12-19 06:00 UTC is still 2026-12-18 in Denver.
+    expect(nextActionFlag(Date.UTC(2026, 11, 19, 6, 0), NOW)).toBe('Due today')
+    expect(page).not.toMatch(/ms < nowMs/)
+  })
+
+  it('a failed activities load is unavailable, not "No next action"', () => {
+    expect(opportunityNextAction({ stage: 'working', activities: [], activitiesFailed: true, nowMs: NOW })).toEqual({ kind: 'unavailable' })
+    expect(opportunityNextAction({ stage: 'won', activities: [], activitiesFailed: true, nowMs: NOW })).toEqual({ kind: 'won' })
+    expect(page).toContain('activitiesFailed: Boolean(activitiesError.value)')
+    expect(template).toContain('Next action unavailable')
+  })
+
+  it('with activities unknown, Won and Lost still ask before closing', () => {
+    const unknown = opportunityCloseRequest('won', null)
+    expect(unknown.confirm).toBe(true)
+    expect(unknown.message).toContain('could not be loaded')
+    expect(page).toContain('const openCount = computed(() => activitiesError.value ? null : openActivities.value.length)')
+  })
+})
+
+describe('opportunity workspace: owner', () => {
+  it('keeps an inactive current owner selectable and does not resend an unchanged owner', () => {
+    const options = opportunityOwnerOptions([{ id: 2, displayName: 'Synthetic Rep' }], 9)
+    expect(options).toEqual([{ id: 9, label: 'Current owner (inactive)' }, { id: 2, label: 'Synthetic Rep' }])
+    expect(opportunityOwnerOptions([{ id: 2, displayName: 'Synthetic Rep' }], 2)).toHaveLength(1)
+    expect(ownerPatchValue(9, '9')).toBeUndefined()
+    expect(ownerPatchValue(9, '2')).toBe(2)
+    expect(ownerPatchValue(null, '')).toBeUndefined()
+    expect(page).toContain('ownerUserId: ownerPatchValue(opportunity.value?.ownerUserId, ownerUserId.value)')
+    expect(template).toContain('v-for="person in ownerOptions"')
   })
 })
 
@@ -168,8 +224,8 @@ describe('opportunity workspace: won / lost confirmation and open task cancellat
   })
 
   it('Mark Won / Mark Lost only open the confirm step when it applies, and move focus to it', () => {
-    expect(page).toMatch(/async function requestWon\(\) \{\s*if \(opportunityCloseRequest\('won', openActivities\.value\.length\)\.confirm\) \{\s*await askClose\('won'\)\s*return\s*\}\s*await markWon\(\)/)
-    expect(page).toMatch(/async function requestLost\(\) \{\s*if \(opportunityCloseRequest\('lost', openActivities\.value\.length\)\.confirm\) \{\s*await askClose\('lost'\)\s*return\s*\}\s*await markLost\(\)/)
+    expect(page).toMatch(/async function requestWon\(\) \{\s*if \(opportunityCloseRequest\('won', openCount\.value\)\.confirm\) \{\s*await askClose\('won'\)\s*return\s*\}\s*await markWon\(\)/)
+    expect(page).toMatch(/async function requestLost\(\) \{\s*if \(opportunityCloseRequest\('lost', openCount\.value\)\.confirm\) \{\s*await askClose\('lost'\)\s*return\s*\}\s*await markLost\(\)/)
     expect(page).toMatch(/async function askClose[\s\S]{0,120}confirmEl\.value\?\.focus\(\)/)
   })
 
@@ -223,10 +279,50 @@ describe('opportunity workspace: unsaved input', () => {
     expect(page).toMatch(/forceDetailsSync = true\s*await refresh\(\)/)
   })
 
+  it('a details or stage save never resets unsaved Lost reason and notes', () => {
+    const watcher = page.slice(page.indexOf('watch(opportunity, (value, previous)'), page.indexOf('const detailsDirty = computed'))
+    const lossSync = watcher.slice(watcher.indexOf('lossDirtyBefore'))
+    expect(lossSync).toContain('shouldSyncForm({ previousId: previous?.id, nextId: value.id, dirty: lossDirtyBefore })')
+    expect(lossSync).not.toContain('force: forceDetailsSync')
+  })
+
+  it('section components remount per opportunity, so line and proposal drafts never post to another record', () => {
+    expect(template).toContain(':key="`lines-${opportunity.id}`"')
+    expect(template).toContain(':key="`proposal-${opportunity.id}`"')
+  })
+
   it('the proposal draft keeps unsaved text when lines change, and Issue waits for Save', () => {
     expect(proposal).toMatch(/watch\(\(\) => props\.bundle, \(value, previous\)[\s\S]*shouldSyncForm\(/)
-    expect(proposal).toContain(':disabled="draftDirty"')
+    expect(proposal).toContain(':disabled="!canIssueNow"')
     expect(proposal).toContain('Save the draft before issuing it.')
+  })
+
+  it('Issue and Confirm Issue are refused while the draft has unsaved text', () => {
+    expect(proposalCanIssueNow({ canIssue: true, draftDirty: false, saving: false })).toBe(true)
+    expect(proposalCanIssueNow({ canIssue: true, draftDirty: true, saving: false })).toBe(false)
+    expect(proposalCanIssueNow({ canIssue: true, draftDirty: false, saving: true })).toBe(false)
+    expect(proposalCanIssueNow({ canIssue: false, draftDirty: false, saving: false })).toBe(false)
+    const issue = proposal.slice(proposal.indexOf('async function issueCurrentProposal'), proposal.indexOf('async function reviseProposal'))
+    expect(issue).toContain('!canIssueNow.value')
+    expect(proposal).toContain('v-if="confirmIssue && view.canIssue && !draftDirty"')
+    expect(proposal).toMatch(/watch\(draftDirty, \(dirty\) => \{\s*if \(dirty\) \{\s*confirmIssue\.value = false/)
+  })
+
+  it('the draft form belongs to the Draft revision; viewing another revision keeps its text', () => {
+    const draft = revision(2, 2, 'draft')
+    const issued = revision(1, 1, 'superseded')
+    expect(proposalDraftRevision(bundle([issued, draft], 2))?.id).toBe(2)
+    expect(proposalDraftRevision(bundle([revision(1, 1, 'issued')], 1))).toBeNull()
+    expect(proposalDraftRevision(null)).toBeNull()
+    const select = proposal.slice(proposal.indexOf('function selectProposalRevision'), proposal.indexOf('watch(() => props.bundle'))
+    expect(select).toContain('if (next.id === selectedRevisionId.value) {')
+    expect(select).toContain('if (next.status === \'draft\' && syncedRevisionId.value !== next.id) {')
+  })
+
+  it('a failed proposal load shows an error with retry, not "No proposal yet"', () => {
+    expect(page).toContain(':error="Boolean(proposalError)"')
+    expect(proposal).toMatch(/<AppAlert\s+v-if="error"[\s\S]{0,80}Could not load the proposal\./)
+    expect(proposal).toMatch(/v-else-if="!bundle"[\s\S]{0,80}No proposal yet\./)
   })
 })
 

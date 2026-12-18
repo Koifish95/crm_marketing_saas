@@ -50,7 +50,8 @@ describe('Proposal issue confirmation', () => {
     // The proposal section moved into its own component in UI-7 (issue #5).
     const src = read('app/components/opportunities/WorkspaceProposal.vue')
     expect(src).toMatch(/@click="openIssueConfirm"\s*>\s*Issue\s*</)
-    expect(src).toMatch(/async function openIssueConfirm\(\) \{\s*confirmIssue\.value = true/)
+    // Opening the confirm step is refused while the draft has unsaved text.
+    expect(src).toMatch(/async function openIssueConfirm\(\) \{\s*if \(!canIssueNow\.value\) \{\s*return\s*\}\s*confirmIssue\.value = true/)
     expect(src).not.toMatch(/@click="issueCurrentProposal"\s*>\s*Issue\s*</)
     expect(src).toMatch(/@click="issueCurrentProposal"\s*>\s*Confirm Issue/)
   })

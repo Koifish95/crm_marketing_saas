@@ -4,6 +4,8 @@ import { proposalStatusDisplay } from '#shared/utils/proposals'
 import { denverYmd, utcNowMs } from '#shared/utils/time'
 import {
   formDiffers,
+  proposalCanIssueNow,
+  proposalDraftRevision,
   proposalStateTone,
   proposalWorkspaceView,
   shouldSyncForm,
@@ -44,6 +46,10 @@ const props = defineProps<{
   bundle: ProposalBundle | null | undefined
   contacts: Contact[] | null | undefined
   refresh: () => Promise<unknown>
+  /** The proposal GET failed: never show that as "No proposal yet". */
+  error?: boolean
+  /** First load still running. */
+  pending?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -115,32 +121,59 @@ const draftDirty = computed(() => {
   return Boolean(saved && saved.status === 'draft' && formDiffers(formFrom(saved), currentForm()))
 })
 
+/**
+ * Switching revisions only changes what is shown. The draft form belongs to the
+ * chain's Draft revision, so viewing an issued revision (or re-clicking the
+ * current one) never discards unsaved draft text.
+ */
 function selectProposalRevision(revisionId: number) {
   const bundle = props.bundle
   if (!bundle) {
     return
   }
   const next = bundle.revisions.find(row => row.id === revisionId) ?? bundle.current
+  if (next.id === selectedRevisionId.value) {
+    return
+  }
   selectedRevisionId.value = next.id
   confirmIssue.value = false
-  applyRevisionToForm(next)
+  if (next.status === 'draft' && syncedRevisionId.value !== next.id) {
+    applyRevisionToForm(next)
+  }
 }
 
 watch(() => props.bundle, (value, previous) => {
   if (!value) {
-    selectedRevisionId.value = null
-    syncedRevisionId.value = null
+    if (value === null) {
+      selectedRevisionId.value = null
+      syncedRevisionId.value = null
+    }
     return
   }
   const next = value.revisions.find(row => row.id === selectedRevisionId.value) ?? value.current
   selectedRevisionId.value = next.id
+  const draft = proposalDraftRevision(value)
+  if (!draft) {
+    syncedRevisionId.value = null
+    forceSync = false
+    return
+  }
   const previousSaved = previous?.revisions.find(row => row.id === syncedRevisionId.value)
   const dirty = Boolean(previousSaved && previousSaved.status === 'draft' && formDiffers(formFrom(previousSaved), currentForm()))
-  if (shouldSyncForm({ previousId: syncedRevisionId.value, nextId: next.id, dirty, force: forceSync })) {
-    applyRevisionToForm(next)
+  if (shouldSyncForm({ previousId: syncedRevisionId.value, nextId: draft.id, dirty, force: forceSync })) {
+    applyRevisionToForm(draft)
   }
   forceSync = false
 }, { immediate: true })
+
+const canIssueNow = computed(() => proposalCanIssueNow({ canIssue: view.value.canIssue, draftDirty: draftDirty.value, saving: saving.value }))
+
+// Typing after the confirm step opened closes it: only a saved draft may be issued.
+watch(draftDirty, (dirty) => {
+  if (dirty) {
+    confirmIssue.value = false
+  }
+})
 
 async function runProposal(action: () => Promise<unknown>, success: string, selectCurrent = false) {
   saving.value = true
@@ -150,7 +183,9 @@ async function runProposal(action: () => Promise<unknown>, success: string, sele
     await props.refresh()
     if (selectCurrent && props.bundle) {
       selectedRevisionId.value = props.bundle.current.id
-      applyRevisionToForm(props.bundle.current)
+      if (props.bundle.current.status === 'draft') {
+        applyRevisionToForm(props.bundle.current)
+      }
     }
     emit('notice', success)
   } catch (caught: unknown) {
@@ -192,6 +227,9 @@ async function saveDraftProposal() {
 }
 
 async function openIssueConfirm() {
+  if (!canIssueNow.value) {
+    return
+  }
   confirmIssue.value = true
   await nextTick()
   confirmEl.value?.focus()
@@ -200,7 +238,10 @@ async function openIssueConfirm() {
 async function issueCurrentProposal() {
   confirmIssue.value = false
   const bundle = props.bundle
-  if (!bundle) {
+  if (!bundle || !canIssueNow.value) {
+    if (draftDirty.value) {
+      emit('error', 'Save the draft before issuing it.')
+    }
     return
   }
   await runProposal(
@@ -285,7 +326,7 @@ defineExpose({ draftDirty })
 <template>
   <AppPanel
     title="Proposal"
-    :description="bundle ? undefined : 'One Proposal chain per Opportunity. Create a Draft, then Issue to freeze a snapshot and PDF.'"
+    :description="bundle || error || pending ? undefined : 'One Proposal chain per Opportunity. Create a Draft, then Issue to freeze a snapshot and PDF.'"
   >
     <template
       v-if="bundle && selected"
@@ -295,8 +336,26 @@ defineExpose({ draftDirty })
         {{ view.status }}
       </AppBadge>
     </template>
+    <AppAlert
+      v-if="error"
+      tone="warning"
+    >
+      Could not load the proposal.
+      <button
+        type="button"
+        class="ml-1 font-medium underline"
+        @click="refresh()"
+      >
+        Try again
+      </button>
+    </AppAlert>
+    <SalesLoading
+      v-else-if="pending"
+      label="Loading proposal"
+      :rows="2"
+    />
     <div
-      v-if="!bundle"
+      v-else-if="!bundle"
       class="space-y-3"
     >
       <p class="text-sm text-muted">
@@ -457,7 +516,7 @@ defineExpose({ draftDirty })
           <AppButton
             v-if="view.canIssue"
             :loading="saving"
-            :disabled="draftDirty"
+            :disabled="!canIssueNow"
             @click="openIssueConfirm"
           >
             Issue
@@ -502,7 +561,7 @@ defineExpose({ draftDirty })
           Save the draft before issuing it.
         </p>
         <div
-          v-if="confirmIssue && view.canIssue"
+          v-if="confirmIssue && view.canIssue && !draftDirty"
           ref="confirmEl"
           class="opp-confirm"
           role="group"
@@ -515,6 +574,7 @@ defineExpose({ draftDirty })
           <div class="flex flex-wrap gap-2">
             <AppButton
               :loading="saving"
+              :disabled="!canIssueNow"
               @click="issueCurrentProposal"
             >
               Confirm Issue
