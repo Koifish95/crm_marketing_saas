@@ -3,17 +3,19 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
+// UI-7 moved the opportunities create form into a local child shown on demand.
+const formFile = (page: string) => page === 'opportunities/index' ? 'app/components/opportunities/CreateForm.vue' : `app/pages/${page}.vue`
 const forms = ['activities/index', 'companies/index', 'contacts/index', 'offers/index', 'opportunities/index', 'campaigns/index', 'prospects/index']
 
 describe('Sales UI cleanup 4/4: new-record forms', () => {
   it.each([...forms, 'users'])('%s uses a two-column grid, never three', (page) => {
-    const src = read(`app/pages/${page}.vue`)
+    const src = read(`app/pages/${page}.vue`) + read(formFile(page))
     expect(src).not.toContain('grid-cols-3')
     expect(src).not.toContain('col-span-3')
   })
 
   it.each(forms)('%s puts the submit button in a full-width form-actions row', (page) => {
-    const src = read(`app/pages/${page}.vue`)
+    const src = read(formFile(page))
     expect(src).toContain('sm:grid-cols-2')
     expect(src).toMatch(/sm:col-span-2 form-actions/)
   })
