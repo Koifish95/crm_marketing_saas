@@ -75,6 +75,32 @@ const canPromote = computed(() => {
   return status === 'new' || status === 'review' || status === 'skipped'
 })
 
+function outreachLabel(value: string) {
+  const labels: Record<string, string> = {
+    none: 'Not in outreach',
+    awaiting_approval: 'Awaiting your OK',
+    ready: 'Ready',
+    queued: 'Queued',
+    active: 'Sending',
+    needs_you: 'Needs you',
+    bounced: 'Bounced',
+    stopped: 'Stopped',
+    paused: 'Paused',
+    rejected: 'Set aside',
+  }
+  if (labels[value]) {
+    return labels[value]
+  }
+  const text = value.replaceAll('_', ' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+async function beginApprove() {
+  confirmingApprove.value = true
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-testid="prospect-approve-confirm"]')?.focus()
+}
+
 async function act(path: string, success: string) {
   notice.value = ''
   formError.value = ''
@@ -111,12 +137,13 @@ function formatWhen(value: string | Date) {
       <p class="record-kind">
         Prospect
       </p>
-      <h1 class="record-identity-name">
+      <h1 class="record-identity-name [overflow-wrap:anywhere]">
         {{ prospect?.name || 'Prospect' }}
       </h1>
-      <p class="record-meta">
+      <p class="record-meta [overflow-wrap:anywhere]">
         <template v-if="prospect">
           {{ prospectStatusLabel(prospect.status) }}
+          · {{ outreachLabel(prospect.outreachStatus) }}
           · {{ prospect.readiness }}
           · {{ prospectPriorityLabel(prospect.priority) }}
           · {{ prospectLaneLabel(prospect.lane) }}
@@ -126,15 +153,108 @@ function formatWhen(value: string | Date) {
         </template>
       </p>
     </template>
+    <p class="mb-4">
+      <NuxtLink
+        class="text-sm font-medium underline"
+        to="/prospects"
+      >
+        Back to prospects
+      </NuxtLink>
+    </p>
+    <SalesLoading
+      v-if="pending && !prospect"
+      label="Loading prospect"
+    />
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load this prospect.' }}
     </AppAlert>
+    <AppButton
+      v-if="error && !formError"
+      class="mb-4"
+      type="button"
+      variant="secondary"
+      @click="refresh()"
+    >
+      Try again
+    </AppButton>
     <AppAlert
       v-if="notice"
       tone="success"
     >
       {{ notice }}
     </AppAlert>
+    <AppPanel
+      v-if="prospect"
+      class="mb-6"
+      title="Review"
+    >
+      <p class="text-sm text-muted">
+        Review status is {{ prospectStatusLabel(prospect.status) }}. Outreach status is {{ outreachLabel(prospect.outreachStatus) }}.
+        Nothing sends until you approve, and Skip or Do not contact keep this business out of the sequence.
+      </p>
+      <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+        <div class="min-w-0">
+          <dt class="text-muted">
+            Email
+          </dt>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.email || '—' }}
+          </dd>
+        </div>
+        <div class="min-w-0">
+          <dt class="text-muted">
+            Email found on
+          </dt>
+          <dd class="[overflow-wrap:anywhere]">
+            <a
+              v-if="prospect.emailSourceUrl"
+              :href="prospect.emailSourceUrl"
+              rel="noopener"
+              target="_blank"
+            >
+              {{ prospect.emailSourceUrl }}
+            </a>
+            <template v-else>
+              —
+            </template>
+          </dd>
+        </div>
+        <div class="min-w-0">
+          <dt class="text-muted">
+            Website
+          </dt>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.website || '—' }}
+          </dd>
+        </div>
+        <div class="min-w-0">
+          <dt class="text-muted">
+            Phone
+          </dt>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.phone || '—' }}
+          </dd>
+        </div>
+      </dl>
+      <div
+        v-if="prospect.firstEmail"
+        class="mt-4 rounded-sm bg-canvas px-3 py-2 text-sm"
+      >
+        <p class="font-medium [overflow-wrap:anywhere]">
+          First email: {{ prospect.firstEmail.subject }}
+        </p>
+        <p class="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {{ prospect.firstEmail.body }}
+        </p>
+      </div>
+      <AppEmpty
+        v-else
+        class="mt-4"
+        bare
+        title="No first-email preview"
+        description="A preview appears while this business is waiting for your OK."
+      />
+    </AppPanel>
     <AppAlert
       v-if="prospect && confirmingApprove && prospect.outreachStatus === 'awaiting_approval'"
       tone="warning"
@@ -142,18 +262,19 @@ function formatWhen(value: string | Date) {
       Approve {{ prospect.name }}? Approval covers all three touches. Touches 2 and 3 send later without asking again.
       <div
         v-if="prospect.firstEmail"
-        class="mt-3 rounded border border-gray-200 p-3 text-sm"
+        class="mt-3 rounded-sm bg-paper px-3 py-2 text-sm"
       >
-        <p class="font-medium">
+        <p class="font-medium [overflow-wrap:anywhere]">
           First email: {{ prospect.firstEmail.subject }}
         </p>
-        <p class="mt-2 whitespace-pre-wrap">
+        <p class="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
           {{ prospect.firstEmail.body }}
         </p>
       </div>
       <div class="mt-3 flex flex-wrap gap-2">
         <AppButton
           type="button"
+          data-testid="prospect-approve-confirm"
           :loading="saving"
           @click="approveConfirmed"
         >
@@ -177,7 +298,7 @@ function formatWhen(value: string | Date) {
         v-if="prospect.outreachStatus === 'awaiting_approval' && !confirmingApprove"
         type="button"
         :loading="saving"
-        @click="confirmingApprove = true"
+        @click="beginApprove"
       >
         Approve
       </AppButton>
@@ -227,14 +348,14 @@ function formatWhen(value: string | Date) {
       </AppButton>
       <NuxtLink
         v-if="prospect.salesAccountId"
-        class="text-sm"
+        class="inline-flex min-h-11 items-center text-sm underline sm:min-h-0"
         :to="`/companies/${prospect.salesAccountId}`"
       >
         Open company
       </NuxtLink>
       <NuxtLink
         v-if="prospect.salesOpportunityId"
-        class="text-sm"
+        class="inline-flex min-h-11 items-center text-sm underline sm:min-h-0"
         :to="`/opportunities/${prospect.salesOpportunityId}`"
       >
         Open opportunity
@@ -245,29 +366,35 @@ function formatWhen(value: string | Date) {
       title="Identity"
     >
       <dl class="grid gap-3 text-sm sm:grid-cols-2">
-        <div>
+        <div class="min-w-0">
           <dt class="text-muted">
             Website
           </dt>
-          <dd>{{ prospect.website || '—' }}</dd>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.website || '—' }}
+          </dd>
         </div>
-        <div>
+        <div class="min-w-0">
           <dt class="text-muted">
             Domain
           </dt>
-          <dd>{{ prospect.domainKey || '—' }}</dd>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.domainKey || '—' }}
+          </dd>
         </div>
-        <div>
+        <div class="min-w-0">
           <dt class="text-muted">
             Email
           </dt>
-          <dd>{{ prospect.email || '—' }}</dd>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.email || '—' }}
+          </dd>
         </div>
-        <div>
+        <div class="min-w-0">
           <dt class="text-muted">
             Email found on
           </dt>
-          <dd>
+          <dd class="[overflow-wrap:anywhere]">
             <a
               v-if="prospect.emailSourceUrl"
               :href="prospect.emailSourceUrl"
@@ -281,23 +408,27 @@ function formatWhen(value: string | Date) {
             </template>
           </dd>
         </div>
-        <div>
+        <div class="min-w-0">
           <dt class="text-muted">
             Phone
           </dt>
-          <dd>{{ prospect.phone || '—' }}</dd>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.phone || '—' }}
+          </dd>
         </div>
-        <div>
+        <div class="min-w-0">
           <dt class="text-muted">
             Type
           </dt>
-          <dd>{{ prospect.discipline || '—' }}</dd>
+          <dd class="[overflow-wrap:anywhere]">
+            {{ prospect.discipline || '—' }}
+          </dd>
         </div>
-        <div>
+        <div class="min-w-0">
           <dt class="text-muted">
             Possible duplicate
           </dt>
-          <dd>
+          <dd class="[overflow-wrap:anywhere]">
             <NuxtLink
               v-if="prospect.possibleDuplicateProspectId"
               :to="`/prospects/${prospect.possibleDuplicateProspectId}`"
@@ -312,7 +443,7 @@ function formatWhen(value: string | Date) {
       </dl>
       <p
         v-if="prospect.notes"
-        class="mt-4 text-sm"
+        class="mt-4 text-sm [overflow-wrap:anywhere]"
       >
         {{ prospect.notes }}
       </p>
@@ -334,12 +465,12 @@ function formatWhen(value: string | Date) {
         <li
           v-for="message in prospect.messages"
           :key="message.id"
-          class="space-y-1"
+          class="min-w-0 space-y-1"
         >
-          <p class="font-medium">
+          <p class="font-medium [overflow-wrap:anywhere]">
             Touch {{ message.step }} · {{ message.subject }}
           </p>
-          <p class="text-muted">
+          <p class="text-muted [overflow-wrap:anywhere]">
             {{ message.delivery }}
             <span v-if="message.sentAt">
               · Sent {{ formatWhen(message.sentAt) }}
@@ -357,12 +488,12 @@ function formatWhen(value: string | Date) {
               · Opened unavailable
             </span>
           </p>
-          <p class="whitespace-pre-wrap">
+          <p class="whitespace-pre-wrap [overflow-wrap:anywhere]">
             {{ message.body }}
           </p>
           <p
             v-if="message.replyExcerpt"
-            class="text-muted"
+            class="text-muted [overflow-wrap:anywhere]"
           >
             Reply: {{ message.replyExcerpt }}
           </p>
@@ -386,15 +517,16 @@ function formatWhen(value: string | Date) {
         <li
           v-for="observation in prospect.observations"
           :key="observation.id"
+          class="min-w-0"
         >
-          <p>
+          <p class="[overflow-wrap:anywhere]">
             {{ observation.source }}
             · {{ observation.externalId }}
             <span v-if="observation.discoveredAt">
               · {{ formatWhen(observation.discoveredAt) }}
             </span>
           </p>
-          <p class="text-muted">
+          <p class="text-muted [overflow-wrap:anywhere]">
             {{ observation.query || 'No query recorded' }}
             <span v-if="observation.rawRef">
               · {{ observation.rawRef }}
@@ -403,6 +535,7 @@ function formatWhen(value: string | Date) {
           <a
             v-if="observation.sourceUrl"
             :href="observation.sourceUrl"
+            class="[overflow-wrap:anywhere]"
             rel="noopener"
             target="_blank"
           >

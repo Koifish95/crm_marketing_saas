@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { prospectCategoryLabel } from '#shared/utils/prospect-categories'
+import { prospectStatusLabel } from '#shared/utils/prospect'
 
 definePageMeta({
   layout: 'internal',
@@ -18,6 +19,7 @@ type DeskItem = {
   email: string | null
   website: string | null
   outreachStatus: string
+  status: string
   why: string | null
   step: number | null
   subject: string | null
@@ -71,7 +73,7 @@ const view = computed(() => {
 const filterState = computed(() => String(route.query.state ?? ''))
 const filterReason = computed(() => String(route.query.reason ?? ''))
 
-const { data, error, refresh } = await useFetch<Desk>('/api/prospects/desk', {
+const { data, error, pending, refresh } = await useFetch<Desk>('/api/prospects/desk', {
   query: computed(() => ({ view: view.value, state: filterState.value, reason: filterReason.value })),
 })
 
@@ -84,6 +86,9 @@ const run = ref<Run | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | undefined
 const clock = ref(Date.now())
 let clockTimer: ReturnType<typeof setInterval> | undefined
+function focusConfirm() {
+  document.querySelector<HTMLElement>('[data-testid="prospect-approve-confirm"]')?.focus()
+}
 
 const runIsActive = computed(() => run.value?.status === 'running')
 const runElapsed = computed(() => {
@@ -105,6 +110,9 @@ const runName = computed(() => {
   return `Search in ${run.value?.stateCode}`
 })
 const rechecking = ref(false)
+
+const reviewViews = ['needs_you', 'awaiting_approval'] as const
+const outreachViews = ['ready', 'sending'] as const
 
 // Polls a running search every two seconds, also when the page is opened mid-run.
 function watchRun(id: number) {
@@ -203,6 +211,32 @@ const viewLabel = computed(() => {
   return 'Needs you'
 })
 
+const queueHeading = computed(() => {
+  if (view.value === 'awaiting_approval' || view.value === 'needs_you') {
+    return 'Review queue'
+  }
+  if (view.value === 'ready' || view.value === 'sending') {
+    return 'Outreach status'
+  }
+  return 'Stored prospects'
+})
+
+const queueDescription = computed(() => {
+  if (view.value === 'awaiting_approval') {
+    return 'Read the first email, then approve, skip, or mark do not contact. Approval is deliberate and covers all three touches.'
+  }
+  if (view.value === 'needs_you') {
+    return 'Replies, bounces, and the sender pause land here. Nothing is answered automatically.'
+  }
+  if (view.value === 'ready') {
+    return 'Approved businesses waiting for the weekday send window and the daily cap.'
+  }
+  if (view.value === 'sending') {
+    return 'Businesses already in the three-touch sequence.'
+  }
+  return 'Every stored business, including skipped, set-aside, and do-not-contact records.'
+})
+
 function cardClass(name: string) {
   return view.value === name
     ? 'stat-cell stat-link bg-brand-50 text-left ring-1 ring-inset ring-brand-500'
@@ -216,6 +250,22 @@ function setFilter(key: 'state' | 'reason', value: string) {
 function label(value: string) {
   const text = value.replaceAll('_', ' ')
   return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+function outreachLabel(value: string) {
+  const labels: Record<string, string> = {
+    none: 'Not in outreach',
+    awaiting_approval: 'Awaiting your OK',
+    ready: 'Ready',
+    queued: 'Queued',
+    active: 'Sending',
+    needs_you: 'Needs you',
+    bounced: 'Bounced',
+    stopped: 'Stopped',
+    paused: 'Paused',
+    rejected: 'Set aside',
+  }
+  return labels[value] || label(value)
 }
 
 function selectView(next: string) {
@@ -279,6 +329,20 @@ function errorMessage(caught: unknown, fallback: string) {
   return err.data?.message || fallback
 }
 
+async function beginApprove(id: number) {
+  confirmingBulk.value = false
+  confirmingId.value = id
+  await nextTick()
+  focusConfirm()
+}
+
+async function beginBulkApprove() {
+  confirmingId.value = null
+  confirmingBulk.value = true
+  await nextTick()
+  focusConfirm()
+}
+
 async function approve(ids: number[]) {
   formError.value = ''
   notice.value = ''
@@ -307,6 +371,7 @@ async function act(id: number, action: 'skip' | 'do-not-contact') {
     await $fetch(`/api/prospects/${id}/${action}`, { method: 'POST' })
     notice.value = action === 'skip' ? 'Skipped. Nothing will be sent.' : 'Marked do not contact. Nothing will be sent.'
     confirmingBulk.value = false
+    confirmingId.value = null
     await refresh()
   } catch (caught: unknown) {
     formError.value = errorMessage(caught, 'That action failed.')
@@ -333,11 +398,11 @@ onBeforeUnmount(stopWatchingRun)
 </script>
 
 <template>
-  <section class="space-y-6">
+  <section class="min-w-0 space-y-6">
     <div class="space-y-3">
       <AppPageHeader
         title="Prospects"
-        description="Businesses are stored here before anyone is emailed. Nothing sends until you approve it, and the daily cap limits what goes out."
+        description="Review stored businesses before anyone is emailed. Discovery and import only add records. Outreach waits for your OK, suppression, pauses, and the daily cap."
       >
         <template #actions>
           <NuxtLink
@@ -357,12 +422,38 @@ onBeforeUnmount(stopWatchingRun)
       <AppAlert v-if="error || formError">
         {{ formError || 'Could not load the prospect desk.' }}
       </AppAlert>
+      <AppButton
+        v-if="error && !formError"
+        class="mt-1"
+        type="button"
+        variant="secondary"
+        @click="refresh()"
+      >
+        Try again
+      </AppButton>
       <AppAlert
         v-if="notice"
         tone="success"
       >
         {{ notice }}
       </AppAlert>
+    </div>
+
+    <section
+      class="space-y-3"
+      aria-labelledby="prospect-outreach-status"
+    >
+      <div>
+        <h2
+          id="prospect-outreach-status"
+          class="font-display text-lg font-semibold text-ink"
+        >
+          Outreach status
+        </h2>
+        <p class="mt-1 text-sm text-muted">
+          Sending stays behind mailbox, pause, weekday window, and daily-cap gates. Resume only after you have checked the bounces.
+        </p>
+      </div>
       <AppAlert
         v-if="data?.senderPaused"
         tone="warning"
@@ -394,331 +485,448 @@ onBeforeUnmount(stopWatchingRun)
       <AppAlert v-else-if="data?.blockReason && data.blockReason !== 'Outside the weekday send window.'">
         {{ data.blockReason }}
       </AppAlert>
-    </div>
-    <div class="stat-grid sm:!grid-cols-5">
-      <button
-        type="button"
-        :class="cardClass('needs_you')"
-        :aria-pressed="view === 'needs_you'"
-        @click="selectView('needs_you')"
-      >
-        <p class="text-sm text-muted">
-          Needs you
-        </p>
-        <p class="text-2xl">
-          {{ data?.needsYou ?? '—' }}
-        </p>
-      </button>
-      <button
-        type="button"
-        :class="cardClass('awaiting_approval')"
-        :aria-pressed="view === 'awaiting_approval'"
-        @click="selectView('awaiting_approval')"
-      >
-        <p class="text-sm text-muted">
-          Awaiting your OK
-        </p>
-        <p class="text-2xl">
-          {{ data?.awaitingApproval ?? '—' }}
-        </p>
-      </button>
-      <button
-        type="button"
-        :class="cardClass('ready')"
-        :aria-pressed="view === 'ready'"
-        @click="selectView('ready')"
-      >
-        <p class="text-sm text-muted">
-          Ready
-        </p>
-        <p class="text-2xl">
-          {{ data?.ready ?? '—' }}
-        </p>
-      </button>
-      <button
-        type="button"
-        :class="cardClass('sending')"
-        :aria-pressed="view === 'sending'"
-        @click="selectView('sending')"
-      >
-        <p class="text-sm text-muted">
-          Sending today
-        </p>
-        <p class="text-2xl">
-          {{ data ? `${data.sendingToday} / ${data.sendingCap}` : '—' }}
-        </p>
-      </button>
-      <button
-        type="button"
-        :class="cardClass('all')"
-        :aria-pressed="view === 'all'"
-        @click="selectView('all')"
-      >
-        <p class="text-sm text-muted">
-          All prospects
-        </p>
-        <p class="text-2xl">
-          {{ data?.stored ?? '—' }}
-        </p>
-      </button>
-    </div>
-    <AppPanel title="Find businesses on the map">
-      <form
-        class="grid gap-4 sm:grid-cols-2"
-        @submit.prevent="discover"
-      >
-        <AppField label="State">
-          <select
-            v-model="state"
-            class="control"
+      <div class="stat-grid grid-cols-2 lg:!grid-cols-5">
+        <button
+          type="button"
+          :class="cardClass('needs_you')"
+          :aria-pressed="view === 'needs_you'"
+          @click="selectView('needs_you')"
+        >
+          <p class="text-sm text-muted">
+            Needs you
+          </p>
+          <p class="text-2xl tabular-nums">
+            {{ data?.needsYou ?? '—' }}
+          </p>
+        </button>
+        <button
+          type="button"
+          :class="cardClass('awaiting_approval')"
+          :aria-pressed="view === 'awaiting_approval'"
+          @click="selectView('awaiting_approval')"
+        >
+          <p class="text-sm text-muted">
+            Awaiting your OK
+          </p>
+          <p class="text-2xl tabular-nums">
+            {{ data?.awaitingApproval ?? '—' }}
+          </p>
+        </button>
+        <button
+          type="button"
+          :class="cardClass('ready')"
+          :aria-pressed="view === 'ready'"
+          @click="selectView('ready')"
+        >
+          <p class="text-sm text-muted">
+            Ready
+          </p>
+          <p class="text-2xl tabular-nums">
+            {{ data?.ready ?? '—' }}
+          </p>
+        </button>
+        <button
+          type="button"
+          :class="cardClass('sending')"
+          :aria-pressed="view === 'sending'"
+          @click="selectView('sending')"
+        >
+          <p class="text-sm text-muted">
+            Sending today
+          </p>
+          <p class="text-2xl tabular-nums">
+            {{ data ? `${data.sendingToday} / ${data.sendingCap}` : '—' }}
+          </p>
+        </button>
+        <button
+          type="button"
+          :class="[cardClass('all'), 'col-span-2 lg:col-span-1']"
+          :aria-pressed="view === 'all'"
+          @click="selectView('all')"
+        >
+          <p class="text-sm text-muted">
+            All prospects
+          </p>
+          <p class="text-2xl tabular-nums">
+            {{ data?.stored ?? '—' }}
+          </p>
+        </button>
+      </div>
+      <p class="text-xs text-muted">
+        Review: Needs you and Awaiting your OK. Outreach: Ready and Sending today. Stored: All prospects.
+      </p>
+    </section>
+
+    <section
+      class="space-y-3"
+      aria-labelledby="prospect-review-queue"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h2
+            id="prospect-review-queue"
+            class="font-display text-lg font-semibold text-ink"
           >
+            {{ queueHeading }}
+          </h2>
+          <p class="mt-1 text-sm text-muted">
+            {{ queueDescription }}
+          </p>
+        </div>
+        <div
+          role="group"
+          aria-label="Prospect lists"
+          class="sales-segmented flex-wrap"
+        >
+          <button
+            v-for="name in reviewViews"
+            :key="name"
+            type="button"
+            class="sales-segment px-3"
+            :aria-pressed="view === name"
+            @click="selectView(name)"
+          >
+            {{ name === 'needs_you' ? 'Needs you' : 'Awaiting your OK' }}
+          </button>
+          <button
+            v-for="name in outreachViews"
+            :key="name"
+            type="button"
+            class="sales-segment px-3"
+            :aria-pressed="view === name"
+            @click="selectView(name)"
+          >
+            {{ name === 'ready' ? 'Ready' : 'Sending' }}
+          </button>
+          <button
+            type="button"
+            class="sales-segment px-3"
+            :aria-pressed="view === 'all'"
+            @click="selectView('all')"
+          >
+            All
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-muted">
+          Showing {{ viewLabel }}
+        </p>
+        <div
+          v-if="view === 'all' && data"
+          class="flex min-w-0 flex-wrap gap-3"
+        >
+          <select
+            class="control max-w-full"
+            aria-label="Filter by state"
+            :value="filterState"
+            @change="setFilter('state', ($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">
+              Any state
+            </option>
             <option
-              v-for="code in data?.config.practiceStates ?? []"
-              :key="code"
-              :value="code"
+              v-for="option in data.states"
+              :key="option"
+              :value="option"
             >
-              {{ code }}
+              {{ label(option) }}
             </option>
           </select>
-        </AppField>
-        <div class="sm:col-span-2 form-actions">
-          <AppButton
-            type="submit"
-            :loading="starting || runIsActive"
+          <select
+            class="control max-w-full"
+            aria-label="Filter by reason"
+            :value="filterReason"
+            @change="setFilter('reason', ($event.target as HTMLSelectElement).value)"
           >
-            {{ runIsActive ? 'Working…' : 'Find businesses' }}
-          </AppButton>
+            <option value="">
+              Any reason
+            </option>
+            <option
+              v-for="(count, option) in data.rejectedByReason"
+              :key="option"
+              :value="option"
+            >
+              {{ label(option) }} ({{ count }})
+            </option>
+          </select>
+        </div>
+        <AppButton
+          v-if="view === 'awaiting_approval' && data?.items.length && !confirmingBulk"
+          type="button"
+          @click="beginBulkApprove"
+        >
+          Approve all {{ data.items.length }}
+        </AppButton>
+      </div>
+      <AppAlert
+        v-if="confirmingBulk && data"
+        tone="warning"
+      >
+        Approve {{ data.items.length }} {{ data.items.length === 1 ? 'business' : 'businesses' }}? Each one gets all three touches without asking again.
+        <AppButton
+          class="ml-3"
+          type="button"
+          data-testid="prospect-approve-confirm"
+          :loading="acting"
+          @click="approve(data.items.map(item => item.id))"
+        >
+          Yes, approve {{ data.items.length }}
+        </AppButton>
+        <AppButton
+          class="ml-2"
+          type="button"
+          variant="secondary"
+          :disabled="acting"
+          @click="confirmingBulk = false"
+        >
+          Cancel
+        </AppButton>
+      </AppAlert>
+      <SalesLoading
+        v-if="pending && !data"
+        label="Loading prospects"
+      />
+      <AppEmpty
+        v-else-if="data && !data.items.length"
+        :title="emptyCopy.title"
+        :description="emptyCopy.description"
+      >
+        <div class="flex flex-wrap justify-center gap-2">
+          <NuxtLink
+            v-if="view === 'awaiting_approval' || view === 'all'"
+            class="btn btn-primary"
+            to="/prospects/import"
+          >
+            Add or import
+          </NuxtLink>
           <AppButton
-            v-if="(data?.rejected ?? 0) > 0"
+            v-if="(data.awaitingApproval ?? 0) > 0 && view === 'needs_you'"
+            type="button"
             variant="secondary"
-            :loading="rechecking"
-            :disabled="runIsActive"
-            @click="recheck"
+            @click="selectView('awaiting_approval')"
           >
-            Look for emails again
+            Open Awaiting your OK
           </AppButton>
         </div>
-      </form>
-      <p class="mt-3 text-sm text-muted">
-        Searches OpenStreetMap for: {{ (data?.config.targetCategories ?? []).map(prospectCategoryLabel).join(', ') }}.
-        Change the list in Desk settings. Coverage is thin for home-based trades; import a list for those.
-        Look for emails again re-reads the websites of set-aside businesses, contact pages included.
-      </p>
-      <div
-        v-if="run && runIsActive"
-        class="mt-3 flex items-start gap-3 rounded-md bg-brand-50 px-3 py-2 text-sm text-navy-800"
-        role="status"
-        aria-live="polite"
+      </AppEmpty>
+      <SalesRowGroup
+        v-else-if="data"
+        as="ul"
+        :title="viewLabel"
+        :count="data.items.length"
+        :aria-busy="pending || undefined"
       >
-        <span
-          class="mt-0.5 inline-block size-4 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
-          aria-hidden="true"
-        />
-        <div>
-          <p class="font-medium">
-            {{ runName }} is running · {{ runElapsed }}
-          </p>
-          <p>{{ run.detail || 'Starting…' }}</p>
-          <p class="mt-1 text-muted">
-            <template v-if="run.stateCode !== 'RECHECK'">
-              So far: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside.
+        <li
+          v-for="item in data.items"
+          :key="item.id"
+          class="sales-row"
+          data-testid="prospect-row"
+        >
+          <div class="w-full min-w-0 space-y-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <NuxtLink
+                :to="`/prospects/${item.id}`"
+                class="sales-row-title [overflow-wrap:anywhere] hover:underline"
+              >
+                {{ item.name }}
+              </NuxtLink>
+              <AppBadge tone="brand">
+                {{ outreachLabel(item.outreachStatus) }}
+              </AppBadge>
+              <AppBadge
+                v-if="item.status && item.status !== 'new' && item.status !== 'review'"
+                :tone="item.status === 'do_not_contact' ? 'danger' : 'muted'"
+              >
+                {{ prospectStatusLabel(item.status) }}
+              </AppBadge>
+            </div>
+            <p class="sales-row-meta [overflow-wrap:anywhere]">
+              {{ [item.city, item.state].filter(Boolean).join(', ') || 'No place' }}
+              <span v-if="item.step">
+                · Touch {{ item.step }}
+              </span>
+              <span v-if="item.why">
+                · {{ item.why }}
+              </span>
+              <span v-if="view === 'all' && item.rejectionReason">
+                · {{ label(item.rejectionReason) }}
+              </span>
+            </p>
+            <p class="sales-row-meta [overflow-wrap:anywhere]">
+              {{ item.email || item.website || 'No public contact yet' }}
+              <template v-if="item.email && item.emailSourceUrl">
+                · found at {{ item.emailSourceUrl }}
+              </template>
+            </p>
+            <template v-if="item.firstEmail">
+              <div class="rounded-sm bg-canvas px-3 py-2 text-sm">
+                <p class="font-medium text-ink [overflow-wrap:anywhere]">
+                  First email: {{ item.firstEmail.subject }}
+                </p>
+                <p class="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {{ item.firstEmail.body }}
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <p
+                  v-if="confirmingId === item.id"
+                  class="w-full text-sm"
+                >
+                  Approval covers all three touches. Touches 2 and 3 send later without asking again.
+                </p>
+                <AppButton
+                  v-if="confirmingId === item.id"
+                  type="button"
+                  data-testid="prospect-approve-confirm"
+                  :disabled="acting"
+                  @click="approve([item.id])"
+                >
+                  Yes, approve all three touches
+                </AppButton>
+                <AppButton
+                  v-if="confirmingId === item.id"
+                  type="button"
+                  variant="secondary"
+                  :disabled="acting"
+                  @click="confirmingId = null"
+                >
+                  Cancel
+                </AppButton>
+                <AppButton
+                  v-else
+                  type="button"
+                  :disabled="acting"
+                  @click="beginApprove(item.id)"
+                >
+                  Approve
+                </AppButton>
+                <AppButton
+                  type="button"
+                  variant="secondary"
+                  :disabled="acting"
+                  @click="act(item.id, 'skip')"
+                >
+                  Skip
+                </AppButton>
+                <AppButton
+                  type="button"
+                  variant="secondary"
+                  :disabled="acting"
+                  @click="act(item.id, 'do-not-contact')"
+                >
+                  Do not contact
+                </AppButton>
+              </div>
             </template>
-            You can leave this page; it keeps going.
-          </p>
-        </div>
-      </div>
-      <AppAlert
-        v-else-if="run && run.status === 'failed'"
-        class="mt-3"
-      >
-        {{ runName }} stopped after {{ runElapsed }}. {{ run.error }}
-      </AppAlert>
-      <AppAlert
-        v-else-if="run"
-        tone="success"
-        class="mt-3"
-      >
-        <template v-if="run.stateCode === 'RECHECK'">
-          {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} now ready for your OK, {{ run.rejectedCount }} still without a usable email.
-        </template>
-        <template v-else>
-          {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside (no email found, or not a fit).
-        </template>
-        <span v-if="run.detail">{{ run.detail }}.</span>
-      </AppAlert>
-    </AppPanel>
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <p class="text-sm text-muted">
-        Showing {{ viewLabel }}
-      </p>
-      <div
-        v-if="view === 'all' && data"
-        class="flex flex-wrap gap-3"
-      >
-        <select
-          class="control"
-          aria-label="Filter by state"
-          :value="filterState"
-          @change="setFilter('state', ($event.target as HTMLSelectElement).value)"
-        >
-          <option value="">
-            Any state
-          </option>
-          <option
-            v-for="option in data.states"
-            :key="option"
-            :value="option"
-          >
-            {{ label(option) }}
-          </option>
-        </select>
-        <select
-          class="control"
-          aria-label="Filter by reason"
-          :value="filterReason"
-          @change="setFilter('reason', ($event.target as HTMLSelectElement).value)"
-        >
-          <option value="">
-            Any reason
-          </option>
-          <option
-            v-for="(count, option) in data.rejectedByReason"
-            :key="option"
-            :value="option"
-          >
-            {{ label(option) }} ({{ count }})
-          </option>
-        </select>
-      </div>
-      <AppButton
-        v-if="view === 'awaiting_approval' && data?.items.length && !confirmingBulk"
-        type="button"
-        @click="confirmingBulk = true"
-      >
-        Approve all {{ data.items.length }}
-      </AppButton>
-    </div>
-    <AppAlert
-      v-if="confirmingBulk && data"
-      tone="warning"
+          </div>
+        </li>
+      </SalesRowGroup>
+    </section>
+
+    <section
+      aria-labelledby="prospect-discovery"
     >
-      Approve {{ data.items.length }} {{ data.items.length === 1 ? 'business' : 'businesses' }}? Each one gets all three touches without asking again.
-      <AppButton
-        class="ml-3"
-        type="button"
-        :loading="acting"
-        @click="approve(data.items.map(item => item.id))"
-      >
-        Yes, approve {{ data.items.length }}
-      </AppButton>
-      <AppButton
-        class="ml-2"
-        type="button"
-        variant="secondary"
-        :disabled="acting"
-        @click="confirmingBulk = false"
-      >
-        Cancel
-      </AppButton>
-    </AppAlert>
-    <AppEmpty
-      v-if="data && !data.items.length"
-      :title="emptyCopy.title"
-      :description="emptyCopy.description"
-    />
-    <ul
-      v-else-if="data"
-      class="record-list"
-    >
-      <li
-        v-for="item in data.items"
-        :key="item.id"
-        class="record-item"
-      >
-        <NuxtLink
-          :to="`/prospects/${item.id}`"
-          class="record-item-title"
+      <AppPanel title="Find businesses on the map">
+        <p
+          id="prospect-discovery"
+          class="mb-3 text-sm text-muted"
         >
-          {{ item.name }}
-        </NuxtLink>
-        <p class="record-item-meta">
-          {{ [item.city, item.state].filter(Boolean).join(', ') || 'No place' }}
-          <span v-if="item.step">
-            · Touch {{ item.step }}
-          </span>
-          <span v-if="item.why">
-            · {{ item.why }}
-          </span>
-          <span v-if="view === 'all'">
-            · {{ label(item.outreachStatus) }}<template v-if="item.rejectionReason">: {{ label(item.rejectionReason) }}</template>
-          </span>
+          Discovery stores candidates for review. It never sends mail. Coverage is thin for home-based trades; import a list for those.
         </p>
-        <p class="record-item-meta">
-          {{ item.email || item.website || 'No public contact yet' }}
-          <template v-if="item.rejectionReason && item.email && item.emailSourceUrl">
-            · found at {{ item.emailSourceUrl }}
-          </template>
+        <form
+          class="grid gap-4 sm:grid-cols-2"
+          @submit.prevent="discover"
+        >
+          <AppField label="State">
+            <select
+              v-model="state"
+              class="control"
+            >
+              <option
+                v-for="code in data?.config.practiceStates ?? []"
+                :key="code"
+                :value="code"
+              >
+                {{ code }}
+              </option>
+            </select>
+          </AppField>
+          <div class="sm:col-span-2 form-actions">
+            <AppButton
+              type="submit"
+              :loading="starting || runIsActive"
+            >
+              {{ runIsActive ? 'Working…' : 'Find businesses' }}
+            </AppButton>
+            <AppButton
+              v-if="(data?.rejected ?? 0) > 0"
+              variant="secondary"
+              :loading="rechecking"
+              :disabled="runIsActive"
+              @click="recheck"
+            >
+              Look for emails again
+            </AppButton>
+          </div>
+        </form>
+        <p class="mt-3 text-sm text-muted [overflow-wrap:anywhere]">
+          Searches OpenStreetMap for: {{ (data?.config.targetCategories ?? []).map(prospectCategoryLabel).join(', ') }}.
+          Change the list in Desk settings. Coverage is thin for home-based trades; import a list for those.
+          Look for emails again re-reads the websites of set-aside businesses, contact pages included.
         </p>
-        <template v-if="item.firstEmail">
-          <div class="mt-3 rounded border border-gray-200 p-3 text-sm">
+        <div
+          v-if="run && runIsActive"
+          class="mt-3 flex items-start gap-3 rounded-md bg-brand-50 px-3 py-2 text-sm text-navy-800"
+          role="status"
+          aria-live="polite"
+        >
+          <span
+            class="mt-0.5 inline-block size-4 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
+            aria-hidden="true"
+          />
+          <div class="min-w-0 [overflow-wrap:anywhere]">
             <p class="font-medium">
-              First email: {{ item.firstEmail.subject }}
+              {{ runName }} is running · {{ runElapsed }}
             </p>
-            <p class="mt-2 whitespace-pre-wrap">
-              {{ item.firstEmail.body }}
+            <p>{{ run.detail || 'Starting…' }}</p>
+            <p class="mt-1 text-muted">
+              <template v-if="run.stateCode !== 'RECHECK'">
+                So far: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside.
+              </template>
+              You can leave this page; it keeps going.
             </p>
           </div>
-          <div class="mt-3 flex flex-wrap gap-2">
-            <p
-              v-if="confirmingId === item.id"
-              class="w-full text-sm"
-            >
-              Approval covers all three touches. Touches 2 and 3 send later without asking again.
-            </p>
-            <AppButton
-              v-if="confirmingId === item.id"
-              type="button"
-              :disabled="acting"
-              @click="approve([item.id])"
-            >
-              Yes, approve all three touches
-            </AppButton>
-            <AppButton
-              v-if="confirmingId === item.id"
-              type="button"
-              variant="secondary"
-              :disabled="acting"
-              @click="confirmingId = null"
-            >
-              Cancel
-            </AppButton>
-            <AppButton
-              v-else
-              type="button"
-              :disabled="acting"
-              @click="confirmingId = item.id"
-            >
-              Approve
-            </AppButton>
-            <AppButton
-              type="button"
-              variant="secondary"
-              :disabled="acting"
-              @click="act(item.id, 'skip')"
-            >
-              Skip
-            </AppButton>
-            <AppButton
-              type="button"
-              variant="secondary"
-              :disabled="acting"
-              @click="act(item.id, 'do-not-contact')"
-            >
-              Do not contact
-            </AppButton>
-          </div>
-        </template>
-      </li>
-    </ul>
+        </div>
+        <AppAlert
+          v-else-if="run && run.status === 'failed'"
+          class="mt-3"
+        >
+          {{ runName }} stopped after {{ runElapsed }}. {{ run.error }}
+        </AppAlert>
+        <AppAlert
+          v-else-if="run"
+          tone="success"
+          class="mt-3"
+        >
+          <template v-if="run.stateCode === 'RECHECK'">
+            {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} now ready for your OK, {{ run.rejectedCount }} still without a usable email.
+          </template>
+          <template v-else>
+            {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside (no email found, or not a fit).
+          </template>
+          <span v-if="run.detail">{{ run.detail }}.</span>
+        </AppAlert>
+        <p class="mt-3 text-sm">
+          <NuxtLink
+            class="font-medium underline"
+            to="/prospects/import"
+          >
+            Add or import a list
+          </NuxtLink>
+        </p>
+      </AppPanel>
+    </section>
   </section>
 </template>
