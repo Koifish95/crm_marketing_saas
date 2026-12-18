@@ -425,9 +425,15 @@ export async function fetchOverpass(query: string, options: {
           break
         }
         // A busy server can answer 200 with an HTML error page instead of JSON.
-        const document = await response.json().catch(() => ({})) as { elements?: OverpassElement[] }
+        const document = await response.json().catch(() => ({})) as { elements?: OverpassElement[], remark?: string }
         if (!Array.isArray(document.elements)) {
           errors.push(`${endpoint} did not return elements`)
+          break
+        }
+        // A query that runs out of time or memory on the server still answers 200 with JSON:
+        // no elements and a remark. That is a failure, not "nothing found".
+        if (document.remark && /error|timed out|out of memory/i.test(document.remark)) {
+          errors.push(`${endpoint}: ${document.remark.slice(0, 160)}`)
           break
         }
         return document.elements
@@ -512,6 +518,9 @@ async function executeDiscovery(db: Database, runId: number, state: string, cate
     })
     await setRunProgress(db, runId, `OpenStreetMap returned ${elements.length} ${elements.length === 1 ? 'place' : 'places'}. Checking each one.`)
     const result = await ingestDiscoveryElements(db, state, elements, fetch, categories, progressReporter(db, runId))
+    if (!elements.length) {
+      result.detail = `OpenStreetMap has no places in ${state} for the chosen business types`
+    }
     await db.update(salesProspectRuns).set({
       status: 'done',
       storedCount: result.stored,

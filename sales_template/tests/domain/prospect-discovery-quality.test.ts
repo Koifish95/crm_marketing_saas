@@ -249,6 +249,14 @@ describe('overpass retry', () => {
     expect(messages).toHaveLength(2)
     expect(messages[0]).toMatch(/Trying another/)
 
+    const timedOut = (async () => new Response(JSON.stringify({
+      elements: [],
+      remark: 'runtime error: Query timed out in "query" at line 4 after 91 seconds.',
+    }))) as typeof fetch
+    await expect(fetchOverpass('q', { fetchImpl: timedOut, wait: async () => {} })).rejects.toThrow(/timed out/)
+    const empty = (async () => new Response(JSON.stringify({ elements: [] }))) as typeof fetch
+    expect(await fetchOverpass('q', { fetchImpl: empty, wait: async () => {} })).toEqual([])
+
     const allDown = (async () => new Response('<html>busy</html>', { status: 200 })) as typeof fetch
     await expect(fetchOverpass('q', { fetchImpl: allDown, wait: async () => {} })).rejects.toThrow(/Add or import/)
   })
