@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { PASSWORD_POLICY_COPY } from '@crm/core/shared/utils/password-policy'
+import { passwordChangeProblem } from '~/utils/sales-account'
 
 definePageMeta({
   layout: 'auth',
@@ -17,11 +18,22 @@ const newPassword = ref('')
 const confirmPassword = ref('')
 const errorMessage = ref('')
 const pending = ref(false)
+const currentInput = ref<HTMLInputElement | null>(null)
+
+onMounted(() => {
+  currentInput.value?.focus()
+})
 
 async function submit() {
-  errorMessage.value = ''
-  if (newPassword.value !== confirmPassword.value) {
-    errorMessage.value = 'New password and confirmation do not match.'
+  if (pending.value) {
+    return
+  }
+  errorMessage.value = passwordChangeProblem({
+    currentPassword: currentPassword.value,
+    newPassword: newPassword.value,
+    confirmPassword: confirmPassword.value,
+  })
+  if (errorMessage.value) {
     return
   }
   pending.value = true
@@ -33,6 +45,9 @@ async function submit() {
         newPassword: newPassword.value,
       },
     })
+    currentPassword.value = ''
+    newPassword.value = ''
+    confirmPassword.value = ''
     await fetchSession()
     await navigateTo(result.redirectTo || '/dashboard')
   } catch (caught: unknown) {
@@ -55,22 +70,23 @@ async function logout() {
 </script>
 
 <template>
-  <section>
+  <section class="password-page">
     <AppBrandMark
       inverted
       to="/login"
     />
-    <h1 class="mt-8 font-display text-3xl font-semibold tracking-tight">
+    <h1 class="mt-6 font-display text-2xl font-semibold tracking-tight sm:text-3xl">
       {{ forced ? 'Set a permanent password' : 'Change password' }}
     </h1>
-    <p class="mt-2 text-sm text-white/70">
+    <p class="password-lede">
       {{ forced
         ? 'You must choose a new password before using the rest of the app.'
         : 'Use a password only you know. This signs you in on this browser again.' }}
     </p>
 
     <form
-      class="mt-8 space-y-4 rounded-lg border border-white/10 bg-white p-6 text-ink shadow-xl"
+      class="password-card"
+      novalidate
       @submit.prevent="submit"
     >
       <AppAlert v-if="errorMessage">
@@ -78,9 +94,11 @@ async function logout() {
       </AppAlert>
       <AppField
         label="Current password"
+        :hint="forced ? 'The temporary password you were given.' : undefined"
         required
       >
         <input
+          ref="currentInput"
           v-model="currentPassword"
           type="password"
           required
@@ -121,10 +139,15 @@ async function logout() {
         Save password
       </AppButton>
     </form>
-    <p class="mt-6 text-center text-sm text-white/70">
+    <p class="password-foot">
+      <NuxtLink
+        v-if="!forced"
+        to="/account"
+      >
+        Back to account
+      </NuxtLink>
       <button
         type="button"
-        class="underline"
         @click="logout"
       >
         Sign out
@@ -132,3 +155,46 @@ async function logout() {
     </p>
   </section>
 </template>
+
+<style scoped>
+.password-page {
+  width: 100%;
+  max-width: 24rem;
+  margin-inline: auto;
+}
+
+.password-lede {
+  margin-top: 0.375rem;
+  font-size: 0.875rem;
+  color: rgb(255 255 255 / 0.78);
+}
+
+.password-card {
+  margin-top: 1.5rem;
+  display: grid;
+  gap: 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  padding: 1.25rem;
+  box-shadow: var(--sales-shadow);
+}
+
+.password-foot {
+  margin-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem 1.5rem;
+  font-size: 0.875rem;
+  color: rgb(255 255 255 / 0.85);
+}
+
+.password-foot a,
+.password-foot button {
+  min-height: 2.75rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+</style>
