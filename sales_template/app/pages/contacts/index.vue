@@ -21,7 +21,9 @@ type Contact = {
 
 const route = useRoute()
 const search = ref('')
+const creating = ref(false)
 const accountId = ref(typeof route.query.accountId === 'string' ? route.query.accountId : '')
+const createAccountId = ref(accountId.value)
 const firstName = ref('')
 const lastName = ref('')
 const email = ref('')
@@ -30,7 +32,7 @@ const title = ref('')
 const errorMessage = ref('')
 const saving = ref(false)
 
-const { data: companies } = await useFetch<Company[]>('/api/companies')
+const { data: companies, error: companiesError, refresh: refreshCompanies } = await useFetch<Company[]>('/api/companies')
 const query = computed(() => ({
   search: search.value || undefined,
   accountId: accountId.value || undefined,
@@ -48,7 +50,7 @@ async function create() {
     const created = await $fetch<Contact>('/api/contacts', {
       method: 'POST',
       body: {
-        accountId: Number(accountId.value),
+        accountId: Number(createAccountId.value),
         firstName: firstName.value,
         lastName: lastName.value,
         email: email.value || undefined,
@@ -73,15 +75,52 @@ async function create() {
 </script>
 
 <template>
-  <section class="space-y-6">
+  <section class="directory [overflow-wrap:anywhere]">
     <AppPageHeader
       title="Contacts"
-      description="People at a Company / Sales Account."
-    />
+      description="The people behind your relationships. Find someone and pick up the conversation."
+    >
+      <template #actions>
+        <NuxtLink
+          to="/companies"
+          class="btn btn-subtle"
+        >Companies</NuxtLink>
+        <AppButton
+          type="button"
+          :aria-expanded="creating"
+          aria-controls="contact-create"
+          @click="creating = !creating"
+        >
+          {{ creating ? 'Hide form' : 'New contact' }}
+        </AppButton>
+      </template>
+    </AppPageHeader>
     <AppAlert v-if="error || errorMessage">
       {{ errorMessage || 'Could not load contacts.' }}
+      <button
+        v-if="error"
+        type="button"
+        class="underline"
+        @click="refresh()"
+      >
+        Retry
+      </button>
     </AppAlert>
-    <AppPanel title="New contact">
+    <AppAlert v-if="companiesError">
+      Could not load company choices.
+      <button
+        type="button"
+        class="underline"
+        @click="refreshCompanies()"
+      >
+        Retry companies
+      </button>
+    </AppAlert>
+    <AppPanel
+      v-if="creating"
+      id="contact-create"
+      title="New contact"
+    >
       <form
         class="grid gap-4 sm:grid-cols-2"
         @submit.prevent="create"
@@ -91,8 +130,9 @@ async function create() {
           required
         >
           <select
-            v-model="accountId"
+            v-model="createAccountId"
             class="control"
+            :disabled="!!companiesError"
             required
           >
             <option value="">
@@ -156,18 +196,45 @@ async function create() {
         </div>
       </form>
     </AppPanel>
-    <AppField label="Search">
-      <input
-        v-model="search"
-        class="control"
-      >
-    </AppField>
+    <div class="grid gap-3 sm:grid-cols-2">
+      <AppField label="Company filter">
+        <select
+          v-model="accountId"
+          class="control"
+        >
+          <option value="">
+            All companies
+          </option>
+          <option
+            v-for="company in companies"
+            :key="company.id"
+            :value="String(company.id)"
+          >
+            {{ company.name }}
+          </option>
+        </select>
+      </AppField>
+      <AppField label="Search">
+        <input
+          v-model="search"
+          type="search"
+          maxlength="200"
+          placeholder="Search people"
+          class="control"
+        >
+      </AppField>
+    </div>
+    <SalesLoading
+      v-if="pending"
+      label="Loading contacts"
+    />
     <AppEmpty
-      v-if="!pending && !contacts?.length"
-      title="No contacts yet"
+      v-else-if="!error && !contacts?.length"
+      :title="search || accountId ? 'No matching contacts' : 'No contacts yet'"
+      description="Try another search or add a contact to a company."
     />
     <ul
-      v-else
+      v-else-if="!error"
       class="record-list"
     >
       <li
@@ -182,8 +249,11 @@ async function create() {
           {{ contact.firstName }} {{ contact.lastName }}
         </NuxtLink>
         <p class="record-item-meta">
-          {{ companyName(contact.accountId) }}
-          <span v-if="contact.email"> · {{ contact.email }}</span>
+          <NuxtLink :to="`/companies/${contact.accountId}`">{{ companyName(contact.accountId) }}</NuxtLink>
+          <span> | {{ contact.title || 'No title added' }}</span>
+        </p>
+        <p class="record-item-meta">
+          {{ contact.email || 'No email added' }} | {{ contact.phone || 'No phone added' }}
         </p>
       </li>
     </ul>

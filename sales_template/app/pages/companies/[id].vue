@@ -21,18 +21,18 @@ type Company = {
   lifecycle: string
   doNotContact: boolean
 }
-type Contact = { id: number, firstName: string, lastName: string }
+type Contact = { id: number, firstName: string, lastName: string, title: string | null, email: string | null, phone: string | null }
 type Opportunity = { id: number, name: string, stage: string }
 type Activity = { id: number, description: string, status: string, type: string, dueAt: string | Date | null }
 
 const { data: company, error, pending, refresh } = await useFetch<Company>(() => `/api/companies/${id.value}`)
-const { data: contacts, refresh: refreshContacts } = await useFetch<Contact[]>('/api/contacts', {
+const { data: contacts, error: contactsError, pending: contactsPending, refresh: refreshContacts } = await useFetch<Contact[]>('/api/contacts', {
   query: computed(() => ({ accountId: String(id.value) })),
 })
-const { data: opportunities, refresh: refreshOpps } = await useFetch<Opportunity[]>('/api/opportunities', {
+const { data: opportunities, error: opportunitiesError, pending: opportunitiesPending, refresh: refreshOpps } = await useFetch<Opportunity[]>('/api/opportunities', {
   query: computed(() => ({ accountId: String(id.value) })),
 })
-const { data: activities } = await useFetch<Activity[]>('/api/activities', {
+const { data: activities, error: activitiesError, pending: activitiesPending } = await useFetch<Activity[]>('/api/activities', {
   query: computed(() => ({ accountId: String(id.value), queue: 'open' })),
 })
 
@@ -102,7 +102,16 @@ async function save() {
 </script>
 
 <template>
-  <AppRecordWorkspace :loading="pending && !company">
+  <AppRecordWorkspace
+    class="[overflow-wrap:anywhere]"
+    :loading="pending && !company"
+  >
+    <template #toolbar>
+      <NuxtLink
+        to="/companies"
+        class="btn btn-subtle"
+      >Back to companies</NuxtLink>
+    </template>
     <template #header>
       <p class="record-kind">
         Company
@@ -132,17 +141,41 @@ async function save() {
     >
       {{ notice }}
     </AppAlert>
+    <AppPanel
+      v-if="company"
+      title="Relationship overview"
+      class="[overflow-wrap:anywhere]"
+    >
+      <p class="text-sm text-muted">
+        {{ company.phone || 'No phone added' }} | {{ company.website || 'No website added' }}
+      </p>
+      <p
+        v-if="company.notes"
+        class="mt-3 whitespace-pre-wrap text-sm"
+      >
+        {{ company.notes }}
+      </p>
+      <AppBadge
+        class="mt-3"
+        :tone="company.active ? 'success' : 'muted'"
+      >
+        {{ company.active ? 'Active' : 'Inactive' }}
+      </AppBadge>
+    </AppPanel>
     <AppButton
       v-if="company"
       class="mb-4"
       type="button"
       variant="secondary"
+      :aria-expanded="editingDetails"
+      aria-controls="company-edit"
       @click="editingDetails = !editingDetails"
     >
       {{ editingDetails ? 'Hide details' : 'Edit details' }}
     </AppButton>
     <form
       v-if="company && editingDetails"
+      id="company-edit"
       class="form-measure space-y-4"
       @submit.prevent="save"
     >
@@ -225,9 +258,22 @@ async function save() {
     <template #tabs>
       <div
         v-if="company"
-        class="mt-8 grid gap-6 lg:grid-cols-2"
+        class="grid min-w-0 gap-5 lg:grid-cols-2 [overflow-wrap:anywhere]"
       >
         <AppPanel title="Contacts">
+          <AppAlert v-if="contactsError">
+            Could not load contacts. <button
+              type="button"
+              class="underline"
+              @click="refreshContacts()"
+            >
+              Retry
+            </button>
+          </AppAlert>
+          <SalesLoading
+            v-else-if="contactsPending"
+            label="Loading contacts"
+          />
           <ul class="space-y-2 text-sm">
             <li
               v-for="contact in contacts"
@@ -236,10 +282,13 @@ async function save() {
               <NuxtLink :to="`/contacts/${contact.id}`">
                 {{ contact.firstName }} {{ contact.lastName }}
               </NuxtLink>
+              <p class="text-muted">
+                {{ contact.title || 'No title added' }} | {{ contact.email || contact.phone || 'No communication details' }}
+              </p>
             </li>
           </ul>
           <p
-            v-if="!contacts?.length"
+            v-if="!contactsError && !contactsPending && !contacts?.length"
             class="text-sm text-muted"
           >
             No contacts yet.
@@ -252,6 +301,19 @@ async function save() {
           </NuxtLink>
         </AppPanel>
         <AppPanel title="Opportunities">
+          <AppAlert v-if="opportunitiesError">
+            Could not load opportunities. <button
+              type="button"
+              class="underline"
+              @click="refreshOpps()"
+            >
+              Retry
+            </button>
+          </AppAlert>
+          <SalesLoading
+            v-else-if="opportunitiesPending"
+            label="Loading opportunities"
+          />
           <ul class="space-y-2 text-sm">
             <li
               v-for="opportunity in opportunities"
@@ -266,7 +328,7 @@ async function save() {
             </li>
           </ul>
           <p
-            v-if="!opportunities?.length"
+            v-if="!opportunitiesError && !opportunitiesPending && !opportunities?.length"
             class="text-sm text-muted"
           >
             No opportunities yet.
@@ -279,6 +341,13 @@ async function save() {
           </NuxtLink>
         </AppPanel>
         <AppPanel title="Open activities">
+          <AppAlert v-if="activitiesError">
+            Could not load activities.
+          </AppAlert>
+          <SalesLoading
+            v-else-if="activitiesPending"
+            label="Loading activities"
+          />
           <ul class="space-y-2 text-sm">
             <li
               v-for="activity in activities"
@@ -292,7 +361,7 @@ async function save() {
             </li>
           </ul>
           <p
-            v-if="!activities?.length"
+            v-if="!activitiesError && !activitiesPending && !activities?.length"
             class="text-sm text-muted"
           >
             No open activities.

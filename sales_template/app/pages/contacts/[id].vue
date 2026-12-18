@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { mailtoHref, telHref } from '#shared/utils/lead-triage'
+
 definePageMeta({
   layout: 'internal',
   middleware: ['auth', 'sales'],
@@ -18,8 +20,16 @@ type Contact = {
   title: string | null
 }
 
-const { data: companies } = await useFetch<Company[]>('/api/companies')
+const { data: companies, error: companiesError, refresh: refreshCompanies } = await useFetch<Company[]>('/api/companies')
 const { data: contact, error, pending, refresh } = await useFetch<Contact>(() => `/api/contacts/${id.value}`)
+
+const { data: opportunities, error: opportunitiesError, pending: opportunitiesPending } = await useFetch<{ id: number, name: string, primaryContactId: number | null }[]>('/api/opportunities', {
+  query: computed(() => ({ accountId: contact.value?.accountId })),
+})
+const linkedDeals = computed(() => opportunities.value?.filter(row => row.primaryContactId === id.value) || [])
+const { data: activities, error: activitiesError, pending: activitiesPending } = await useFetch<{ id: number, description: string, type: string }[]>('/api/activities', {
+  query: computed(() => ({ contactId: id.value, queue: 'open' })),
+})
 
 useHead({
   title: computed(() => contact.value ? `${contact.value.firstName} ${contact.value.lastName}` : 'Contact'),
@@ -34,6 +44,8 @@ const title = ref('')
 const saving = ref(false)
 const notice = ref('')
 const formError = ref('')
+const editing = ref(false)
+const linkedCompany = computed(() => companies.value?.find(row => row.id === contact.value?.accountId))
 
 watch(contact, (value) => {
   if (!value) {
@@ -75,7 +87,16 @@ async function save() {
 </script>
 
 <template>
-  <AppRecordWorkspace :loading="pending && !contact">
+  <AppRecordWorkspace
+    class="[overflow-wrap:anywhere]"
+    :loading="pending && !contact"
+  >
+    <template #toolbar>
+      <NuxtLink
+        to="/contacts"
+        class="btn btn-subtle"
+      >Back to contacts</NuxtLink>
+    </template>
     <template #header>
       <p class="record-kind">
         Contact
@@ -83,6 +104,21 @@ async function save() {
       <h1 class="record-identity-name">
         {{ contact ? `${contact.firstName} ${contact.lastName}` : 'Contact' }}
       </h1>
+      <p class="record-meta">
+        {{ contact?.title || 'No title added' }}
+      </p>
+    </template>
+    <template #actions>
+      <AppButton
+        v-if="contact"
+        type="button"
+        variant="secondary"
+        :aria-expanded="editing"
+        aria-controls="contact-edit"
+        @click="editing = !editing"
+      >
+        {{ editing ? 'Hide form' : 'Edit contact' }}
+      </AppButton>
     </template>
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load this contact.' }}
@@ -93,9 +129,130 @@ async function save() {
     >
       {{ notice }}
     </AppAlert>
-    <form
+    <div
       v-if="contact"
-      class="form-measure grid gap-3 sm:grid-cols-2"
+      class="grid gap-5 lg:grid-cols-2 [overflow-wrap:anywhere]"
+    >
+      <AppPanel
+        title="Communication"
+        description="Reach out using the contact details on file."
+      >
+        <dl class="space-y-4 text-sm">
+          <div>
+            <dt class="text-muted">
+              Email
+            </dt><dd class="mt-1">
+              <a
+                v-if="mailtoHref(contact.email)"
+                :href="mailtoHref(contact.email)"
+                class="font-medium underline"
+              >{{ contact.email }}</a><span v-else>{{ contact.email || 'No email added' }}</span>
+            </dd>
+          </div>
+          <div>
+            <dt class="text-muted">
+              Phone
+            </dt><dd class="mt-1">
+              <a
+                v-if="contact.phone && /[0-9]/.test(contact.phone)"
+                :href="telHref(contact.phone)"
+                class="font-medium underline"
+              >{{ contact.phone }}</a><span v-else>{{ contact.phone || 'No phone added' }}</span>
+            </dd>
+          </div>
+        </dl>
+      </AppPanel>
+      <AppPanel
+        title="Linked company"
+        description="Continue with the wider relationship and its deals."
+      >
+        <NuxtLink
+          :to="`/companies/${contact.accountId}`"
+          class="record-item-title underline"
+        >{{ linkedCompany?.name || `Company #${contact.accountId}` }}</NuxtLink>
+        <p class="mt-3 text-sm text-muted">
+          View the company's contacts, opportunities and activity history.
+        </p>
+      </AppPanel>
+    </div>
+    <div
+      v-if="contact"
+      class="grid gap-5 lg:grid-cols-2"
+    >
+      <AppPanel title="Linked opportunities">
+        <AppAlert v-if="opportunitiesError">
+          Could not load linked opportunities.
+        </AppAlert>
+        <SalesLoading
+          v-else-if="opportunitiesPending"
+          label="Loading linked opportunities"
+        />
+        <ul
+          v-else-if="linkedDeals.length"
+          class="space-y-3 text-sm"
+        >
+          <li
+            v-for="deal in linkedDeals"
+            :key="deal.id"
+          >
+            <NuxtLink
+              :to="`/opportunities/${deal.id}`"
+              class="underline"
+            >{{ deal.name }}</NuxtLink>
+          </li>
+        </ul>
+        <p
+          v-else
+          class="text-sm text-muted"
+        >
+          No opportunities name this person as primary contact.
+        </p>
+      </AppPanel>
+      <AppPanel title="Open activities">
+        <AppAlert v-if="activitiesError">
+          Could not load contact activities.
+        </AppAlert>
+        <SalesLoading
+          v-else-if="activitiesPending"
+          label="Loading contact activities"
+        />
+        <ul
+          v-else-if="activities?.length"
+          class="space-y-3 text-sm"
+        >
+          <li
+            v-for="activity in activities"
+            :key="activity.id"
+          >
+            {{ activity.description }} <span class="text-muted">· {{ activity.type }}</span>
+          </li>
+        </ul>
+        <p
+          v-else
+          class="text-sm text-muted"
+        >
+          No open activities for this contact.
+        </p>
+        <NuxtLink
+          to="/activities"
+          class="btn btn-subtle mt-3"
+        >Activity queue</NuxtLink>
+      </AppPanel>
+    </div>
+    <AppAlert v-if="companiesError">
+      Could not load company choices.
+      <button
+        type="button"
+        class="underline"
+        @click="refreshCompanies()"
+      >
+        Retry companies
+      </button>
+    </AppAlert>
+    <form
+      v-if="contact && editing"
+      id="contact-edit"
+      class="panel p-4 form-measure grid gap-4 sm:grid-cols-2"
       @submit.prevent="save"
     >
       <AppField
@@ -105,6 +262,7 @@ async function save() {
         <select
           v-model="accountId"
           class="control"
+          :disabled="!!companiesError"
           required
         >
           <option

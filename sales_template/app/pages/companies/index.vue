@@ -74,15 +74,17 @@ async function create() {
 </script>
 
 <template>
-  <section class="space-y-6">
+  <section class="directory [overflow-wrap:anywhere]">
     <AppPageHeader
       title="Companies"
-      description="Start outbound academies here: Company → Contacts → Opportunity. This is not a Control Plane customer. Leads are for inbound interest."
+      description="Build relationships, meet the right people and move deals forward."
     >
       <template #actions>
         <AppButton
           type="button"
           variant="secondary"
+          :aria-expanded="creating"
+          aria-controls="company-create"
           @click="creating = !creating"
         >
           {{ creating ? 'Cancel' : 'New company' }}
@@ -91,9 +93,18 @@ async function create() {
     </AppPageHeader>
     <AppAlert v-if="error || errorMessage">
       {{ errorMessage || 'Could not load companies.' }}
+      <button
+        v-if="error"
+        type="button"
+        class="underline"
+        @click="refresh()"
+      >
+        Retry
+      </button>
     </AppAlert>
     <AppPanel
       v-if="creating"
+      id="company-create"
       title="New company"
     >
       <form
@@ -155,7 +166,9 @@ async function create() {
         <input
           v-model="search"
           class="control"
-          placeholder="Filter by name"
+          placeholder="Search companies"
+          type="search"
+          maxlength="200"
         >
       </AppField>
       <AppField label="Lifecycle">
@@ -176,19 +189,17 @@ async function create() {
         </select>
       </AppField>
     </div>
-    <p
-      v-if="pending && !companies"
-      class="text-sm text-muted"
-    >
-      Loading…
-    </p>
+    <SalesLoading
+      v-if="pending"
+      label="Loading companies"
+    />
     <AppEmpty
-      v-else-if="!companies?.length"
-      title="No companies yet"
-      description="Create a company to start outbound pursuit."
+      v-else-if="!error && !companies?.length"
+      :title="search || lifecycle ? 'No matching companies' : 'No companies yet'"
+      description="Try another search or create a company to begin."
     />
     <ul
-      v-else
+      v-else-if="!error"
       class="record-list"
     >
       <li
@@ -212,6 +223,9 @@ async function create() {
               <span v-if="company.city || company.state">
                 · {{ [company.city, company.state].filter(Boolean).join(', ') }}
               </span>
+            </p>
+            <p class="record-item-meta">
+              {{ company.phone || 'No phone added' }} | {{ company.website || 'No website added' }}
             </p>
           </div>
           <AppBadge :tone="company.active ? 'success' : 'muted'">
