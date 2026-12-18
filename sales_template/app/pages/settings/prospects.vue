@@ -182,7 +182,7 @@ function errorClass(key: string) {
             v-model="draft.form.enabled"
             type="checkbox"
           >
-          <span class="font-medium text-ink">Prospects is on for this Sales instance</span>
+          <span class="font-medium text-ink">Prospects is on for this app</span>
         </label>
         <p
           v-if="draft.form.senderPaused"

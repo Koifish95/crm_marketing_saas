@@ -48,6 +48,13 @@ const fileNote = ref('')
 const fileTooLarge = ref(false)
 const parsePreview = computed(() => pasted.value.trim() ? parseProspectImport(pasted.value) : null)
 const importDisabled = computed(() => prospectImportListDisabled(pasted.value))
+// New text in the box replaces the too-large message.
+watch(pasted, (value) => {
+  if (value.trim() && fileTooLarge.value) {
+    fileTooLarge.value = false
+    fileNote.value = ''
+  }
+})
 
 // A .csv or .txt file fills the box, so the list can be checked before it is imported.
 async function loadFile(event: Event) {
@@ -59,6 +66,8 @@ async function loadFile(event: Event) {
     return
   }
   if (prospectImportFileIsTooLarge(file.size)) {
+    // Drop the list loaded earlier, so Import list cannot run on it while this message shows.
+    pasted.value = ''
     fileTooLarge.value = true
     fileNote.value = PROSPECT_IMPORT_FILE_TOO_LARGE
     input.value = ''

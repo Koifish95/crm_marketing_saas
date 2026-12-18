@@ -46,8 +46,10 @@ describe('browser inquiry form endpoint is not gated by the server-to-server key
     })
   }
 
-  it('the shared browser form component only posts to the browser endpoint, never sends a secret', () => {
-    const source = readFileSync(new URL('../../app/components/PublicIntakeForm.vue', import.meta.url), 'utf8')
+  it('the live browser form component only posts to the browser endpoint, never sends a secret', () => {
+    // PublicInquiryExperience is the form /inquire and /t/{token} render.
+    const source = readFileSync(new URL('../../app/components/PublicInquiryExperience.vue', import.meta.url), 'utf8')
+    expect(source).toContain('\'/api/public/intake\'')
     expect(source).not.toContain('lead-intake')
     expect(source.toLowerCase()).not.toContain('x-intake-key')
   })

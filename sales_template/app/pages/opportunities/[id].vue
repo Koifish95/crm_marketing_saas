@@ -17,6 +17,7 @@ import { opportunityDueLabel } from '~/utils/opportunity-desk'
 import {
   OPPORTUNITY_WORKSPACE_SECTIONS,
   completionToggle,
+  formAfterSave,
   formDiffers,
   opportunityCloseRequest,
   opportunityNextAction,
@@ -166,6 +167,8 @@ const formError = ref('')
 // Set only by a details/stage save. Lost reason and notes are never force-synced
 // by that save: the PATCH does not send them, so typed Lost input must survive.
 let forceDetailsSync = false
+// What the running details save sent. Text typed after it was sent is kept.
+let sentDetails: ReturnType<typeof detailsForm> | null = null
 
 function detailsFrom(value: Opportunity) {
   return {
@@ -202,7 +205,9 @@ watch(opportunity, (value, previous) => {
   }
   const detailsDirtyBefore = previous ? formDiffers(detailsFrom(previous), detailsForm()) : false
   if (shouldSyncForm({ previousId: previous?.id, nextId: value.id, dirty: detailsDirtyBefore, force: forceDetailsSync })) {
-    const form = detailsFrom(value)
+    const form = forceDetailsSync && previous?.id === value.id
+      ? formAfterSave({ sent: sentDetails, current: detailsForm(), saved: detailsFrom(value) })
+      : detailsFrom(value)
     name.value = form.name
     notes.value = form.notes
     primaryContactId.value = form.primaryContactId
@@ -297,6 +302,7 @@ async function save(nextStage?: 'working' | 'proposal_quote' | 'decision') {
   formError.value = ''
   notice.value = ''
   saving.value = true
+  sentDetails = detailsForm()
   try {
     await $fetch(`/api/opportunities/${id.value}`, {
       method: 'PATCH',
@@ -319,6 +325,7 @@ async function save(nextStage?: 'working' | 'proposal_quote' | 'decision') {
     formError.value = err.data?.message || 'Could not save.'
   } finally {
     forceDetailsSync = false
+    sentDetails = null
     saving.value = false
   }
 }

@@ -22,7 +22,7 @@ const FIXTURE = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     :root { --color-muted: #5c6570; --color-ink: #1a1a1a; --color-line: #ddd; --color-paper: #fff; --color-canvas: #f6f4ef; --color-brand-700: #1d4ed8; --sales-rail-active-bg: #e4ede6; --sales-rail-active-ink: #124b32; --sales-shadow: none; --sales-banner-h: 0px; --sales-rail-w: 14rem; }
-    html, body { margin: 0; font-family: Segoe UI, sans-serif; }
+    html, body { margin: 0; font-family: 'Segoe UI', 'Liberation Sans', Arial, sans-serif; }
     .font-display { font-family: Georgia, serif; }
     .text-2xl { font-size: 1.5rem; line-height: 2rem; }
     .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
@@ -62,29 +62,67 @@ const FIXTURE = `<!doctype html>
 </html>
 `
 
+/** Chrome, Edge or Chromium: an explicit path first, then the usual Windows, Linux and macOS installs. */
 function findBrowser() {
+  const explicit = process.env.SALES_BROWSER_PATH || process.env.CHROME_PATH || process.env.CHROME_BIN
   const candidates = [
+    ...(explicit ? [explicit] : []),
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/snap/bin/chromium',
+    '/usr/bin/microsoft-edge',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
   ]
   return candidates.find(path => existsSync(path)) ?? null
 }
 
-async function waitForDebugger(port: number) {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`)
-      if (response.ok) {
-        return await response.json() as { webSocketDebuggerUrl: string }
+/**
+ * Waits for Chrome to print its DevTools address and returns the port it chose.
+ * A cold start on a CI runner can take several seconds. If Chrome exits or never
+ * listens, the error carries the end of its output so CI shows why.
+ */
+function waitForDebugger(child: ChildProcess, timeoutMs = 25000) {
+  return new Promise<number>((resolve, reject) => {
+    let output = ''
+    const tail = () => output.trim().split('\n').slice(-15).join('\n')
+    const finish = (error: Error | null, port?: number) => {
+      clearTimeout(timer)
+      child.stderr?.off('data', onData)
+      child.off('exit', onExit)
+      child.off('error', onError)
+      if (error) {
+        reject(error)
+      } else {
+        resolve(port!)
       }
-    } catch {
-      // Browser is still starting.
     }
-    await new Promise(resolve => setTimeout(resolve, 150))
-  }
-  throw new Error('Headless browser debugging port did not come up.')
+    const onData = (chunk: Buffer) => {
+      output += chunk.toString()
+      const match = output.match(/DevTools listening on ws:\/\/[^:/\s]+:(\d+)\//)
+      if (match) {
+        finish(null, Number(match[1]))
+      }
+    }
+    const onExit = (code: number | null, signal: string | null) => {
+      finish(new Error(`Headless browser exited before its debugging port came up (code ${code}, signal ${signal}).\n${tail()}`))
+    }
+    const onError = (error: Error) => {
+      finish(new Error(`Headless browser could not start: ${error.message}`))
+    }
+    const timer = setTimeout(() => {
+      finish(new Error(`Headless browser debugging port did not come up within ${timeoutMs} ms.\n${tail()}`))
+    }, timeoutMs)
+    child.stderr?.on('data', onData)
+    child.once('exit', onExit)
+    child.once('error', onError)
+  })
 }
 
 class Cdp {
@@ -177,7 +215,16 @@ async function measure(cdp: Cdp, viewport: number, listWidth: number, inspector:
 }
 
 const browserPath = findBrowser()
-const debugPort = 20418
+// CI (GitHub sets CI=true) or SALES_BROWSER_TESTS=1 expects this test to run, so a
+// missing browser fails clearly there instead of skipping silently.
+const browserExpected = Boolean(process.env.CI) || process.env.SALES_BROWSER_TESTS === '1'
+
+describe.runIf(!browserPath && browserExpected)('opportunities desk: header layout browser', () => {
+  it('finds Chrome, Edge or Chromium', () => {
+    throw new Error('No Chrome, Edge or Chromium found for the header layout test. Install one or set SALES_BROWSER_PATH.')
+  })
+})
+
 let browser: ChildProcess | undefined
 let profileDir = ''
 let pageCdp: Cdp | undefined
@@ -193,11 +240,17 @@ describe.skipIf(!browserPath)('opportunities desk: header layout in a browser', 
       '--headless=new',
       '--disable-gpu',
       '--no-first-run',
-      `--remote-debugging-port=${debugPort}`,
+      // Linux CI runners may not allow Chrome's user-namespace sandbox. The page is a local fixture.
+      // Small /dev/shm on CI containers can crash Chrome at start.
+      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+      // Port 0 lets Chrome pick a free port, so parallel runs never collide.
+      '--remote-debugging-port=0',
       `--user-data-dir=${profileDir}`,
       fixtureUrl,
-    ], { stdio: 'ignore' })
-    await waitForDebugger(debugPort)
+    ], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const debugPort = await waitForDebugger(browser)
+    // Keep draining Chrome's log so a full pipe never blocks it.
+    browser.stderr?.resume()
     let page: { webSocketDebuggerUrl: string } | undefined
     for (let attempt = 0; attempt < 20 && !page; attempt += 1) {
       const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json() as Array<{ type?: string, url?: string, webSocketDebuggerUrl: string }>
@@ -214,7 +267,7 @@ describe.skipIf(!browserPath)('opportunities desk: header layout in a browser', 
     await pageCdp.send('Page.enable')
     await pageCdp.send('Page.navigate', { url: fixtureUrl })
     await new Promise(resolve => setTimeout(resolve, 300))
-  }, 30000)
+  }, 45000)
 
   afterAll(async () => {
     if (browser?.pid) {

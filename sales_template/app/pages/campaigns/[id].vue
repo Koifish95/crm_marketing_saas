@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CAMPAIGN_STATUSES, campaignStatusLabel } from '#shared/utils/catalog'
+import { toBusinessDate } from '#shared/utils/time'
 import {
   campaignBudgetDollarsFromCents,
   campaignBudgetLabel,
@@ -67,7 +68,9 @@ const saving = ref(false)
 const notice = ref('')
 const formError = ref('')
 const editingDetails = ref(false)
-const origin = computed(() => (import.meta.client ? window.location.origin : ''))
+// Same value on the server and in the browser, so the tracking URLs hydrate cleanly.
+const requestUrl = useRequestURL()
+const origin = computed(() => requestUrl.origin)
 const performance = computed(() => campaignPerformanceFor(id.value, dashboard.value?.campaigns))
 const trackingOutcomes = computed(() => campaignTrackingFor(id.value, dashboard.value?.trackingLinks))
 
@@ -199,7 +202,9 @@ function dateLabel(value: string | Date | null) {
   if (!value) {
     return 'Not set'
   }
-  return new Date(value).toLocaleDateString()
+  const ms = new Date(value).getTime()
+  // Business time zone on server and browser alike, so the date hydrates cleanly.
+  return Number.isNaN(ms) ? 'Not set' : toBusinessDate(ms)
 }
 </script>
 
@@ -211,7 +216,7 @@ function dateLabel(value: string | Date | null) {
     <template #toolbar>
       <NuxtLink
         to="/campaigns"
-        class="btn btn-subtle"
+        class="btn btn-subtle campaign-back"
       >Back to campaigns</NuxtLink>
     </template>
     <template #header>
@@ -259,7 +264,8 @@ function dateLabel(value: string | Date | null) {
       description="Clicks, captured leads and wins sit next to the campaign controls."
     >
       <CampaignsOutcomes
-        :performance="performance ? { ...performance, budgetCents: campaign.budgetCents } : { id: campaign.id, name: campaign.name, clicks: 0, leads: 0, clickToLead: null, opportunities: 0, wonCount: 0, wonOneTimeCents: 0, wonMrrCents: 0, budgetCents: campaign.budgetCents }"
+        :performance="outcomesError ? null : performance ? { ...performance, budgetCents: campaign.budgetCents } : { id: campaign.id, name: campaign.name, clicks: 0, leads: 0, clickToLead: null, opportunities: 0, wonCount: 0, wonOneTimeCents: 0, wonMrrCents: 0, budgetCents: campaign.budgetCents }"
+        :budget-cents="campaign.budgetCents"
         :pending="outcomesPending"
         :error="Boolean(outcomesError)"
       />
@@ -411,7 +417,7 @@ function dateLabel(value: string | Date | null) {
                 {{ link.label }}
               </p>
               <p class="text-muted">
-                {{ sourceLabel(link.sourceId) }} · {{ link.clickCount }} clicks · {{ trackingOutcome(link.id)?.leads ?? 0 }} leads · {{ campaignClickToLeadLabel(trackingOutcome(link.id)?.clickToLead ?? null) }} · {{ link.active ? 'Active' : 'Inactive' }}
+                {{ sourceLabel(link.sourceId) }} · {{ link.clickCount }} clicks · {{ outcomesError ? '—' : (trackingOutcome(link.id)?.leads ?? 0) }} leads · {{ campaignClickToLeadLabel(outcomesError ? null : (trackingOutcome(link.id)?.clickToLead ?? null)) }} · {{ link.active ? 'Active' : 'Inactive' }}
               </p>
               <p class="mt-1 break-all text-xs">
                 {{ origin }}/t/{{ link.token }}
@@ -495,6 +501,19 @@ function dateLabel(value: string | Date | null) {
 </template>
 
 <style scoped>
+/* Same left edge as the other record back links (companies, contacts) on a phone. */
+.campaign-back {
+  margin-left: 0;
+  padding-left: 1rem;
+  align-self: flex-start;
+}
+
+@media (min-width: 640px) {
+  .campaign-back {
+    padding-left: 1.25rem;
+  }
+}
+
 .campaign-record :deep(.record-identity-name),
 .campaign-record :deep(.record-meta) {
   overflow-wrap: anywhere;

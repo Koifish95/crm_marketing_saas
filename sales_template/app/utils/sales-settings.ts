@@ -205,7 +205,7 @@ export function prospectConsequences(saved: PublicProspectDeskConfig, draft: Pro
     list.push('Turns Prospects off. The Prospects page and menu item are hidden for everyone.')
   }
   if (!saved.enabled && next.enabled) {
-    list.push('Turns Prospects on for this Sales instance.')
+    list.push('Turns Prospects on for this app.')
   }
   if (Number(next.dailyCap) > saved.dailyCap) {
     list.push(`Raises the daily send cap from ${saved.dailyCap} to ${next.dailyCap}.`)

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { listRegisteredAccessRights } from '@crm/core/shared/utils/permission-catalog'
-import { SEEDED_USER_ROLES, SEEDED_USER_ROLE_RIGHTS } from '#shared/utils/access-rights'
+import { SEEDED_USER_ROLES, SEEDED_USER_ROLE_RIGHTS, salesAccessRightList } from '#shared/utils/access-rights'
 
 definePageMeta({
   layout: 'internal',
@@ -11,7 +10,9 @@ useHead({
   title: 'Access',
 })
 
-const rights = listRegisteredAccessRights()
+// Read Sales' own list, not the Core registry: in the server render the page can get a
+// separate, empty copy of that registry, which caused a hydration mismatch.
+const rights = salesAccessRightList()
 const roles = SEEDED_USER_ROLES.map(role => ({
   ...role,
   rights: (SEEDED_USER_ROLE_RIGHTS[role.code] ?? []).map(code => rights.find(right => right.code === code)?.label ?? code),
@@ -77,7 +78,7 @@ const roles = SEEDED_USER_ROLES.map(role => ({
 
     <SalesRowGroup
       title="Starting roles"
-      description="Roles seeded for a new Sales instance and the rights each one grants. Administrators can open every Sales page."
+      description="Roles this app starts with and the rights each one grants. Administrators can open every Sales page."
       as="ul"
     >
       <li

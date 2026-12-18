@@ -368,6 +368,25 @@ export function shouldSyncForm(input: { previousId: number | null | undefined, n
   return !input.dirty
 }
 
+/**
+ * The form after a save finishes. A field the person changed while the save
+ * was running keeps the typed text (so it reads as unsaved); every other field
+ * takes the saved value. With no sent snapshot, the saved record wins.
+ */
+export function formAfterSave<T extends Record<string, string>>(input: { sent: T | null, current: T, saved: T }): T {
+  const { sent, current, saved } = input
+  if (!sent) {
+    return { ...saved }
+  }
+  const next = { ...saved }
+  for (const key of Object.keys(saved) as (keyof T)[]) {
+    if (current[key] !== sent[key]) {
+      next[key] = current[key]
+    }
+  }
+  return next
+}
+
 export type CompletionEntryPoint = 'next' | 'list'
 
 /**

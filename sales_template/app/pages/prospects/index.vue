@@ -1,12 +1,7 @@
 <script setup lang="ts">
 import { prospectCategoryLabel } from '#shared/utils/prospect-categories'
 import { prospectStatusLabel } from '#shared/utils/prospect'
-import {
-  cancelProspectApprove,
-  moveFocusToProspectConfirm,
-  requestProspectApprove,
-  requestProspectBulkApprove,
-} from '~/utils/prospects-review'
+import { focusProspectApproveConfirm, prospectDeskApprove } from '~/utils/prospects-review'
 
 definePageMeta({
   layout: 'internal',
@@ -92,9 +87,6 @@ const run = ref<Run | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | undefined
 const clock = ref(Date.now())
 let clockTimer: ReturnType<typeof setInterval> | undefined
-function focusConfirm() {
-  document.querySelector<HTMLElement>('[data-testid="prospect-approve-confirm"]')?.focus()
-}
 
 const runIsActive = computed(() => run.value?.status === 'running')
 const runElapsed = computed(() => {
@@ -335,29 +327,12 @@ function errorMessage(caught: unknown, fallback: string) {
   return err.data?.message || fallback
 }
 
-async function beginApprove(id: number) {
-  const next = requestProspectApprove(id)
-  confirmingBulk.value = next.confirmingBulk
-  confirmingId.value = next.confirmingId
-  if (next.focusConfirm) {
-    await moveFocusToProspectConfirm(nextTick, focusConfirm)
-  }
-}
-
-async function beginBulkApprove() {
-  const next = requestProspectBulkApprove()
-  confirmingId.value = next.confirmingId
-  confirmingBulk.value = next.confirmingBulk
-  if (next.focusConfirm) {
-    await moveFocusToProspectConfirm(nextTick, focusConfirm)
-  }
-}
-
-function cancelApprove() {
-  const next = cancelProspectApprove()
-  confirmingBulk.value = next.confirmingBulk
-  confirmingId.value = next.confirmingId
-}
+// First click and Cancel only show or hide the confirm step; "Yes, approve" sends.
+const {
+  begin: beginApprove,
+  beginBulk: beginBulkApprove,
+  cancel: cancelApprove,
+} = prospectDeskApprove({ confirmingId, confirmingBulk }, { afterRender: nextTick, focusConfirm: () => focusProspectApproveConfirm() })
 
 async function approve(ids: number[]) {
   formError.value = ''
