@@ -371,6 +371,27 @@ export function touchDueAt(sequenceStartedAtMs: number, dayOffset: number) {
   return denverDayStartUtc(addCalendarDays(denverYmd(sequenceStartedAtMs), dayOffset))
 }
 
+// What still stands between the desk and its first send, in the owner's words.
+export function mailboxMissing(config: ProspectDeskConfig) {
+  const missing: string[] = []
+  if (!config.smtpHost || !config.imapHost || !config.mailboxUsername) {
+    missing.push('the mailbox connection')
+  }
+  if (!config.mailboxPassword) {
+    missing.push('the mailbox password')
+  }
+  if (!config.postalAddress) {
+    missing.push('the postal address')
+  }
+  if (!config.unsubscribeLine) {
+    missing.push('the unsubscribe line')
+  }
+  if (!config.templates.every(template => template.subject && template.body)) {
+    missing.push('all three emails')
+  }
+  return missing
+}
+
 export function mailboxReady(config: ProspectDeskConfig) {
   return Boolean(
     config.smtpHost

@@ -201,3 +201,13 @@ describe('look for emails again retries sites that did not load', () => {
     expect(stored).toMatchObject({ email: 'jobs@roofdoctor.example', outreachStatus: 'awaiting_approval' })
   })
 })
+
+describe('what still blocks the first send', () => {
+  it('names each missing piece in plain words', async () => {
+    const { baseProspectDeskConfig, mailboxMissing } = await import('../../shared/utils/prospect-desk')
+    const ready = { ...baseProspectDeskConfig(), smtpHost: 'smtp.gmail.com', imapHost: 'imap.gmail.com', mailboxUsername: 'x@gmail.com', mailboxPassword: 'p', postalAddress: 'PO Box 1' }
+    expect(mailboxMissing(ready)).toEqual([])
+    expect(mailboxMissing({ ...ready, postalAddress: '' })).toEqual(['the postal address'])
+    expect(mailboxMissing({ ...ready, mailboxPassword: '', postalAddress: '' })).toEqual(['the mailbox password', 'the postal address'])
+  })
+})

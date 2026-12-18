@@ -51,6 +51,7 @@ type Desk = {
   senderPaused: boolean
   senderPausedReason: string | null
   mailboxReady: boolean
+  mailboxMissing?: string[]
   capReached: boolean
   blockReason: string | null
   view: string
@@ -381,7 +382,11 @@ onBeforeUnmount(stopWatchingRun)
         v-else-if="data && !data.mailboxReady"
         tone="info"
       >
-        Connect the mailbox and add the postal address before anything sends.
+        Nothing sends yet. Still needed in Desk settings: {{ (data.mailboxMissing?.length ? data.mailboxMissing : ['the mailbox connection and postal address']).join(', ') }}.
+        <NuxtLink
+          to="/settings/prospects"
+          class="font-medium underline"
+        >Open Desk settings</NuxtLink>
       </AppAlert>
       <AppAlert v-else-if="data?.capReached">
         Today's cap of {{ data.sendingCap }} is reached. Approved businesses stay in the backlog.

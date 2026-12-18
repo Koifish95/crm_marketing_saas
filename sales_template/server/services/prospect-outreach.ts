@@ -5,6 +5,7 @@ import type { Database } from '../database'
 import { salesProspectMessages, salesProspects } from '../database/schema'
 import {
   classifyProspectReply,
+  mailboxMissing,
   mailboxReady,
   nextSequenceStep,
   publicProspectDeskConfig,
@@ -359,6 +360,7 @@ export async function prospectDeskSummary(db: Database, nowMs = utcNowMs()) {
     senderPaused: config.senderPaused,
     senderPausedReason: config.senderPausedReason,
     mailboxReady: mailboxReady(config),
+    mailboxMissing: mailboxMissing(config),
     capReached: sentToday >= config.dailyCap,
     blockReason: senderBlockReason(config, nowMs, sentToday, null),
   }
