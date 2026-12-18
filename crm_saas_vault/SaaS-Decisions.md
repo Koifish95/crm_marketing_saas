@@ -25,6 +25,22 @@ Decision: what we chose
 
 ---
 
+## 2026-12-17 — Price: $200 / month; setup waived for the first 3 who sign for 12 months
+
+Status: working decision (Scott in chat 2026-12-17). Supersedes the prices in "2026-12-08 — Working price for website + Sales CRM".
+
+Context: cold-emailed strangers are unlikely to pay $1,000 up front to an unknown company, and two or three more customers like Top Tier are worth more now than setup fees.
+
+Decision:
+
+- **$200 / month** for website + Nuxxion Sales. No separate founding monthly price.
+- **Setup $1,000**, **waived for the first 3 new customers** who sign a **12-month agreement**. If they cancel before 12 months, the $1,000 setup is owed. Ask each for a testimonial and permission to name them.
+- From customer 4: $1,000 setup. If setup proves to be what stops sales, try $500 next.
+- Top Tier Hauling keeps its agreed $175 / month.
+- Still open: CRM-only package price, hours included each month, the written agreement itself.
+
+---
+
 ## 2026-12-17 — Prospect desk sells to local service businesses; Nuxxion sells itself through it
 
 Status: accepted (Scott in chat 2026-12-11 to 2026-12-17; WO-2026-12-17-sales-desk-local-services)
@@ -44,7 +60,7 @@ Decision:
 
 ## 2026-12-08 — Working price for website + Sales CRM
 
-Status: working decision (Scott in chat 2026-12-08: "we'll go with that for now")
+Status: superseded 2026-12-17 by "Price: $200 / month; setup waived for the first 3 who sign for 12 months" (was a working decision, Scott in chat 2026-12-08: "we'll go with that for now")
 
 Context: outreach needs a price. Direction chosen the same day: sell Nuxxion Sales with a website to local service businesses (hauling, excavation, landscaping, cleaning, contractors), the package Top Tier Hauling already pays for. Top Tier pays $175 / month. L1 and L2 in [[Customer-1-Commercial]] were blocked.
 

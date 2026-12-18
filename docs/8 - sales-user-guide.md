@@ -149,7 +149,7 @@ Staff need Access Rights **View Sales** / **Manage Sales** (seeded role **Sales 
 
 ## Offers and commercial lines
 
-**When:** You are quoting what you sell (for SIC: website + Sales, $1,000 setup and $199/month), or editing your catalog.
+**When:** You are quoting what you sell (for SIC: website + Sales, $200/month and $1,000 setup), or editing your catalog.
 
 A new account starts with two starter offers (editable, **Sales-owned**, not a platform catalog): **Monthly plan** (monthly) and **Setup** (one-time). Rename and reprice them freely; they are added only to an account with no offers, so a rename is never undone. Accounts created before 2026-12-17 may still show the old "Martial Arts CRM" and "Provisioning / Setup" offers: untick **Active** on any you do not use.
 

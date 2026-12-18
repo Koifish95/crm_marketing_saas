@@ -14,14 +14,14 @@ tags:
 
 Repository support only. **Do not treat this as legal approval or a sold contract.**
 
-## Decided (Scott, 2026-12-08, "for now")
+## Decided (Scott, 2026-12-08 "for now"; updated 2026-12-17)
 
-Working prices for the **website + Nuxxion Sales** package sold to local service businesses. Decision: [[SaaS-Decisions#2026-12-08 — Working price for website + Sales CRM]].
+Working prices for the **website + Nuxxion Sales** package sold to local service businesses. Decision: [[SaaS-Decisions#2026-12-17 — Price: $200 / month; setup waived for the first 3 who sign for 12 months]] (replaces the 2026-12-08 prices).
 
 | ID | Item | Price |
 |---|---|---|
-| L1 | Monthly price | **$199 / month**. Founding customers: **$175 / month** (Top Tier Hauling's current price; also offered to the first few new customers) |
-| L2 | Setup fee | **$1,000** (site build, pages, quote form, Nuxxion setup, one round of changes) |
+| L1 | Monthly price | **$200 / month**. Top Tier Hauling keeps its agreed $175 / month |
+| L2 | Setup fee | **$1,000** (site build, pages, quote form, Nuxxion setup, one round of changes). **Waived for the first 3 new customers who sign a 12-month agreement**; owed if they cancel early |
 
 Not yet decided: a CRM-only package for a business that keeps its own website (suggested, not approved: $300 setup, about $99 / month), and what the monthly price includes in Scott's hours.
 

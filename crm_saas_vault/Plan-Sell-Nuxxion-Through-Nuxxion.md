@@ -53,7 +53,7 @@ Recommendation: **B plus A** for now (import, plus OpenStreetMap as one source a
 
 | # | Step | Code? | Notes |
 |---|---|---|---|
-| 1 | **Make Strategic Insights PROD the real company CRM.** Sign in, set the offers to the website + Sales package ($1,000 setup, $199/month, founding $175), skip the 18 Texas gyms (Skip, not delete). | No | Settings only. Upgrade to the current release first, after a backup. |
+| 1 | **Make Strategic Insights PROD the real company CRM.** Sign in, set the offers to the website + Sales package ($200/month; $1,000 setup, waived for the first 3 who sign for 12 months), skip the 18 Texas gyms (Skip, not delete). | No | Settings only. Upgrade to the current release first, after a backup. |
 | 2 | **Outreach mailbox.** Connect a Strategic Insights mailbox (SMTP + IMAP) with SPF, DKIM and DMARC set on its domain. Think about a separate sending domain so cold email can't hurt the main one. | No (DNS + settings) | Customer-facing DNS needs Scott's go-ahead. |
 | 3 | **Retarget the desk** (work order): a "target trades" setting in place of the hard-coded gym search; neutral words ("business", `{{business}}`, keeping `{{academy}}` as an alias); opportunity name from the offer; geography as **target** areas (Utah, a city list or a radius) instead of excluded states. | Yes | Keeps the approve-first rule, the cap, the send window and stop-on-reply. |
 | 4 | **Prospect source** (decision above): an import/add screen, with OpenStreetMap as one source. | Yes | Same dedupe rules (domain, then name + city + state). |
@@ -133,6 +133,8 @@ The desk accepts only `{{academy}}` (business name), `{{city}}`, `{{address}}` a
 > {{unsubscribe}}
 
 The desk's "Postal address" field is required for cold email (CAN-SPAM): use a business mailing address or PO box, not a home address if avoidable.
+
+**2026-12-17, applied to Strategic Insights PROD** (after backup `ed079d03-8255-49e5-8a81-ff9cee8ae4e6`): these three drafts installed with `{{business}}` and `{{address}}` above `{{unsubscribe}}`; all 50 states; the ten default business types; "What you are selling" = "Website + Sales CRM"; offers #3 and #4 set inactive; the 18 Texas gyms skipped. Still needed from Scott: postal address, wording review, the first Utah businesses.
 
 ## Open questions for Scott
 
