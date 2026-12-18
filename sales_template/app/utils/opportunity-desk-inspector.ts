@@ -4,6 +4,7 @@ import {
   opportunityDeskApplySelectedQuery,
   opportunityDeskClose,
   opportunityDeskOnInspectorHidden,
+  opportunityDeskOnInspectorShown,
   opportunityDeskOnOverlayChange,
   opportunityDeskRestoreOnMount,
   opportunityDeskSelectRow,
@@ -46,10 +47,17 @@ export function useOpportunityDeskInspector(options: {
   })
   const overlayOpen = computed(() => overlay.value && shownId.value != null)
 
+  // What the last render showed. `shownId` can already be ahead of the page.
+  let renderedId = shownId.value
+  watch(shownId, (id) => {
+    renderedId = id
+  }, { flush: 'post' })
+
   async function apply(action: OpportunityDeskSessionAction, sync: boolean) {
     if (!action.changed) {
       return
     }
+    const wasShown = renderedId != null
     selectedId.value = action.selectedId
     if (sync) {
       syncQuery()
@@ -58,20 +66,21 @@ export function useOpportunityDeskInspector(options: {
     if (action.restoreScroll) {
       dom.scrollTo(action.scrollY)
     }
-    if (action.focus === 'heading') {
+    if (action.focus === 'heading' && shownId.value != null) {
       dom.focusHeading()
-    } else if (action.focus === 'row') {
+    } else if (action.focus === 'row' && wasShown) {
       dom.focusReturn(action.focusRowId)
     }
   }
 
   /*
-   * Same selection, visibility changed (stage filter, search, back/forward).
-   * Runs before the DOM update so it can see whether focus was inside the
-   * inspector that is about to be removed.
+   * Visibility changes of a kept selection (stage filter, search, back/forward).
+   * Opening and closing go through apply(). Runs before the DOM update so it can
+   * see whether focus was inside the inspector that is about to be removed, and
+   * where the list was scrolled before the inspector covers it.
    */
   watch([shownId, selectedId], async ([now, id], [before, previousId]) => {
-    if (id !== previousId || now === before) {
+    if (now === before || id == null) {
       return
     }
     if (now == null) {
@@ -83,8 +92,15 @@ export function useOpportunityDeskInspector(options: {
       }
       return
     }
+    if (id !== previousId) {
+      return
+    }
+    const scrollY = dom.scrollY()
+    const focusInside = dom.inspectorHasFocus()
     await nextTick()
-    await apply(opportunityDeskOnOverlayChange(session, overlay.value, dom.scrollY(), dom.inspectorHasFocus()), false)
+    if (shownId.value === now) {
+      await apply(opportunityDeskOnInspectorShown(session, overlay.value, scrollY, focusInside), false)
+    }
   })
 
   watch(overlayOpen, on => dom.setChromeInert(on), { flush: 'post' })
@@ -108,7 +124,8 @@ export function useOpportunityDeskInspector(options: {
       }
     },
     async applyQuery(nextSelected: number | null) {
-      await apply(opportunityDeskApplySelectedQuery(session, nextSelected, dom.scrollY(), overlay.value), false)
+      const willShow = visibleRows.value.some(row => row.id === nextSelected)
+      await apply(opportunityDeskApplySelectedQuery(session, nextSelected, dom.scrollY(), overlay.value, willShow), false)
     },
     async select(id: number) {
       await apply(opportunityDeskSelectRow(session, id, dom.scrollY()), true)

@@ -77,9 +77,9 @@ export function opportunityDeskSelectRow(
   id: number,
   scrollY: number,
 ): OpportunityDeskSessionAction {
-  if (session.selectedId == null) {
-    rememberScroll(session, scrollY)
-  }
+  // Not only when nothing is selected: a filter may have hidden the previous
+  // selection, which forgot its position. An open inspector keeps its own.
+  rememberScroll(session, scrollY)
   session.selectedId = id
   session.returnFocusId = id
   return {
@@ -96,12 +96,15 @@ export function opportunityDeskSelectRow(
  * Later `?selected=` changes (reload already handled on mount, plus
  * back/forward and query-only reuse). Opening from the query saves scroll
  * the same way a row click does. Clearing the query closes and restores.
+ * When filters hide the new row (`willShow` false), nothing opens yet, so the
+ * scroll is saved only once it is shown.
  */
 export function opportunityDeskApplySelectedQuery(
   session: OpportunityDeskSession,
   nextSelected: number | null,
   scrollY: number,
   overlay: boolean,
+  willShow = true,
 ): OpportunityDeskSessionAction {
   if (session.selectedId === nextSelected) {
     return idleAction(session)
@@ -109,13 +112,15 @@ export function opportunityDeskApplySelectedQuery(
   if (nextSelected == null) {
     return opportunityDeskClose(session, overlay)
   }
-  rememberScroll(session, scrollY)
+  if (willShow) {
+    rememberScroll(session, scrollY)
+  }
   session.selectedId = nextSelected
   session.returnFocusId = nextSelected
   return {
     changed: true,
     selectedId: nextSelected,
-    focus: 'heading',
+    focus: willShow ? 'heading' : null,
     restoreScroll: false,
     scrollY: session.savedScrollY,
     focusRowId: nextSelected,
@@ -166,10 +171,34 @@ export function opportunityDeskOnOverlayChange(
 }
 
 /**
- * The selection stays, but a stage or search change hid its row, so the
- * inspector unmounted. Forget the saved scroll; showing it again saves a
- * fresh position like a new open.
+ * A selection is kept, but its row is filtered out, so the inspector
+ * unmounted. `scrollSaved` is true only while an inspector is shown.
  */
 export function opportunityDeskOnInspectorHidden(session: OpportunityDeskSession) {
   session.scrollSaved = false
+}
+
+/**
+ * A filter or search change shows the kept selection again. Save the scroll on
+ * every layout, so closing after a later resize never restores an old value.
+ * Only the overlay covers the list, so only there does focus have to move.
+ */
+export function opportunityDeskOnInspectorShown(
+  session: OpportunityDeskSession,
+  overlay: boolean,
+  scrollY: number,
+  focusInsideInspector: boolean,
+): OpportunityDeskSessionAction {
+  if (session.selectedId == null) {
+    return idleAction(session)
+  }
+  rememberScroll(session, scrollY)
+  return {
+    changed: true,
+    selectedId: session.selectedId,
+    focus: overlay && !focusInsideInspector ? 'heading' : null,
+    restoreScroll: false,
+    scrollY: session.savedScrollY,
+    focusRowId: session.returnFocusId,
+  }
 }

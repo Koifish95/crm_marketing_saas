@@ -22,6 +22,8 @@ import {
   createOpportunityDeskSession,
   opportunityDeskApplySelectedQuery,
   opportunityDeskClose,
+  opportunityDeskOnInspectorHidden,
+  opportunityDeskOnInspectorShown,
   opportunityDeskOnOverlayChange,
   opportunityDeskRestoreOnMount,
   opportunityDeskSelectRow,
@@ -302,6 +304,40 @@ describe('opportunities desk: inspector session', () => {
     expect(closed.scrollY).toBe(180)
     expect(closed.focusRowId).toBe(2)
     expect(session.scrollSaved).toBe(false)
+  })
+
+  it('selecting another row after the first was hidden saves the position at the second', () => {
+    const session = createOpportunityDeskSession(null)
+    opportunityDeskSelectRow(session, 1, 180)
+    opportunityDeskOnInspectorHidden(session)
+    opportunityDeskSelectRow(session, 2, 420)
+    expect(opportunityDeskClose(session, true)).toMatchObject({ restoreScroll: true, scrollY: 420, focusRowId: 2 })
+  })
+
+  it('closing while the selection is hidden restores no scroll', () => {
+    const session = createOpportunityDeskSession(null)
+    opportunityDeskSelectRow(session, 1, 180)
+    opportunityDeskOnInspectorHidden(session)
+    expect(opportunityDeskClose(session, true).restoreScroll).toBe(false)
+  })
+
+  it('showing the kept selection again saves scroll on every layout and asks for focus only on the overlay', () => {
+    for (const overlay of [true, false]) {
+      const session = createOpportunityDeskSession(null)
+      opportunityDeskSelectRow(session, 1, 180)
+      opportunityDeskOnInspectorHidden(session)
+      expect(opportunityDeskOnInspectorShown(session, overlay, 60, false).focus).toBe(overlay ? 'heading' : null)
+      expect(opportunityDeskOnInspectorShown(session, overlay, 999, true).focus).toBeNull()
+      expect(opportunityDeskClose(session, true)).toMatchObject({ restoreScroll: true, scrollY: 60 })
+    }
+  })
+
+  it('a query for a row the filters hide saves nothing until it is shown', () => {
+    const session = createOpportunityDeskSession(null)
+    expect(opportunityDeskApplySelectedQuery(session, 5, 300, true, false)).toMatchObject({ selectedId: 5, focus: null })
+    expect(session.scrollSaved).toBe(false)
+    opportunityDeskOnInspectorShown(session, true, 500, false)
+    expect(session.savedScrollY).toBe(500)
   })
 
   it('does not restore a stale zero scroll when close never saved a position', () => {
@@ -634,6 +670,121 @@ describe('opportunities desk: inspector visibility transitions (reactive control
     await settle()
     expect(h.calls).toContain('focus:heading')
     expect(h.state.inert).toBe(true)
+    h.stop()
+  })
+
+  it('selecting another row after a filter hid the first one saves the new scroll position', async () => {
+    const h = deskHarness({ overlay: true })
+    h.state.scrollY = 300
+    await h.desk.select(1)
+    await settle()
+    h.search.value = 'Opp 3'
+    await settle()
+    expect(h.desk.shownId.value).toBeNull()
+    expect(h.selectedId.value).toBe(1)
+    h.state.scrollY = 140
+    h.calls.length = 0
+    await h.desk.select(3)
+    await settle()
+    expect(h.state.inert).toBe(true)
+    expect(h.calls).toContain('focus:heading')
+    h.state.scrollY = 0
+    await h.desk.close()
+    await settle()
+    expect(h.calls).toContain('scroll:140')
+    expect(h.calls).not.toContain('scroll:300')
+    expect(h.calls).toContain('focus:return:3')
+    h.stop()
+  })
+
+  it('a query that replaces a hidden selection also saves the new scroll position', async () => {
+    const h = deskHarness({ overlay: true })
+    h.state.scrollY = 300
+    await h.desk.select(1)
+    await settle()
+    h.search.value = 'Opp 3'
+    await settle()
+    h.state.scrollY = 140
+    h.calls.length = 0
+    await h.desk.applyQuery(3)
+    await settle()
+    h.state.scrollY = 0
+    await h.desk.close()
+    await settle()
+    expect(h.calls).toContain('scroll:140')
+    expect(h.calls).toContain('focus:return:3')
+    h.stop()
+  })
+
+  it('a selection re-shown on desktop restores that position when closed after narrowing', async () => {
+    const h = deskHarness({ overlay: false })
+    h.state.scrollY = 300
+    await h.desk.select(1)
+    await settle()
+    h.view.value = 'won'
+    await settle()
+    h.state.scrollY = 80
+    h.view.value = 'open'
+    await settle()
+    h.state.scrollY = 0
+    h.overlay.value = true
+    await h.desk.overlayChanged(true)
+    await settle()
+    await h.desk.close()
+    await settle()
+    expect(h.calls).toContain('scroll:80')
+    h.stop()
+  })
+
+  it('a query from a shown row to a hidden one frees the shell, then saves scroll when it is revealed', async () => {
+    const h = deskHarness({ overlay: true })
+    h.state.scrollY = 300
+    await h.desk.select(1)
+    await settle()
+    h.calls.length = 0
+    await h.desk.applyQuery(5)
+    await settle()
+    expect(h.desk.shownId.value).toBeNull()
+    expect(h.state.inert).toBe(false)
+    expect(h.calls).toContain('focus:return:1')
+    expect(h.calls).not.toContain('focus:heading')
+    h.state.scrollY = 500
+    h.view.value = 'won'
+    await settle()
+    expect(h.state.inert).toBe(true)
+    expect(h.calls).toContain('focus:heading')
+    h.state.scrollY = 0
+    await h.desk.close()
+    await settle()
+    expect(h.calls).toContain('scroll:500')
+    h.stop()
+  })
+
+  it('clearing ?selected= while the selection is hidden moves neither focus nor scroll', async () => {
+    const h = deskHarness({ overlay: true })
+    h.state.scrollY = 300
+    await h.desk.select(1)
+    await settle()
+    h.view.value = 'won'
+    await settle()
+    h.calls.length = 0
+    await h.desk.applyQuery(null)
+    await settle()
+    expect(h.selectedId.value).toBeNull()
+    expect(h.calls.filter(call => /^(focus|scroll):/.test(call))).toEqual([])
+    h.stop()
+  })
+
+  it('Back that clears the selection and changes the filter together still returns focus', async () => {
+    const h = deskHarness({ overlay: true })
+    await h.desk.select(1)
+    await settle()
+    h.calls.length = 0
+    h.view.value = 'won'
+    await h.desk.applyQuery(null)
+    await settle()
+    expect(h.state.inert).toBe(false)
+    expect(h.calls).toContain('focus:return:1')
     h.stop()
   })
 
