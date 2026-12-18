@@ -83,19 +83,46 @@ function findBrowser() {
   return candidates.find(path => existsSync(path)) ?? null
 }
 
-async function waitForDebugger(port: number) {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`)
-      if (response.ok) {
-        return await response.json() as { webSocketDebuggerUrl: string }
+/**
+ * Waits for Chrome to print its DevTools address and returns the port it chose.
+ * A cold start on a CI runner can take several seconds. If Chrome exits or never
+ * listens, the error carries the end of its output so CI shows why.
+ */
+function waitForDebugger(child: ChildProcess, timeoutMs = 25000) {
+  return new Promise<number>((resolve, reject) => {
+    let output = ''
+    const tail = () => output.trim().split('\n').slice(-15).join('\n')
+    const finish = (error: Error | null, port?: number) => {
+      clearTimeout(timer)
+      child.stderr?.off('data', onData)
+      child.off('exit', onExit)
+      child.off('error', onError)
+      if (error) {
+        reject(error)
+      } else {
+        resolve(port!)
       }
-    } catch {
-      // Browser is still starting.
     }
-    await new Promise(resolve => setTimeout(resolve, 150))
-  }
-  throw new Error('Headless browser debugging port did not come up.')
+    const onData = (chunk: Buffer) => {
+      output += chunk.toString()
+      const match = output.match(/DevTools listening on ws:\/\/[^:/\s]+:(\d+)\//)
+      if (match) {
+        finish(null, Number(match[1]))
+      }
+    }
+    const onExit = (code: number | null, signal: string | null) => {
+      finish(new Error(`Headless browser exited before its debugging port came up (code ${code}, signal ${signal}).\n${tail()}`))
+    }
+    const onError = (error: Error) => {
+      finish(new Error(`Headless browser could not start: ${error.message}`))
+    }
+    const timer = setTimeout(() => {
+      finish(new Error(`Headless browser debugging port did not come up within ${timeoutMs} ms.\n${tail()}`))
+    }, timeoutMs)
+    child.stderr?.on('data', onData)
+    child.once('exit', onExit)
+    child.once('error', onError)
+  })
 }
 
 class Cdp {
@@ -197,7 +224,7 @@ describe.runIf(!browserPath && browserExpected)('opportunities desk: header layo
     throw new Error('No Chrome, Edge or Chromium found for the header layout test. Install one or set SALES_BROWSER_PATH.')
   })
 })
-const debugPort = 20418
+
 let browser: ChildProcess | undefined
 let profileDir = ''
 let pageCdp: Cdp | undefined
@@ -214,12 +241,16 @@ describe.skipIf(!browserPath)('opportunities desk: header layout in a browser', 
       '--disable-gpu',
       '--no-first-run',
       // Linux CI runners may not allow Chrome's user-namespace sandbox. The page is a local fixture.
-      ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-      `--remote-debugging-port=${debugPort}`,
+      // Small /dev/shm on CI containers can crash Chrome at start.
+      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+      // Port 0 lets Chrome pick a free port, so parallel runs never collide.
+      '--remote-debugging-port=0',
       `--user-data-dir=${profileDir}`,
       fixtureUrl,
-    ], { stdio: 'ignore' })
-    await waitForDebugger(debugPort)
+    ], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const debugPort = await waitForDebugger(browser)
+    // Keep draining Chrome's log so a full pipe never blocks it.
+    browser.stderr?.resume()
     let page: { webSocketDebuggerUrl: string } | undefined
     for (let attempt = 0; attempt < 20 && !page; attempt += 1) {
       const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json() as Array<{ type?: string, url?: string, webSocketDebuggerUrl: string }>
@@ -236,7 +267,7 @@ describe.skipIf(!browserPath)('opportunities desk: header layout in a browser', 
     await pageCdp.send('Page.enable')
     await pageCdp.send('Page.navigate', { url: fixtureUrl })
     await new Promise(resolve => setTimeout(resolve, 300))
-  }, 30000)
+  }, 45000)
 
   afterAll(async () => {
     if (browser?.pid) {
