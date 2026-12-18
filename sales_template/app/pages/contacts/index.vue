@@ -24,6 +24,13 @@ const search = ref('')
 const creating = ref(false)
 const accountId = ref(typeof route.query.accountId === 'string' ? route.query.accountId : '')
 const createAccountId = ref(accountId.value)
+
+function toggleCreate() {
+  if (!creating.value && accountId.value) {
+    createAccountId.value = accountId.value
+  }
+  creating.value = !creating.value
+}
 const firstName = ref('')
 const lastName = ref('')
 const email = ref('')
@@ -89,7 +96,7 @@ async function create() {
           type="button"
           :aria-expanded="creating"
           aria-controls="contact-create"
-          @click="creating = !creating"
+          @click="toggleCreate"
         >
           {{ creating ? 'Hide form' : 'New contact' }}
         </AppButton>

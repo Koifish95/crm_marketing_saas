@@ -47,16 +47,29 @@ const formError = ref('')
 const editing = ref(false)
 const linkedCompany = computed(() => companies.value?.find(row => row.id === contact.value?.accountId))
 
-watch(contact, (value) => {
-  if (!value) {
-    return
-  }
+function fillForm(value: Contact) {
   accountId.value = String(value.accountId)
   firstName.value = value.firstName
   lastName.value = value.lastName
   email.value = value.email || ''
   phone.value = value.phone || ''
   title.value = value.title || ''
+}
+
+function toggleEdit() {
+  if (editing.value && contact.value) {
+    fillForm(contact.value)
+    formError.value = ''
+    notice.value = ''
+  }
+  editing.value = !editing.value
+}
+
+watch(contact, (value) => {
+  if (!value || editing.value) {
+    return
+  }
+  fillForm(value)
 }, { immediate: true })
 
 async function save() {
@@ -115,7 +128,7 @@ async function save() {
         variant="secondary"
         :aria-expanded="editing"
         aria-controls="contact-edit"
-        @click="editing = !editing"
+        @click="toggleEdit"
       >
         {{ editing ? 'Hide form' : 'Edit contact' }}
       </AppButton>

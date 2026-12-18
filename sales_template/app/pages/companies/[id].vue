@@ -54,10 +54,7 @@ const notice = ref('')
 const formError = ref('')
 const editingDetails = ref(false)
 
-watch(company, (value) => {
-  if (!value) {
-    return
-  }
+function fillForm(value: Company) {
   name.value = value.name
   notes.value = value.notes || ''
   website.value = value.website || ''
@@ -67,6 +64,22 @@ watch(company, (value) => {
   active.value = value.active
   doNotContact.value = Boolean(value.doNotContact)
   lifecycle.value = value.lifecycle || 'prospect'
+}
+
+function toggleDetails() {
+  if (editingDetails.value && company.value) {
+    fillForm(company.value)
+    formError.value = ''
+    notice.value = ''
+  }
+  editingDetails.value = !editingDetails.value
+}
+
+watch(company, (value) => {
+  if (!value || editingDetails.value) {
+    return
+  }
+  fillForm(value)
 }, { immediate: true })
 
 async function save() {
@@ -169,7 +182,7 @@ async function save() {
       variant="secondary"
       :aria-expanded="editingDetails"
       aria-controls="company-edit"
-      @click="editingDetails = !editingDetails"
+      @click="toggleDetails"
     >
       {{ editingDetails ? 'Hide details' : 'Edit details' }}
     </AppButton>
@@ -274,7 +287,10 @@ async function save() {
             v-else-if="contactsPending"
             label="Loading contacts"
           />
-          <ul class="space-y-2 text-sm">
+          <ul
+            v-else
+            class="space-y-2 text-sm"
+          >
             <li
               v-for="contact in contacts"
               :key="contact.id"
@@ -314,7 +330,10 @@ async function save() {
             v-else-if="opportunitiesPending"
             label="Loading opportunities"
           />
-          <ul class="space-y-2 text-sm">
+          <ul
+            v-else
+            class="space-y-2 text-sm"
+          >
             <li
               v-for="opportunity in opportunities"
               :key="opportunity.id"
@@ -348,7 +367,10 @@ async function save() {
             v-else-if="activitiesPending"
             label="Loading activities"
           />
-          <ul class="space-y-2 text-sm">
+          <ul
+            v-else
+            class="space-y-2 text-sm"
+          >
             <li
               v-for="activity in activities"
               :key="activity.id"
