@@ -33,6 +33,17 @@ export type PublicInquiryView
 export const PUBLIC_INQUIRY_INVALID_LINK = 'That link is not available.'
 export const PUBLIC_INQUIRY_LOAD_ERROR = 'Could not load the inquiry form.'
 export const PUBLIC_INQUIRY_SUBMIT_ERROR = 'Could not submit that inquiry.'
+export const PUBLIC_INQUIRY_EMAIL_INVALID = 'Enter a valid email address.'
+
+/**
+ * Same constraint the browser applied to type="email" before the form used novalidate.
+ * HTML email values need a local part and a domain; a TLD is not required.
+ */
+const PUBLIC_INQUIRY_EMAIL_PATTERN = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
+
+export function publicInquiryEmailLooksValid(value: string): boolean {
+  return PUBLIC_INQUIRY_EMAIL_PATTERN.test(value.trim())
+}
 
 export function publicInquiryFieldType(id: string): 'email' | 'tel' | 'text' {
   if (id === 'email') {
@@ -139,13 +150,24 @@ export function validatePublicInquiry(
   values: Record<string, string | undefined>,
 ): { ok: true } | { ok: false, errors: Record<string, string>, formError: string } {
   const errors: Record<string, string> = {}
+  let missingRequired = false
   for (const field of fields) {
-    if (field.required && !values[field.id]?.trim()) {
+    const value = values[field.id]?.trim() ?? ''
+    if (field.required && !value) {
       errors[field.id] = `${field.label} is required.`
+      missingRequired = true
+      continue
+    }
+    if (field.id === 'email' && value && !publicInquiryEmailLooksValid(value)) {
+      errors[field.id] = PUBLIC_INQUIRY_EMAIL_INVALID
     }
   }
   if (Object.keys(errors).length) {
-    return { ok: false, errors, formError: 'Please complete the required fields.' }
+    return {
+      ok: false,
+      errors,
+      formError: missingRequired ? 'Please complete the required fields.' : PUBLIC_INQUIRY_EMAIL_INVALID,
+    }
   }
   return { ok: true }
 }

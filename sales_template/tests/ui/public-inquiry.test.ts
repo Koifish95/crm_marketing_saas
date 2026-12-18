@@ -11,6 +11,7 @@ import { users } from '../../server/database/schema'
 import { openTestDatabase } from '../helpers/db'
 import {
   publicInquiryAutocomplete,
+  publicInquiryEmailLooksValid,
   publicInquiryErrorStatus,
   publicInquiryFieldType,
   publicInquiryLoadPath,
@@ -19,6 +20,7 @@ import {
   publicInquiryViewState,
   publicInquiryVisibleCopyLeaksSecret,
   validatePublicInquiry,
+  PUBLIC_INQUIRY_EMAIL_INVALID,
   PUBLIC_INQUIRY_INVALID_LINK,
   PUBLIC_INQUIRY_LOAD_ERROR,
   type PublicInquiryField,
@@ -139,6 +141,24 @@ describe('public inquiry view helpers', () => {
       message: 'Need a very long inquiry that should still wrap on a narrow phone without overflowing the card. '.repeat(4),
     }
     expect(validatePublicInquiry(fixtureFields, filled)).toEqual({ ok: true })
+    expect(publicInquiryEmailLooksValid('not-an-email')).toBe(false)
+    expect(publicInquiryEmailLooksValid('ada.fixture@example.com')).toBe(true)
+    const malformed = validatePublicInquiry(fixtureFields, {
+      ...filled,
+      email: 'not-an-email',
+    })
+    expect(malformed.ok).toBe(false)
+    if (!malformed.ok) {
+      expect(malformed.errors.email).toBe(PUBLIC_INQUIRY_EMAIL_INVALID)
+      expect(malformed.formError).toBe(PUBLIC_INQUIRY_EMAIL_INVALID)
+    }
+    const optionalEmailFields = fixtureFields.map(field => field.id === 'email' ? { ...field, required: false } : field)
+    expect(validatePublicInquiry(optionalEmailFields, { ...filled, email: '' })).toEqual({ ok: true })
+    const optionalMalformed = validatePublicInquiry(optionalEmailFields, { ...filled, email: 'still-not-an-email' })
+    expect(optionalMalformed.ok).toBe(false)
+    if (!optionalMalformed.ok) {
+      expect(optionalMalformed.errors.email).toBe(PUBLIC_INQUIRY_EMAIL_INVALID)
+    }
     expect(publicInquirySubmitBody({
       token: 'track-fixture',
       idempotencyKey: 'fixture-key-12345678',
