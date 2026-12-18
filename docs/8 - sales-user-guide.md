@@ -164,8 +164,9 @@ A new account starts with two starter offers (editable, **Sales-owned**, not a p
 **Where:** `/prospects` (Settings → Prospects for the setup). Off until turned on for the account.
 
 - **Desk settings:** business types to look for, states to search, "What you are selling" (names promoted opportunities, e.g. "Business — Website + Sales CRM"), pace, the three emails, the postal address, the mailbox.
-- **Find businesses on the map:** one state at a time from OpenStreetMap, for the chosen types. Coverage is thin for home-based trades.
-- **Add or import:** one business, or paste a list (spreadsheet rows or CSV; first row names the columns: name, website, email, phone, city, state, category, notes). A business needs a city, a state and an email (typed in, or found on its website) before it can be emailed; the rest are kept under All prospects with the reason.
+- **Find businesses on the map:** one state at a time from OpenStreetMap, for the chosen types. Coverage is thin for home-based trades, and OpenStreetMap's free servers are sometimes too busy to answer; the box under the button shows each step, the counts so far and the time taken.
+- **Add or import:** one business, or paste a list or choose a .csv file (spreadsheet rows or CSV; first row names the columns: name, website, email, phone, city, state, category, notes). For a business with a website and no email, Nuxxion reads the homepage and, if it shows no address, up to two contact pages on the same site (robots.txt respected).
+- **Look for emails again:** re-reads the websites of businesses set aside for a missing or unusable email, including sites that did not load last time. Use it when an import or search says it looked up only part of the sites. A business needs a city, a state and an email (typed in, or found on its website) before it can be emailed; the rest are kept under All prospects with the reason.
 - **Awaiting your OK:** nothing is sent until you approve a business. Approval covers all three emails. A reply, bounce or unsubscribe stops it; real replies land in **Needs you**. **Promote** turns one into a Company, contact and Working opportunity.
 - Email placeholders: `{{business}}`, `{{city}}`, `{{address}}`, `{{unsubscribe}}`.
 

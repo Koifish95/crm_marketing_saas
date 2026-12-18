@@ -2,7 +2,7 @@
 type: decision
 status: current
 area: process
-updated: 2026-12-17
+updated: 2026-12-18
 tags:
   - adr
   - saas
@@ -22,6 +22,20 @@ Status: accepted | working decision | superseded
 Context: one or two sentences
 Decision: what we chose
 ```
+
+---
+
+## 2026-12-18 — Prospect mailbox password sealed with a key from the session secret
+
+Status: accepted (WO-2026-12-18-desk-overnight, Scott in chat 2026-12-17: "Encrypt mailbox password")
+
+Context: the outreach mailbox password sat in plain text in `app_settings`, so it was in every backup, including the off-site copy (gap D7). A new per-environment key would need Control Plane changes.
+
+Decision:
+
+- The password is stored as `enc:v1:` AES-256-GCM. The key is derived (scrypt) from `PROSPECT_SECRET_KEY` when set, else from `NUXT_SESSION_PASSWORD`, which every Sales environment already has. A plain password is sealed at startup; nothing else in the setting changes.
+- **Consequence:** changing an environment's session secret, or restoring its database into an environment with a different one, makes the saved mailbox password unreadable. The desk then reads it as not set, sending stops with the usual "connect the mailbox" message, and the owner enters the app password again. Backups alone no longer reveal the password.
+- A laptop with neither secret keeps the value as typed.
 
 ---
 

@@ -37,7 +37,7 @@ tracks:
     d2_d4: product_owned_modified_2026-09-17
 
 authorization:
-  active_work_order: null  # Sales desk for local services closed 2026-12-17 (a9c6411b3, Strategic Insights upgraded)
+  active_work_order: null  # Desk overnight improvements closed 2026-12-18 (23f5df340, Strategic Insights upgraded)
   rule: "Roadmaps, ADRs, plans, ChatGPT memory, and archived prompts never authorize implementation."
 
 hard_stops:

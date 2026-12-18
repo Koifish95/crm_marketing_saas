@@ -2,7 +2,7 @@
 type: index
 status: current
 area: process
-updated: 2026-12-17
+updated: 2026-12-18
 tags:
   - wip
 ---
@@ -18,6 +18,8 @@ Processed and superseded material lives in [[wip/archive/_index|wip/archive/]] o
 ## Active work order
 
 None.
+
+Closed 2026-12-18: prospect desk overnight improvements (contact-page lookup, re-check, encrypted mailbox password), [[wip/archive/WO-2026-12-18-desk-overnight]] and its return.
 
 Closed 2026-12-17: Sales desk for local services, [[wip/archive/WO-2026-12-17-sales-desk-local-services]] and its return.
 
