@@ -75,6 +75,14 @@ export function clipOpportunitySearch(value: string) {
   return value.trim().slice(0, OPPORTUNITY_SEARCH_MAX)
 }
 
+/** A later fetch error must not blank rows from the last successful load. */
+export function opportunityDeskFetchedRows<T>(
+  fetched: T[] | null | undefined,
+  lastGood: T[],
+): T[] {
+  return fetched ?? lastGood
+}
+
 export function opportunityDeskCounts(rows: OpportunityDeskRow[]) {
   let open = 0
   let won = 0

@@ -6,6 +6,7 @@ import {
   groupOpportunitiesForDesk,
   OPPORTUNITY_SEARCH_MAX,
   opportunityDeskCounts,
+  opportunityDeskFetchedRows,
   opportunityDeskFilterFromQuery,
   opportunityDeskSelectedFromQuery,
   opportunityDeskStageQuery,
@@ -16,6 +17,19 @@ import {
   validateOpportunityCreate,
   type OpportunityDeskRow,
 } from '../../app/utils/opportunity-desk'
+import {
+  createOpportunityDeskSession,
+  opportunityDeskApplySelectedQuery,
+  opportunityDeskClose,
+  opportunityDeskOnOverlayChange,
+  opportunityDeskRestoreOnMount,
+  opportunityDeskSelectRow,
+} from '../../app/utils/opportunity-desk-session'
+import {
+  handleInspectorKeydown,
+  type InspectorFocusNode,
+  type InspectorPanelNode,
+} from '../../app/utils/opportunity-inspector-keys'
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8').replace(/\r\n/g, '\n')
 const page = read('app/pages/opportunities/index.vue')
@@ -37,6 +51,68 @@ const rows = [
   opp(6, 'lost'),
   opp(7, 'lost'),
 ]
+
+type FakeNode = InspectorFocusNode & {
+  name: string
+  getClientRects: () => { length: number }
+}
+
+function fakeInspector(names: string[]) {
+  const nodes: FakeNode[] = names.map((name) => {
+    const node: FakeNode = {
+      name,
+      focus() {
+        active = node
+      },
+      getClientRects: () => ({ length: 1 }),
+    }
+    return node
+  })
+  const heading: FakeNode = {
+    name: 'heading',
+    focus() {
+      active = heading
+    },
+    getClientRects: () => ({ length: 0 }),
+  }
+  let active: FakeNode | null = heading
+  const panel: InspectorPanelNode = {
+    contains: node => node === heading || nodes.includes(node as FakeNode),
+    querySelectorAll: () => nodes,
+  }
+  return {
+    heading,
+    nodes,
+    panel,
+    get active() {
+      return active
+    },
+    set active(node: FakeNode | null) {
+      active = node
+    },
+    key(key: string, shiftKey = false) {
+      const event = {
+        key,
+        shiftKey,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true
+        },
+      }
+      let closed = false
+      handleInspectorKeydown(event, {
+        overlay: true,
+        close: () => {
+          closed = true
+        },
+        heading,
+        panel,
+        active,
+      })
+      return { event, closed, active }
+    },
+  }
+}
 
 describe('opportunities desk: stage filters', () => {
   it('reads ?stage= into a view, keeping old single-stage links working', () => {
@@ -83,6 +159,13 @@ describe('opportunities desk: stage filters', () => {
     expect(groups[0]!.rows.map(r => r.id)).toEqual([1, 3])
   })
 
+  it('navigating ?stage=won then clearing it restores the open pipeline groups', () => {
+    const won = opportunityDeskFilterFromQuery('won')
+    expect(groupOpportunitiesForDesk(rows, won.view, won.stage).flatMap(g => g.rows.map(r => r.id))).toEqual([5])
+    const open = opportunityDeskFilterFromQuery(undefined)
+    expect(groupOpportunitiesForDesk(rows, open.view, open.stage).map(g => g.stage)).toEqual(['working', 'proposal_quote', 'decision'])
+  })
+
   it('Won/Lost filters are a labelled group of aria-pressed buttons with counts', () => {
     expect(page).toContain('role="group"')
     expect(page).toContain('aria-label="Show opportunities"')
@@ -101,6 +184,13 @@ describe('opportunities desk: stage filters', () => {
 })
 
 describe('opportunities desk: search', () => {
+  it('clips header search to the API maximum and treats blank input as no query', () => {
+    expect(OPPORTUNITY_SEARCH_MAX).toBe(200)
+    expect(clipOpportunitySearch('  Fleet  ')).toBe('Fleet')
+    expect(clipOpportunitySearch(`  ${'a'.repeat(220)}  `)).toHaveLength(200)
+    expect(clipOpportunitySearch('   ')).toBe('')
+  })
+
   it('header search is a labelled search landmark, debounced into the existing API query', () => {
     expect(page).toContain('role="search"')
     expect(page).toMatch(/<label\s+for="opp-search"\s+class="sr-only"\s*>Search opportunities<\/label>/)
@@ -108,8 +198,6 @@ describe('opportunities desk: search', () => {
     expect(page).toContain('search: searchQuery.value || undefined')
     expect(page).toContain('useFetch<OpportunityDeskRow[]>(\'/api/opportunities\', { query })')
     expect(page).toContain(':maxlength="OPPORTUNITY_SEARCH_MAX"')
-    expect(OPPORTUNITY_SEARCH_MAX).toBe(200)
-    expect(clipOpportunitySearch(`  ${'a'.repeat(220)}  `)).toHaveLength(200)
   })
 
   it('keeps the company filter from /companies/[id] (?accountId=) and lets it be cleared', () => {
@@ -126,8 +214,11 @@ describe('opportunities desk: search', () => {
   })
 
   it('keeps the last successful rows when a later fetch fails', () => {
-    expect(page).toContain('lastGoodRows')
-    expect(page).toContain('opportunities.value ?? lastGoodRows.value')
+    const lastGood = [opp(1, 'working'), opp(2, 'proposal_quote')]
+    expect(opportunityDeskFetchedRows(undefined, lastGood).map(r => r.id)).toEqual([1, 2])
+    expect(opportunityDeskFetchedRows(null, lastGood).map(r => r.id)).toEqual([1, 2])
+    expect(opportunityDeskFetchedRows([opp(9, 'decision')], lastGood).map(r => r.id)).toEqual([9])
+    expect(page).toContain('opportunityDeskFetchedRows(opportunities.value, lastGoodRows.value)')
     expect(page).toMatch(/<AppAlert v-if="error">[\s\S]*<SalesLoading\s+v-if="loading"/)
     expect(page).not.toMatch(/<AppAlert v-if="error">[\s\S]*v-else-if="loading"/)
     expect(page).toContain('v-else-if="rows.length"')
@@ -135,8 +226,7 @@ describe('opportunities desk: search', () => {
 
   it('applies later ?stage= and ?selected= changes without remounting the page', () => {
     expect(page).toContain('watch(() => [route.query.stage, route.query.selected]')
-    expect(page).toContain('opportunityDeskFilterFromQuery(route.query.stage)')
-    expect(page).toContain('opportunityDeskSelectedFromQuery(route.query.selected)')
+    expect(page).toContain('opportunityDeskApplySelectedQuery')
     expect(opportunityDeskSelectedFromQuery('12')).toBe(12)
     expect(opportunityDeskSelectedFromQuery('0')).toBeNull()
     expect(opportunityDeskSelectedFromQuery(['12'])).toBeNull()
@@ -168,18 +258,140 @@ describe('opportunities desk: rows', () => {
   })
 })
 
-describe('opportunities desk: inspector', () => {
-  it('opens on row select, moves focus into it and keeps ?selected= in the URL', () => {
-    expect(page).toMatch(/async function select\(id: number\) \{[\s\S]*selectedId\.value = id[\s\S]*syncQuery\(\)[\s\S]*inspector\.value\?\.focusHeading\(\)/)
-    expect(page).toContain('next.selected = String(selectedId.value)')
-    expect(page).toContain('opportunityDeskSelectedFromQuery(route.query.selected)')
+describe('opportunities desk: inspector session', () => {
+  it('opening ?selected= on first paint saves the current scroll and asks for heading focus', () => {
+    const session = createOpportunityDeskSession(opportunityDeskSelectedFromQuery('4'))
+    const action = opportunityDeskRestoreOnMount(session, 420)
+    expect(action).toMatchObject({
+      changed: true,
+      selectedId: 4,
+      focus: 'heading',
+      restoreScroll: false,
+    })
+    expect(session.savedScrollY).toBe(420)
+    expect(session.scrollSaved).toBe(true)
+    const closed = opportunityDeskClose(session, true)
+    expect(closed).toMatchObject({
+      selectedId: null,
+      focus: 'row',
+      restoreScroll: true,
+      scrollY: 420,
+      focusRowId: 4,
+    })
   })
 
-  it('closes with the close button or Escape, restoring scroll and focus to the row', () => {
-    expect(inspector).toContain('aria-label="Close details"')
-    expect(inspector).toMatch(/if \(event\.key === 'Escape'\) \{\s*event\.preventDefault\(\)\s*emit\('close'\)/)
-    expect(page).toMatch(/async function closeInspector\(\) \{[\s\S]*selectedId\.value = null[\s\S]*window\.scrollTo\(\{ top: savedScrollY \}\)[\s\S]*button\?\.focus\(\{ preventScroll: true \}\)/)
-    expect(page).toContain('savedScrollY = window.scrollY')
+  it('query-driven opening saves scroll, unlike the previous watcher that skipped select()', () => {
+    const session = createOpportunityDeskSession(null)
+    const opened = opportunityDeskApplySelectedQuery(session, 3, 420, true)
+    expect(opened).toMatchObject({ changed: true, selectedId: 3, focus: 'heading' })
+    expect(session.savedScrollY).toBe(420)
+    const closed = opportunityDeskClose(session, true)
+    expect(closed.restoreScroll).toBe(true)
+    expect(closed.scrollY).toBe(420)
+    expect(closed.focusRowId).toBe(3)
+  })
+
+  it('row select saves scroll once, focuses the inspector, and close restores position on a narrow layout', () => {
+    const session = createOpportunityDeskSession(null)
+    opportunityDeskSelectRow(session, 1, 180)
+    opportunityDeskSelectRow(session, 2, 999)
+    expect(session.savedScrollY).toBe(180)
+    const closed = opportunityDeskClose(session, true)
+    expect(closed.scrollY).toBe(180)
+    expect(closed.focusRowId).toBe(2)
+    expect(session.scrollSaved).toBe(false)
+  })
+
+  it('does not restore a stale zero scroll when close never saved a position', () => {
+    const session = createOpportunityDeskSession(4)
+    const closed = opportunityDeskClose(session, true)
+    expect(closed.restoreScroll).toBe(false)
+    expect(closed.focusRowId).toBe(4)
+  })
+
+  it('clearing ?selected= closes the inspector and restores overlay scroll', () => {
+    const session = createOpportunityDeskSession(null)
+    opportunityDeskApplySelectedQuery(session, 2, 260, true)
+    const closed = opportunityDeskApplySelectedQuery(session, null, 260, true)
+    expect(closed).toMatchObject({ selectedId: null, restoreScroll: true, scrollY: 260, focus: 'row', focusRowId: 2 })
+  })
+
+  it('desktop close returns focus to the row without forcing a scroll restore', () => {
+    const session = createOpportunityDeskSession(null)
+    opportunityDeskSelectRow(session, 1, 90)
+    const closed = opportunityDeskClose(session, false)
+    expect(closed.restoreScroll).toBe(false)
+    expect(closed.focus).toBe('row')
+    expect(closed.focusRowId).toBe(1)
+  })
+
+  it('resizing into the overlay moves focus into the dialog when a list control is focused', () => {
+    const session = createOpportunityDeskSession(null)
+    opportunityDeskSelectRow(session, 1, 75)
+    const moved = opportunityDeskOnOverlayChange(session, true, 75, false)
+    expect(moved).toMatchObject({ changed: true, selectedId: 1, focus: 'heading' })
+    const kept = opportunityDeskOnOverlayChange(session, true, 75, true)
+    expect(kept.focus).toBeNull()
+  })
+
+  it('the page restores, query-opens, closes and handles overlay resize through the session helpers', () => {
+    expect(page).toContain('opportunityDeskRestoreOnMount(deskSession, window.scrollY)')
+    expect(page).toContain('opportunityDeskApplySelectedQuery(deskSession, nextSelected, scrollY, overlay.value)')
+    expect(page).toContain('opportunityDeskSelectRow(deskSession, id, window.scrollY)')
+    expect(page).toContain('opportunityDeskClose(deskSession, overlay.value)')
+    expect(page).toContain('opportunityDeskOnOverlayChange(deskSession, true, window.scrollY, inspectorHasFocus())')
+    expect(page).toContain('window.scrollTo({ top: action.scrollY })')
+    expect(opportunityDeskSelectedFromQuery(undefined)).toBeNull()
+  })
+})
+
+describe('opportunities desk: inspector keyboard', () => {
+  it('Escape closes the inspector and Tab wraps inside the overlay dialog', () => {
+    const ui = fakeInspector(['close', 'email', 'record'])
+    ui.active = ui.heading
+    const escape = ui.key('Escape')
+    expect(escape.closed).toBe(true)
+    expect(escape.event.defaultPrevented).toBe(true)
+
+    ui.active = ui.nodes[2]!
+    const tab = ui.key('Tab')
+    expect(tab.event.defaultPrevented).toBe(true)
+    expect(ui.active?.name).toBe('close')
+
+    ui.active = ui.nodes[0]!
+    const back = ui.key('Tab', true)
+    expect(back.event.defaultPrevented).toBe(true)
+    expect(ui.active?.name).toBe('record')
+  })
+
+  it('overlay Tab with no visible controls keeps focus on the heading', () => {
+    const ui = fakeInspector([])
+    ui.active = ui.heading
+    const tab = ui.key('Tab')
+    expect(tab.event.defaultPrevented).toBe(true)
+    expect(ui.active?.name).toBe('heading')
+  })
+
+  it('desktop inspector does not trap Tab', () => {
+    const ui = fakeInspector(['close', 'record'])
+    ui.active = ui.nodes[1]!
+    const event = {
+      key: 'Tab',
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true
+      },
+    }
+    handleInspectorKeydown(event, {
+      overlay: false,
+      close: () => {},
+      heading: ui.heading,
+      panel: ui.panel,
+      active: ui.active,
+    })
+    expect(event.defaultPrevented).toBe(false)
+    expect(ui.active?.name).toBe('record')
   })
 
   it('is ~500px beside the list at desktop width and full width below 1280px', () => {
@@ -194,7 +406,7 @@ describe('opportunities desk: inspector', () => {
   it('overlay inspector is a modal dialog that traps Tab and inerts the Sales shell', () => {
     expect(inspector).toContain(':role="overlay ? \'dialog\' : undefined"')
     expect(inspector).toContain(':aria-modal="overlay ? \'true\' : undefined"')
-    expect(inspector).toContain('event.key !== \'Tab\'')
+    expect(inspector).toContain('handleInspectorKeydown')
     expect(page).toContain('.sales-mobile-header')
     expect(page).toContain('.sales-rail')
     expect(page).toContain('setShellChromeInert')
@@ -249,6 +461,8 @@ describe('opportunities desk: create', () => {
   })
 
   it('marks invalid fields and focuses the first one', () => {
+    const invalid = validateOpportunityCreate({ accountId: '', name: '', amount: 'nope' })
+    expect(Object.keys(invalid.errors)[0]).toBe('accountId')
     expect(form).toContain(':aria-invalid="errors.accountId ? \'true\' : undefined"')
     expect(form).toContain(':aria-invalid="errors.name ? \'true\' : undefined"')
     expect(form).toContain('querySelector<HTMLElement>(\'[aria-invalid="true"]\')?.focus()')
