@@ -175,11 +175,18 @@ watch(draftDirty, (dirty) => {
   }
 })
 
-async function runProposal(action: () => Promise<unknown>, success: string, selectCurrent = false) {
+/**
+ * Runs a proposal action and refreshes the bundle. Only actions that write the
+ * draft's own fields (`syncDraft`) may overwrite the draft form; every other
+ * action (send, accept, decline, signed upload to any revision) keeps unsaved
+ * draft text.
+ */
+async function runProposal(action: () => Promise<unknown>, success: string, options: { selectCurrent?: boolean, syncDraft?: boolean } = {}) {
+  const { selectCurrent = false, syncDraft = false } = options
   saving.value = true
   try {
     await action()
-    forceSync = true
+    forceSync = syncDraft
     await props.refresh()
     if (selectCurrent && props.bundle) {
       selectedRevisionId.value = props.bundle.current.id
@@ -201,7 +208,7 @@ async function createDraftProposal() {
   await runProposal(
     () => callApi(`/api/opportunities/${props.opportunityId}/proposal`, { method: 'POST' }),
     'Draft Proposal created.',
-    true,
+    { selectCurrent: true, syncDraft: true },
   )
 }
 
@@ -223,6 +230,7 @@ async function saveDraftProposal() {
       },
     }),
     'Draft saved.',
+    { syncDraft: true },
   )
 }
 
@@ -247,7 +255,7 @@ async function issueCurrentProposal() {
   await runProposal(
     () => callApi(`/api/proposals/${bundle.proposal.id}/issue`, { method: 'POST' }),
     'Proposal issued. Commercial terms are now a snapshot.',
-    true,
+    { selectCurrent: true, syncDraft: true },
   )
 }
 
@@ -259,7 +267,7 @@ async function reviseProposal() {
   await runProposal(
     () => callApi(`/api/proposals/${bundle.proposal.id}/revise`, { method: 'POST' }),
     'New Draft revision opened. The prior revision stays until this one is issued.',
-    true,
+    { selectCurrent: true, syncDraft: true },
   )
 }
 

@@ -365,3 +365,22 @@ export function shouldSyncForm(input: { previousId: number | null | undefined, n
   }
   return !input.dirty
 }
+
+export type CompletionEntryPoint = 'next' | 'list'
+
+/**
+ * One activity has one completion form. Clicking Complete for the activity whose
+ * form is already open from the other entry point (next-action card vs.
+ * Activities list) must not remount it, or the typed outcome and notes are lost:
+ * it moves focus to the open form instead.
+ */
+export function completionToggle(
+  state: { completingId: number | null, completingFrom: CompletionEntryPoint },
+  activityId: number,
+  from: CompletionEntryPoint,
+): 'open' | 'close' | 'focus' {
+  if (state.completingId !== activityId) {
+    return 'open'
+  }
+  return state.completingFrom === from ? 'close' : 'focus'
+}

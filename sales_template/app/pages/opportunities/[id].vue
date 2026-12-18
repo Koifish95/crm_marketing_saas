@@ -16,6 +16,7 @@ import { utcNowMs } from '#shared/utils/time'
 import { opportunityDueLabel } from '~/utils/opportunity-desk'
 import {
   OPPORTUNITY_WORKSPACE_SECTIONS,
+  completionToggle,
   formDiffers,
   opportunityCloseRequest,
   opportunityNextAction,
@@ -25,6 +26,7 @@ import {
   openActivitiesByDue,
   ownerPatchValue,
   shouldSyncForm,
+  type CompletionEntryPoint,
   type OpportunityWorkspaceSection,
 } from '~/utils/opportunity-workspace'
 
@@ -151,7 +153,7 @@ const activityDescription = ref('')
 const activityType = ref('call')
 const activityDue = ref('')
 const completingId = ref<number | null>(null)
-const completingFrom = ref<'next' | 'list'>('list')
+const completingFrom = ref<CompletionEntryPoint>('list')
 const cancelOpenOnClose = ref(true)
 const confirmClose = ref<'won' | 'lost' | null>(null)
 const confirmEl = ref<HTMLElement | null>(null)
@@ -423,9 +425,19 @@ async function addActivity() {
   }
 }
 
-function toggleComplete(activity: Activity, from: 'next' | 'list') {
-  if (completingId.value === activity.id && completingFrom.value === from) {
+function toggleComplete(activity: Activity, from: CompletionEntryPoint) {
+  const step = completionToggle({ completingId: completingId.value, completingFrom: completingFrom.value }, activity.id, from)
+  if (step === 'close') {
     completingId.value = null
+    return
+  }
+  if (step === 'focus') {
+    // The form is already open at the other entry point: keep it (and what was typed) and move focus there.
+    nextTick(() => {
+      const form = document.getElementById(`complete-activity-${activity.id}`)
+      form?.scrollIntoView({ block: 'nearest' })
+      form?.querySelector<HTMLElement>('select, textarea, input')?.focus()
+    })
     return
   }
   completingFrom.value = from
@@ -554,10 +566,11 @@ function when(value: string | Date | null) {
             </p>
             <div class="mt-3 flex flex-wrap items-center gap-2">
               <AppButton
-                :aria-expanded="completingId === nextAction.activity.id && completingFrom === 'next' ? 'true' : 'false'"
+                :aria-expanded="completingId === nextAction.activity.id ? 'true' : 'false'"
+                :aria-controls="completingId === nextAction.activity.id ? `complete-activity-${nextAction.activity.id}` : undefined"
                 @click="toggleComplete(nextAction.activity, 'next')"
               >
-                {{ completingId === nextAction.activity.id && completingFrom === 'next' ? 'Close' : 'Complete' }}
+                {{ completingId === nextAction.activity.id ? (completingFrom === 'next' ? 'Close' : 'Go to open form') : 'Complete' }}
               </AppButton>
               <a
                 v-if="nextAction.moreOpen"
@@ -568,6 +581,7 @@ function when(value: string | Date | null) {
             </div>
             <SalesActivityComplete
               v-if="completingId === nextAction.activity.id && completingFrom === 'next'"
+              :id="`complete-activity-${nextAction.activity.id}`"
               class="mt-3"
               :activity-type="nextAction.activity.type"
               @cancel="completingId = null"
@@ -1262,14 +1276,16 @@ function when(value: string | Date | null) {
                     <AppButton
                       variant="secondary"
                       class="shrink-0"
-                      :aria-expanded="completingId === activity.id && completingFrom === 'list' ? 'true' : 'false'"
+                      :aria-expanded="completingId === activity.id ? 'true' : 'false'"
+                      :aria-controls="completingId === activity.id ? `complete-activity-${activity.id}` : undefined"
                       @click="toggleComplete(activity, 'list')"
                     >
-                      {{ completingId === activity.id && completingFrom === 'list' ? 'Close' : 'Complete' }}
+                      {{ completingId === activity.id ? (completingFrom === 'list' ? 'Close' : 'Go to open form') : 'Complete' }}
                     </AppButton>
                   </div>
                   <SalesActivityComplete
                     v-if="completingId === activity.id && completingFrom === 'list'"
+                    :id="`complete-activity-${activity.id}`"
                     class="mt-3"
                     :activity-type="activity.type"
                     @cancel="completingId = null"

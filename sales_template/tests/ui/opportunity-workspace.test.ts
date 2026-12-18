@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   OPPORTUNITY_WORKSPACE_SECTIONS,
+  completionToggle,
   formDiffers,
   nextActionFlag,
   openActivitiesByDue,
@@ -438,5 +439,51 @@ describe('opportunity workspace: proposal states (fixtures)', () => {
       expect(proposal).toContain(endpoint)
     }
     expect(proposal).toContain('`/api/proposals/${bundle.proposal.id}`, {\n      method: \'PATCH\'')
+  })
+})
+
+describe('opportunity workspace: proposal refreshes and completion forms keep unsaved input', () => {
+  const fnBody = (name: string) => {
+    const start = proposal.indexOf(`async function ${name}`)
+    const end = proposal.indexOf('\nasync function ', start + 1)
+    return proposal.slice(start, end === -1 ? undefined : end)
+  }
+
+  it('only draft-writing actions may overwrite the draft form after a refresh', () => {
+    const runner = fnBody('runProposal')
+    expect(runner).toContain('forceSync = syncDraft')
+    expect(runner).not.toContain('forceSync = true')
+    for (const name of ['createDraftProposal', 'saveDraftProposal', 'issueCurrentProposal', 'reviseProposal']) {
+      expect(fnBody(name)).toContain('syncDraft: true')
+    }
+  })
+
+  it('a signed upload to an older revision, Sent, Accept and Decline keep unsaved draft text', () => {
+    for (const name of ['uploadSignedPdf', 'markProposalSent', 'acceptCurrentProposal', 'declineCurrentProposal']) {
+      expect(fnBody(name)).toContain('await runProposal(')
+      expect(fnBody(name)).not.toContain('syncDraft')
+      expect(fnBody(name)).not.toContain('selectCurrent')
+    }
+    // Synthetic case: draft r2 (id 12) has unsaved edits; a signed PDF lands on issued r1.
+    // The refresh keeps draft id 12, so without force the dirty form is kept.
+    expect(shouldSyncForm({ previousId: 12, nextId: 12, dirty: true, force: false })).toBe(false)
+  })
+
+  it('one activity has one completion form across the next-action card and the list', () => {
+    expect(completionToggle({ completingId: null, completingFrom: 'list' }, 5, 'next')).toBe('open')
+    expect(completionToggle({ completingId: 4, completingFrom: 'next' }, 5, 'list')).toBe('open')
+    expect(completionToggle({ completingId: 5, completingFrom: 'next' }, 5, 'next')).toBe('close')
+    expect(completionToggle({ completingId: 5, completingFrom: 'next' }, 5, 'list')).toBe('focus')
+    expect(completionToggle({ completingId: 5, completingFrom: 'list' }, 5, 'next')).toBe('focus')
+  })
+
+  it('the other entry point focuses the open form instead of remounting it', () => {
+    const toggle = page.slice(page.indexOf('function toggleComplete'), page.indexOf('function startNextAction'))
+    const focusBranch = toggle.slice(toggle.indexOf('step === \'focus\''), toggle.indexOf('completingFrom.value = from'))
+    expect(focusBranch).toContain('return')
+    expect(focusBranch).not.toContain('completingId.value')
+    expect(template).toContain(':id="`complete-activity-${nextAction.activity.id}`"')
+    expect(template).toContain(':id="`complete-activity-${activity.id}`"')
+    expect(template).toContain('Go to open form')
   })
 })
