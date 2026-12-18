@@ -138,6 +138,17 @@ The desk's "Postal address" field is required for cold email (CAN-SPAM): use a b
 
 **2026-12-17, map search made faster and visible** (`274a362099e6`; Strategic Insights DEV and PROD upgraded to `274a362099e6@3ce2e05047bb` after backups `bc24fdc0-70fd-40c8-884b-dcedafd1ec68` and `6bb9b33e-e4c0-4d5d-a316-42d7d0b3bd90`): the first two Utah searches timed out at 180s (27 separate Overpass statements). Now one statement per tag key (3 for the default trades), a 90s query, two backup public servers, and a progress box with step, counts and elapsed time. That evening every public Overpass server was refusing even a one-node query (429 and timeouts), so the new search could not be timed live. Import stays the dependable source.
 
+**Same evening, second fix** (`0133bc731`, DEV and PROD on `0133bc731d5d@a2dd7b746eac` after backups `24ccbf20-c83f-40cd-a0d4-ef4007b4f754` and `f1996a64-38a4-4beb-8340-5079b446f851`): Scott's search on the new release ended "done, 0 found". Overpass answers 200 JSON with no elements and an error remark when a query runs out of time on its side; that now counts as a failed server, not "nothing found".
+
+**How much OpenStreetMap has (measured 2026-12-17 from the Geofabrik Utah extract, 173 MB, no public server):** 250 Utah businesses match the ten default trades; **98** list a website or email (30 an email). That is the ceiling for the map search in Utah even when Overpass is healthy. The 98 were written as an import-ready CSV for Scott (name, city, state, website, email, phone, category).
+
+**Prospect source options** (for Scott; nothing decided):
+
+1. Paste the OpenStreetMap CSV into Add or import (free, now). The import checks each website for an email.
+2. Google Maps by hand into a sheet, then import (free, slow, best fit).
+3. Build the Geofabrik extract into the desk (weekly download, filter on our side, no public server). About a day of work; Utah yields only about 100.
+4. Google Places API: far more businesses, paid past a free allowance, terms limit storing results. Ruled out in the 2026-12-17 decision; reopen only if lists become the bottleneck after replies come in.
+
 ## Open questions for Scott
 
 1. ~~Who first?~~ Answered above.
