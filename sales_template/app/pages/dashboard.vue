@@ -142,6 +142,7 @@ const metricGroups = computed(() => {
     {
       title: 'Period outcomes',
       to: undefined,
+      span: 'sm:col-span-2',
       rows: [
         { label: 'New leads', value: d.period.newLeads },
         { label: 'New opportunities', value: d.period.newOpportunities },
@@ -155,6 +156,7 @@ const metricGroups = computed(() => {
     {
       title: 'Proposals (current)',
       to: '/proposals',
+      span: 'sm:col-span-3',
       wide: true,
       rows: [
         { label: 'Draft', value: d.proposals.draft },
@@ -437,7 +439,7 @@ const presetLabel: Record<string, string> = {
           :key="group.title"
           :to="group.to"
           class="stat-cell"
-          :class="[group.to ? 'stat-link' : '', group.wide ? 'sm:col-span-3' : '']"
+          :class="[group.to ? 'stat-link' : '', group.span]"
         >
           <p class="text-sm font-semibold text-navy-900">
             {{ group.title }}
