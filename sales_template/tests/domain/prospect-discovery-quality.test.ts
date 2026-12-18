@@ -187,7 +187,7 @@ describe('homepage lookup coverage', () => {
     const calls: string[] = []
     const first = await ingestDiscoveryElements(dbHandle.db, 'OH', elements, pages(html, calls))
     expect(calls).toHaveLength(LOOKUPS_PER_RUN)
-    expect(first.detail).toBe(`Looked up ${LOOKUPS_PER_RUN} of ${total} sites; run again to continue`)
+    expect(first.detail).toBe(`Looked up ${LOOKUPS_PER_RUN} of ${total} sites; use Look for emails again for the rest`)
     // Candidates past the cap are stored (rejected, not yet looked up) so All prospects shows them.
     expect(await listDeskProspects(dbHandle.db, 'all')).toHaveLength(total)
     expect(await dbHandle.db.select().from(salesProspects).where(eq(salesProspects.outreachStatus, 'awaiting_approval'))).toHaveLength(LOOKUPS_PER_RUN)

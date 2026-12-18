@@ -2,6 +2,7 @@ import { ensureAppSettings, readAppSetting, upsertAppSetting } from '@crm/core/s
 import { createError } from 'h3'
 import type { Database } from '../database'
 import { getDatabaseUrl } from '../database'
+import { canSeal, isSealed, openSecret, sealSecret } from './secret-box'
 import {
   PROSPECT_DESK_SETTING_KEY,
   baseProspectDeskConfig,
@@ -29,7 +30,12 @@ export async function readProspectDeskConfig(db: Database, databaseUrl = getData
   const row = await readAppSetting(db, PROSPECT_DESK_SETTING_KEY)
   try {
     const parsed = row ? JSON.parse(row.value) as Partial<ProspectDeskConfig> : defaults
-    return normalizeProspectDeskConfig({ ...defaults, ...parsed, mailboxPassword: parsed.mailboxPassword ?? defaults.mailboxPassword }, defaults)
+    const stored = String(parsed.mailboxPassword ?? defaults.mailboxPassword)
+    const mailboxPassword = openSecret(stored)
+    if (stored && !mailboxPassword) {
+      console.warn('[prospect-desk] The saved mailbox password cannot be read (the server secret changed). Enter it again in Desk settings.')
+    }
+    return normalizeProspectDeskConfig({ ...defaults, ...parsed, mailboxPassword }, defaults)
   } catch {
     return defaults
   }
@@ -58,13 +64,39 @@ export async function writeProspectDeskConfig(
     practiceStates: input.practiceStates ?? current.practiceStates,
     targetCategories: input.targetCategories ?? current.targetCategories,
   })
-  await upsertAppSetting(db, PROSPECT_DESK_SETTING_KEY, JSON.stringify(next), actorUserId)
+  await upsertAppSetting(db, PROSPECT_DESK_SETTING_KEY, serializeConfig(next), actorUserId)
   return publicProspectDeskConfig(next)
+}
+
+// The stored form: the mailbox password sealed, everything else as is.
+function serializeConfig(config: ProspectDeskConfig) {
+  return JSON.stringify({ ...config, mailboxPassword: sealSecret(config.mailboxPassword) })
+}
+
+// Run at startup: a password saved before encryption is sealed in place. Returns true when
+// it changed the stored row.
+export async function sealStoredMailboxPassword(db: Database) {
+  const row = await readAppSetting(db, PROSPECT_DESK_SETTING_KEY)
+  if (!row || !canSeal()) {
+    return false
+  }
+  let stored: Partial<ProspectDeskConfig>
+  try {
+    stored = JSON.parse(row.value) as Partial<ProspectDeskConfig>
+  } catch {
+    return false
+  }
+  if (!stored.mailboxPassword || isSealed(stored.mailboxPassword)) {
+    return false
+  }
+  // Only the password field changes; the rest of the stored settings stay exactly as saved.
+  await upsertAppSetting(db, PROSPECT_DESK_SETTING_KEY, JSON.stringify({ ...stored, mailboxPassword: sealSecret(stored.mailboxPassword) }), row.updatedByUserId ?? null)
+  return true
 }
 
 export async function saveProspectDeskInternal(db: Database, config: ProspectDeskConfig, actorUserId: number | null) {
   const next = normalizeProspectDeskConfig(config)
-  await upsertAppSetting(db, PROSPECT_DESK_SETTING_KEY, JSON.stringify(next), actorUserId)
+  await upsertAppSetting(db, PROSPECT_DESK_SETTING_KEY, serializeConfig(next), actorUserId)
   return next
 }
 

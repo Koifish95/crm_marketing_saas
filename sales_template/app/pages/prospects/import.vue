@@ -38,6 +38,26 @@ const one = reactive({
   notes: '',
 })
 const pasted = ref('')
+const fileNote = ref('')
+
+// A .csv or .txt file fills the box, so the list can be checked before it is imported.
+async function loadFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  fileNote.value = ''
+  if (!file) {
+    return
+  }
+  if (file.size > 500_000) {
+    fileNote.value = 'That file is over 500 KB. Split it into smaller lists.'
+    input.value = ''
+    return
+  }
+  pasted.value = (await file.text()).replace(/^\uFEFF/, '')
+  const lines = pasted.value.split(/\r?\n/).filter(line => line.trim()).length
+  fileNote.value = `${file.name}: ${Math.max(0, lines - 1)} ${lines === 2 ? 'row' : 'rows'} loaded below. Check them, then Import list.`
+  input.value = ''
+}
 const sending = ref<'one' | 'list' | null>(null)
 const formError = ref('')
 const warnings = ref<string[]>([])
@@ -243,6 +263,20 @@ onBeforeUnmount(stopPolling)
           Copy rows from a spreadsheet (Google Sheets, Excel) or paste CSV. The first row names the columns:
           name, website, email, phone, city, state, category, notes. Only name is required, but a business needs
           a city, a state and an email (yours, or one found on its website) before it can be emailed. Up to 500 rows at a time.
+        </p>
+        <AppField label="Or choose a file (.csv or .txt)">
+          <input
+            type="file"
+            accept=".csv,.txt,text/csv,text/plain"
+            class="control"
+            @change="loadFile"
+          >
+        </AppField>
+        <p
+          v-if="fileNote"
+          class="text-sm text-muted"
+        >
+          {{ fileNote }}
         </p>
         <AppField label="Businesses">
           <textarea

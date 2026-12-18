@@ -15,8 +15,12 @@ const IGNORED_EMAIL_HOSTS = [
   'cloudflare.com',
 ]
 
-export function robotsAllowsHomepage(robotsText: string) {
+// Longest-match robots.txt rules for "User-agent: *": Allow beats Disallow of the same
+// length, an empty Disallow allows everything. Enough for a homepage and a contact page.
+export function robotsAllowsPath(robotsText: string, path: string) {
   let applies = false
+  let inGroup = false
+  let best: { length: number, allow: boolean } | null = null
   for (const raw of robotsText.split(/\r?\n/)) {
     const line = raw.split('#')[0]?.trim() ?? ''
     if (!line) {
@@ -29,14 +33,73 @@ export function robotsAllowsHomepage(robotsText: string) {
     const key = line.slice(0, separator).trim().toLowerCase()
     const value = line.slice(separator + 1).trim()
     if (key === 'user-agent') {
-      applies = value === '*'
+      // Consecutive User-agent lines share one group.
+      applies = inGroup ? applies || value === '*' : value === '*'
+      inGroup = true
       continue
     }
-    if (applies && key === 'disallow' && value === '/') {
-      return false
+    inGroup = false
+    if (!applies || (key !== 'allow' && key !== 'disallow') || !value) {
+      continue
+    }
+    const prefix = value.replace(/\*.*$/, '').replace(/\$$/, '')
+    if (!path.startsWith(prefix)) {
+      continue
+    }
+    const allow = key === 'allow'
+    if (!best || prefix.length > best.length || (prefix.length === best.length && allow)) {
+      best = { length: prefix.length, allow }
     }
   }
-  return true
+  return best ? best.allow : true
+}
+
+export function robotsAllowsHomepage(robotsText: string) {
+  return robotsAllowsPath(robotsText, '/')
+}
+
+const CONTACT_LINK_PATTERN = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi
+const CONTACT_WORDS = /contact|get in touch|reach us|request a quote|free estimate/i
+export const CONTACT_FALLBACK_PATHS = ['/contact', '/contact-us']
+export const MAX_CONTACT_PAGES = 2
+
+// Up to two same-site pages that look like the contact page: links whose address or text
+// says contact; failing that, the usual /contact paths.
+export function contactPageUrls(html: string, pageUrl: string) {
+  const base = new URL(pageUrl)
+  const host = base.hostname.toLowerCase().replace(/^www\./, '')
+  const found: string[] = []
+  const add = (url: URL) => {
+    url.hash = ''
+    const text = url.toString()
+    if (url.toString() !== base.toString() && !found.includes(text)) {
+      found.push(text)
+    }
+  }
+  for (const match of html.matchAll(CONTACT_LINK_PATTERN)) {
+    const href = match[1]?.trim() ?? ''
+    const label = (match[2] ?? '').replace(/<[^>]*>/g, ' ')
+    if (!CONTACT_WORDS.test(href) && !CONTACT_WORDS.test(label)) {
+      continue
+    }
+    try {
+      const url = new URL(href, base)
+      if ((url.protocol === 'http:' || url.protocol === 'https:') && url.hostname.toLowerCase().replace(/^www\./, '') === host) {
+        add(url)
+      }
+    } catch {
+      // Not a usable link.
+    }
+    if (found.length >= MAX_CONTACT_PAGES) {
+      return found
+    }
+  }
+  if (!found.length) {
+    for (const path of CONTACT_FALLBACK_PATHS) {
+      add(new URL(path, base))
+    }
+  }
+  return found.slice(0, MAX_CONTACT_PAGES)
 }
 
 function cleanEmail(value: string) {

@@ -94,7 +94,16 @@ const runElapsed = computed(() => {
   const seconds = Math.max(0, Math.round((end - start) / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 })
-const runName = computed(() => run.value?.stateCode === 'IMPORT' ? 'Import' : `Search in ${run.value?.stateCode}`)
+const runName = computed(() => {
+  if (run.value?.stateCode === 'IMPORT') {
+    return 'Import'
+  }
+  if (run.value?.stateCode === 'RECHECK') {
+    return 'Email check'
+  }
+  return `Search in ${run.value?.stateCode}`
+})
+const rechecking = ref(false)
 
 // Polls a running search every two seconds, also when the page is opened mid-run.
 function watchRun(id: number) {
@@ -220,6 +229,24 @@ async function pollRun(id: number) {
   }
   stopWatchingRun()
   await refresh()
+}
+
+// Looks the set-aside businesses up again: homepage and contact page.
+async function recheck() {
+  formError.value = ''
+  rechecking.value = true
+  try {
+    const created = await $fetch<Run>('/api/prospects/recheck', { method: 'POST' })
+    run.value = created
+    clock.value = Date.now()
+    watchRun(created.id)
+    await pollRun(created.id)
+  } catch (caught: unknown) {
+    const err = caught as { data?: { message?: string } }
+    formError.value = err.data?.message || 'The email check did not start.'
+  } finally {
+    rechecking.value = false
+  }
 }
 
 async function discover() {
@@ -454,13 +481,23 @@ onBeforeUnmount(stopWatchingRun)
             type="submit"
             :loading="starting || runIsActive"
           >
-            {{ runIsActive ? 'Searching…' : 'Find businesses' }}
+            {{ runIsActive ? 'Working…' : 'Find businesses' }}
+          </AppButton>
+          <AppButton
+            v-if="(data?.rejected ?? 0) > 0"
+            variant="secondary"
+            :loading="rechecking"
+            :disabled="runIsActive"
+            @click="recheck"
+          >
+            Look for emails again
           </AppButton>
         </div>
       </form>
       <p class="mt-3 text-sm text-muted">
         Searches OpenStreetMap for: {{ (data?.config.targetCategories ?? []).map(prospectCategoryLabel).join(', ') }}.
         Change the list in Desk settings. Coverage is thin for home-based trades; import a list for those.
+        Look for emails again re-reads the websites of set-aside businesses, contact pages included.
       </p>
       <div
         v-if="run && runIsActive"
@@ -478,7 +515,10 @@ onBeforeUnmount(stopWatchingRun)
           </p>
           <p>{{ run.detail || 'Starting…' }}</p>
           <p class="mt-1 text-muted">
-            So far: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside. You can leave this page; the search keeps going.
+            <template v-if="run.stateCode !== 'RECHECK'">
+              So far: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside.
+            </template>
+            You can leave this page; it keeps going.
           </p>
         </div>
       </div>
@@ -493,7 +533,12 @@ onBeforeUnmount(stopWatchingRun)
         tone="success"
         class="mt-3"
       >
-        {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside (no email found, or not a fit).
+        <template v-if="run.stateCode === 'RECHECK'">
+          {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} now ready for your OK, {{ run.rejectedCount }} still without a usable email.
+        </template>
+        <template v-else>
+          {{ runName }} finished in {{ runElapsed }}: {{ run.storedCount }} ready for your OK, {{ run.rejectedCount }} set aside (no email found, or not a fit).
+        </template>
         <span v-if="run.detail">{{ run.detail }}.</span>
       </AppAlert>
     </AppPanel>

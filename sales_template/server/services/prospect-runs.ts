@@ -9,7 +9,7 @@ import { isProspectCategoryId, prospectCategoryLabel } from '../../shared/utils/
 import { MAX_IMPORT_ROWS, type ProspectImportRow } from '../../shared/utils/prospect-import'
 import { utcNowMs } from '../../shared/utils/time'
 import { overpassQueryForState, prospectsFromOverpassDocument, type OverpassElement } from './prospect-discovery'
-import { chooseSiteEmail, extractPublicContacts, pageMentionsBusiness, robotsAllowsHomepage } from './prospect-enrichment'
+import { chooseSiteEmail, contactPageUrls, extractPublicContacts, pageMentionsBusiness, robotsAllowsPath } from './prospect-enrichment'
 import { readProspectDeskConfig } from './prospect-desk-settings'
 import { applyLookupToProspect, ingestProspect, requalifyStoredProspects, type ProspectIngestInput } from './prospects'
 
@@ -27,6 +27,21 @@ const OVERPASS_REQUEST_TIMEOUT_MS = 100_000
 export const LOOKUPS_PER_RUN = 100
 const LOOKUP_TIMEOUT_MS = 8000
 const LOOKUP_REASONS = ['missing_email', 'email_not_on_site', 'third_party_email']
+// Lookups before this read only the homepage. One that found no address is done again,
+// now that contact pages are read too.
+export const CONTACT_PAGE_LOOKUPS_SINCE_MS = Date.UTC(2026, 11, 18)
+const RETRYABLE_LOOKUP_RESULTS = ['no_email', 'name_not_on_page', 'failed']
+
+// With retryFailed (the owner asked to look again), a site that did not load is tried again.
+function cachedLookup(row: LookupRecord | undefined, retryFailed = false) {
+  if (!row || (retryFailed && row.result === 'failed')) {
+    return undefined
+  }
+  if (RETRYABLE_LOOKUP_RESULTS.includes(row.result) && row.lookedUpAt.getTime() < CONTACT_PAGE_LOOKUPS_SINCE_MS) {
+    return undefined
+  }
+  return row
+}
 
 const runningTasks = new Set<Promise<void>>()
 
@@ -70,33 +85,61 @@ function lookupOutcome(result: string, extra: Partial<LookupOutcome> = {}): Look
   return { result, email: null, emailEvidence: null, emailSourceUrl: null, phone: null, ...extra }
 }
 
+async function fetchPage(url: URL | string, fetchImpl: typeof fetch) {
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) })
+  return response.ok ? await response.text() : null
+}
+
+// The homepage first; when it shows no usable address, up to two contact pages on the same
+// site (robots.txt respected). The page must name the business, or the homepage must.
 async function lookUpHomepage(input: ProspectIngestInput, fetchImpl: typeof fetch): Promise<LookupOutcome> {
   try {
     const pageUrl = new URL(input.website!.startsWith('http') ? input.website! : `https://${input.website}`)
     const robotsResponse = await fetchImpl(new URL('/robots.txt', pageUrl), { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) })
-    if (robotsResponse.ok && !robotsAllowsHomepage(await robotsResponse.text())) {
+    const robots = robotsResponse.ok ? await robotsResponse.text() : ''
+    if (!robotsAllowsPath(robots, pageUrl.pathname || '/')) {
       return lookupOutcome('blocked_by_robots')
     }
-    const pageResponse = await fetchImpl(pageUrl, { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) })
-    if (!pageResponse.ok) {
+    const html = await fetchPage(pageUrl, fetchImpl)
+    if (html === null) {
       return lookupOutcome('failed')
     }
-    const html = await pageResponse.text()
-    if (!pageMentionsBusiness(html, input.name)) {
-      return lookupOutcome('name_not_on_page')
+    const nameOnHome = pageMentionsBusiness(html, input.name)
+    const home = extractPublicContacts(html, input.name)
+    let phone = home.phones[0] ?? null
+    const homeChoice = nameOnHome ? chooseSiteEmail(home.candidates, input.website!) : null
+    if (homeChoice) {
+      return lookupOutcome('email_found', {
+        email: homeChoice.address,
+        emailEvidence: homeChoice.evidence,
+        emailSourceUrl: pageUrl.toString(),
+        phone,
+      })
     }
-    const contacts = extractPublicContacts(html, input.name)
-    const chosen = chooseSiteEmail(contacts.candidates, input.website!)
-    const phone = contacts.phones[0] ?? null
-    if (!chosen) {
-      return lookupOutcome('no_email', { phone })
+    let nameSeen = nameOnHome
+    for (const contactUrl of contactPageUrls(html, pageUrl.toString())) {
+      if (!robotsAllowsPath(robots, new URL(contactUrl).pathname)) {
+        continue
+      }
+      const contactHtml = await fetchPage(contactUrl, fetchImpl).catch(() => null)
+      if (contactHtml === null) {
+        continue
+      }
+      const named = nameOnHome || pageMentionsBusiness(contactHtml, input.name)
+      nameSeen ||= named
+      const contacts = extractPublicContacts(contactHtml, input.name)
+      phone ??= contacts.phones[0] ?? null
+      const chosen = named ? chooseSiteEmail(contacts.candidates, input.website!) : null
+      if (chosen) {
+        return lookupOutcome('email_found', {
+          email: chosen.address,
+          emailEvidence: chosen.evidence,
+          emailSourceUrl: contactUrl,
+          phone,
+        })
+      }
     }
-    return lookupOutcome('email_found', {
-      email: chosen.address,
-      emailEvidence: chosen.evidence,
-      emailSourceUrl: pageUrl.toString(),
-      phone,
-    })
+    return lookupOutcome(nameSeen ? 'no_email' : 'name_not_on_page', { phone })
   } catch {
     return lookupOutcome('failed')
   }
@@ -170,7 +213,9 @@ export async function ingestCandidates(
   candidates: ProspectIngestInput[],
   fetchImpl: typeof fetch = fetch,
   onProgress?: IngestProgress,
+  options: { retryFailed?: boolean } = {},
 ) {
+  const retryFailed = options.retryFailed ?? false
   const lookups = new Map((await db.select().from(salesProspectLookups)).map(row => [row.homepageUrl, row]))
   const sites = new Set(candidates.filter(needsLookup).map(prospect => homepageKey(prospect.website)!))
   let stored = 0
@@ -178,6 +223,7 @@ export async function ingestCandidates(
   let known = 0
   let updated = 0
   let fetches = 0
+  const refreshed = new Set<string>()
   let done = 0
   let reportedAt = 0
   const report = async (force = false) => {
@@ -213,7 +259,7 @@ export async function ingestCandidates(
     const subject = current ?? candidate
     if (needsLookup(subject)) {
       const key = homepageKey(subject.website)!
-      let outcome: LookupOutcome | undefined = lookups.get(key)
+      let outcome: LookupOutcome | undefined = cachedLookup(lookups.get(key), retryFailed)
       if (seen && outcome) {
         known += 1
         continue
@@ -221,12 +267,17 @@ export async function ingestCandidates(
       if (!outcome && fetches < LOOKUPS_PER_RUN) {
         fetches += 1
         outcome = await lookUpHomepage(candidate, fetchImpl)
+        const lookedUpAt = stamp()
         const [row] = await db.insert(salesProspectLookups).values({
           homepageUrl: key,
           ...outcome,
-          lookedUpAt: stamp(),
+          lookedUpAt,
+        }).onConflictDoUpdate({
+          target: salesProspectLookups.homepageUrl,
+          set: { ...outcome, lookedUpAt },
         }).returning()
         lookups.set(key, row!)
+        refreshed.add(key)
       }
       // Past the cap a new candidate is still stored (rejected, no lookup yet) so it shows in
       // All prospects; the next run looks its site up.
@@ -255,7 +306,7 @@ export async function ingestCandidates(
     }
   }
   await report(true)
-  const looked = [...sites].filter(key => lookups.has(key)).length
+  const looked = [...sites].filter(key => cachedLookup(lookups.get(key), retryFailed && !refreshed.has(key))).length
   return {
     stored,
     rejected,
@@ -263,7 +314,7 @@ export async function ingestCandidates(
     updated,
     lookedUp: looked,
     sites: sites.size,
-    detail: looked < sites.size ? `Looked up ${looked} of ${sites.size} sites; run again to continue` : 'All sites looked up',
+    detail: looked < sites.size ? `Looked up ${looked} of ${sites.size} sites; use Look for emails again for the rest` : 'All sites looked up',
   }
 }
 
@@ -339,6 +390,101 @@ export async function startProspectImport(
   return { run, task }
 }
 
+// A run row whose state code is RECHECK looks stored, set-aside businesses up again.
+export const RECHECK_RUN_STATE = 'RECHECK'
+
+// Set-aside businesses whose website might still give an address: no email, or one that
+// does not fit the site. Each comes back as its own observation so the ingest updates it.
+export async function recheckCandidates(db: Database) {
+  const rows = await db.select().from(salesProspects).where(eq(salesProspects.outreachStatus, 'rejected'))
+  const observations = await db.select().from(salesProspectObservations)
+  const firstObservation = new Map<number, typeof observations[number]>()
+  for (const observation of observations) {
+    if (!firstObservation.has(observation.prospectId)) {
+      firstObservation.set(observation.prospectId, observation)
+    }
+  }
+  const candidates: ProspectIngestInput[] = []
+  for (const row of rows) {
+    const observation = firstObservation.get(row.id)
+    if (!observation || row.status === 'promoted' || row.status === 'do_not_contact' || !needsLookup(row)) {
+      continue
+    }
+    candidates.push({
+      name: row.name,
+      website: row.website,
+      city: row.city,
+      state: row.state,
+      email: row.email,
+      emailEvidence: row.emailEvidence,
+      source: observation.source,
+      externalId: observation.externalId,
+      query: 'recheck',
+    })
+  }
+  return candidates
+}
+
+export async function startEmailRecheck(db: Database, options: { fetchImpl?: typeof fetch } = {}) {
+  const config = await readProspectDeskConfig(db)
+  if (!config.enabled) {
+    throw new DomainError('Prospect desk is off.', 404)
+  }
+  const busy = await runningRun(db)
+  if (busy) {
+    throw new DomainError('Another search, import or check is still running. Try again when it finishes.')
+  }
+  const candidates = await recheckCandidates(db)
+  if (!candidates.length) {
+    throw new DomainError('No set-aside business has a website left to check.')
+  }
+  const [run] = await db.insert(salesProspectRuns).values({
+    stateCode: RECHECK_RUN_STATE,
+    status: 'running',
+    storedCount: 0,
+    rejectedCount: 0,
+    startedAt: stamp(),
+  }).returning()
+  if (!run) {
+    throw new DomainError('The check could not start.')
+  }
+  const task = executeRecheck(db, run.id, candidates, options.fetchImpl ?? fetch)
+  runningTasks.add(task)
+  void task.finally(() => runningTasks.delete(task))
+  return { run, task }
+}
+
+async function executeRecheck(db: Database, runId: number, candidates: ProspectIngestInput[], fetchImpl: typeof fetch) {
+  try {
+    const ids = new Set<number>()
+    for (const candidate of candidates) {
+      const [seen] = await db.select({ prospectId: salesProspectObservations.prospectId }).from(salesProspectObservations).where(and(
+        eq(salesProspectObservations.source, candidate.source),
+        eq(salesProspectObservations.externalId, candidate.externalId),
+      )).limit(1)
+      if (seen) {
+        ids.add(seen.prospectId)
+      }
+    }
+    const result = await ingestCandidates(db, candidates, fetchImpl, progress => setRunProgress(db, runId, ingestProgressDetail(progress)), { retryFailed: true })
+    const after = await db.select({ id: salesProspects.id, outreachStatus: salesProspects.outreachStatus }).from(salesProspects)
+    const ready = after.filter(row => ids.has(row.id) && row.outreachStatus === 'awaiting_approval').length
+    await db.update(salesProspectRuns).set({
+      status: 'done',
+      storedCount: ready,
+      rejectedCount: candidates.length - ready,
+      detail: `${candidates.length} set-aside ${candidates.length === 1 ? 'business' : 'businesses'} checked again; ${result.detail}`,
+      finishedAt: stamp(),
+    }).where(eq(salesProspectRuns.id, runId))
+  } catch (error) {
+    await db.update(salesProspectRuns).set({
+      status: 'failed',
+      error: error instanceof Error ? error.message : 'The check failed.',
+      finishedAt: stamp(),
+    }).where(eq(salesProspectRuns.id, runId))
+  }
+}
+
 async function executeImport(db: Database, runId: number, candidates: ProspectIngestInput[], fetchImpl: typeof fetch) {
   try {
     const result = await ingestCandidates(db, candidates, fetchImpl, progressReporter(db, runId))
@@ -368,10 +514,25 @@ async function executeImport(db: Database, runId: number, candidates: ProspectIn
   }
 }
 
-// A run younger than 15 minutes still counts as running; an older one is marked failed.
+// A run younger than an hour still counts as running; an older one is marked failed (the
+// app restarted under it). A website check reads up to four pages per site, so long lists
+// can take well over 15 minutes.
+const RUN_STALE_MS = 60 * 60_000
+
+// Runs live in this process. At startup any row still "running" belongs to a process that
+// is gone (an upgrade or a restart), so it is closed instead of blocking the next run.
+export async function closeInterruptedRuns(db: Database) {
+  const closed = await db.update(salesProspectRuns).set({
+    status: 'failed',
+    error: 'The app restarted while this was running. Start it again.',
+    finishedAt: stamp(),
+  }).where(eq(salesProspectRuns.status, 'running')).returning({ id: salesProspectRuns.id })
+  return closed.length
+}
+
 async function runningRun(db: Database) {
   const runs = await db.select().from(salesProspectRuns).where(eq(salesProspectRuns.status, 'running'))
-  const current = runs.find(run => utcNowMs() - run.startedAt.getTime() < 15 * 60_000)
+  const current = runs.find(run => utcNowMs() - run.startedAt.getTime() < RUN_STALE_MS)
   if (current) {
     return current
   }
