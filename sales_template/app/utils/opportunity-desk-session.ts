@@ -164,3 +164,12 @@ export function opportunityDeskOnOverlayChange(
     focusRowId: session.returnFocusId,
   }
 }
+
+/**
+ * The selection stays, but a stage or search change hid its row, so the
+ * inspector unmounted. Forget the saved scroll; showing it again saves a
+ * fresh position like a new open.
+ */
+export function opportunityDeskOnInspectorHidden(session: OpportunityDeskSession) {
+  session.scrollSaved = false
+}

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { computed, effectScope, nextTick, ref } from 'vue'
 import {
   clipOpportunitySearch,
   groupOpportunitiesForDesk,
@@ -25,6 +26,7 @@ import {
   opportunityDeskRestoreOnMount,
   opportunityDeskSelectRow,
 } from '../../app/utils/opportunity-desk-session'
+import { resolveDeskReturnFocus, useOpportunityDeskInspector } from '../../app/utils/opportunity-desk-inspector'
 import {
   handleInspectorKeydown,
   type InspectorFocusNode,
@@ -226,7 +228,7 @@ describe('opportunities desk: search', () => {
 
   it('applies later ?stage= and ?selected= changes without remounting the page', () => {
     expect(page).toContain('watch(() => [route.query.stage, route.query.selected]')
-    expect(page).toContain('opportunityDeskApplySelectedQuery')
+    expect(page).toContain('desk.applyQuery(opportunityDeskSelectedFromQuery(route.query.selected))')
     expect(opportunityDeskSelectedFromQuery('12')).toBe(12)
     expect(opportunityDeskSelectedFromQuery('0')).toBeNull()
     expect(opportunityDeskSelectedFromQuery(['12'])).toBeNull()
@@ -335,12 +337,12 @@ describe('opportunities desk: inspector session', () => {
   })
 
   it('the page restores, query-opens, closes and handles overlay resize through the session helpers', () => {
-    expect(page).toContain('opportunityDeskRestoreOnMount(deskSession, window.scrollY)')
-    expect(page).toContain('opportunityDeskApplySelectedQuery(deskSession, nextSelected, scrollY, overlay.value)')
-    expect(page).toContain('opportunityDeskSelectRow(deskSession, id, window.scrollY)')
-    expect(page).toContain('opportunityDeskClose(deskSession, overlay.value)')
-    expect(page).toContain('opportunityDeskOnOverlayChange(deskSession, true, window.scrollY, inspectorHasFocus())')
-    expect(page).toContain('window.scrollTo({ top: action.scrollY })')
+    expect(page).toContain('useOpportunityDeskInspector({')
+    expect(page).toContain('await desk.mount()')
+    expect(page).toContain('void desk.overlayChanged(becameOverlay)')
+    expect(page).toContain('await desk.select(id)')
+    expect(page).toContain('await desk.close()')
+    expect(page).toContain('resolveDeskReturnFocus(rowButton, groupToggle, document.getElementById(\'opp-desk-title\'))')
     expect(opportunityDeskSelectedFromQuery(undefined)).toBeNull()
   })
 })
@@ -398,7 +400,7 @@ describe('opportunities desk: inspector keyboard', () => {
     expect(page).toContain('window.matchMedia(\'(min-width: 1280px)\')')
     expect(page).toContain('grid-template-columns: minmax(0, 1fr) clamp(380px, 34vw, 500px);')
     expect(page).toMatch(/\.opp-inspector \{\s*position: fixed;\s*inset: var\(--sales-banner-h, 0px\) 0 0 0;/)
-    expect(page).toContain(':inert="overlay && selectedRow ? true : undefined"')
+    expect(page).toContain(':inert="overlayOpen ? true : undefined"')
     expect(page).toContain('.opp-inspector.is-overlay')
     expect(page).toContain('left: var(--sales-rail-w, 14rem);')
   })
@@ -467,5 +469,207 @@ describe('opportunities desk: create', () => {
     expect(form).toContain(':aria-invalid="errors.name ? \'true\' : undefined"')
     expect(form).toContain('querySelector<HTMLElement>(\'[aria-invalid="true"]\')?.focus()')
     expect(form).toContain('$fetch<{ id: number }>(\'/api/opportunities\'')
+  })
+})
+
+/*
+ * Runs the page's reactive inspector controller (real Vue watch/computed)
+ * with the page's own grouping, so filter- and query-driven visibility
+ * changes go through the same watchers as in the browser. The DOM adapter
+ * records focus, scroll and inert calls.
+ */
+function deskHarness(options: { overlay?: boolean, selected?: number | null } = {}) {
+  const scope = effectScope()
+  const calls: string[] = []
+  const state = {
+    focusInInspector: false,
+    scrollY: 0,
+    inert: false,
+  }
+  const view = ref<'open' | 'won' | 'lost'>('open')
+  const search = ref('')
+  const selectedId = ref<number | null>(options.selected ?? null)
+  const overlay = ref(options.overlay ?? true)
+  const visibleRows = computed(() => groupOpportunitiesForDesk(
+    rows.filter(row => !search.value || row.name.includes(search.value)),
+    view.value,
+    null,
+  ).flatMap(group => group.rows))
+  const desk = scope.run(() => useOpportunityDeskInspector({
+    selectedId,
+    visibleRows,
+    overlay,
+    syncQuery: () => calls.push(`sync:${selectedId.value ?? 'none'}`),
+    dom: {
+      scrollY: () => state.scrollY,
+      scrollTo: (y) => {
+        state.scrollY = y
+        calls.push(`scroll:${y}`)
+      },
+      focusHeading: () => {
+        state.focusInInspector = true
+        calls.push('focus:heading')
+      },
+      inspectorHasFocus: () => state.focusInInspector,
+      focusReturn: (id) => {
+        state.focusInInspector = false
+        calls.push(`focus:return:${id}`)
+      },
+      setChromeInert: (on) => {
+        state.inert = on
+        calls.push(`inert:${on}`)
+      },
+    },
+  }))!
+  return { desk, calls, state, view, search, selectedId, overlay, stop: () => scope.stop() }
+}
+
+/* Lets the controller's pre and post watchers and its nextTick awaits settle. */
+async function settle() {
+  for (let i = 0; i < 4; i++) {
+    await nextTick()
+  }
+}
+
+describe('opportunities desk: inspector visibility transitions (reactive controller)', () => {
+  it('select opens with heading focus and inerts the shell on overlay; close restores row focus and scroll', async () => {
+    const h = deskHarness({ overlay: true })
+    h.state.scrollY = 300
+    await h.desk.select(3)
+    await settle()
+    expect(h.desk.overlayOpen.value).toBe(true)
+    expect(h.state.inert).toBe(true)
+    expect(h.calls).toContain('focus:heading')
+    h.state.scrollY = 0
+    await h.desk.close()
+    await settle()
+    expect(h.state.inert).toBe(false)
+    expect(h.calls.slice(-3)).toEqual(expect.arrayContaining(['scroll:300', 'focus:return:3']))
+    h.stop()
+  })
+
+  it('hiding the selected row by stage filter unmounts the dialog, un-inerts the shell and moves focus out', async () => {
+    const h = deskHarness({ overlay: true })
+    await h.desk.select(1)
+    await settle()
+    h.calls.length = 0
+    h.view.value = 'won'
+    await settle()
+    expect(h.desk.shownId.value).toBeNull()
+    expect(h.selectedId.value).toBe(1)
+    expect(h.state.inert).toBe(false)
+    expect(h.calls).toContain('focus:return:1')
+    h.stop()
+  })
+
+  it('stage change that brings the same selection back moves focus into the dialog before inerting the list', async () => {
+    const h = deskHarness({ overlay: true })
+    await h.desk.select(1)
+    await settle()
+    h.view.value = 'won'
+    await settle()
+    /* Focus now on a list control (the Open filter, or wherever it landed). */
+    h.state.focusInInspector = false
+    h.state.scrollY = 120
+    h.calls.length = 0
+    h.view.value = 'open'
+    await settle()
+    expect(h.desk.overlayOpen.value).toBe(true)
+    expect(h.state.inert).toBe(true)
+    expect(h.calls).toContain('focus:heading')
+    expect(h.state.focusInInspector).toBe(true)
+    /* Escape (close) then restores the freshly saved position. */
+    h.state.scrollY = 0
+    await h.desk.close()
+    await settle()
+    expect(h.calls).toContain('scroll:120')
+    expect(h.calls).toContain('focus:return:1')
+    h.stop()
+  })
+
+  it('search that hides and re-shows the selection behaves the same way', async () => {
+    const h = deskHarness({ overlay: true })
+    await h.desk.select(3)
+    await settle()
+    h.search.value = 'Opp 1'
+    await settle()
+    expect(h.state.inert).toBe(false)
+    h.state.focusInInspector = false
+    h.calls.length = 0
+    h.search.value = ''
+    await settle()
+    expect(h.state.inert).toBe(true)
+    expect(h.calls).toContain('focus:heading')
+    h.stop()
+  })
+
+  it('on desktop a re-shown inspector does not steal focus from the list', async () => {
+    const h = deskHarness({ overlay: false })
+    await h.desk.select(1)
+    await settle()
+    h.state.focusInInspector = false
+    h.view.value = 'won'
+    await settle()
+    h.calls.length = 0
+    h.view.value = 'open'
+    await settle()
+    expect(h.calls).not.toContain('focus:heading')
+    expect(h.state.inert).toBe(false)
+    h.stop()
+  })
+
+  it('back/forward to a query with the same selected id but a new stage is handled by visibility, not a no-op', async () => {
+    const h = deskHarness({ overlay: true, selected: 1 })
+    await h.desk.mount()
+    await settle()
+    expect(h.calls).toContain('focus:heading')
+    h.view.value = 'lost'
+    await h.desk.applyQuery(1)
+    await settle()
+    expect(h.state.inert).toBe(false)
+    h.state.focusInInspector = false
+    h.calls.length = 0
+    h.view.value = 'open'
+    await h.desk.applyQuery(1)
+    await settle()
+    expect(h.calls).toContain('focus:heading')
+    expect(h.state.inert).toBe(true)
+    h.stop()
+  })
+
+  it('resizing into the overlay with a hidden selection does nothing', async () => {
+    const h = deskHarness({ overlay: false, selected: 5 })
+    h.overlay.value = true
+    await h.desk.overlayChanged(true)
+    await settle()
+    expect(h.calls).not.toContain('focus:heading')
+    expect(h.state.inert).toBe(false)
+    h.stop()
+  })
+})
+
+describe('opportunities desk: return focus target', () => {
+  const el = (name: string, visible: boolean) => ({
+    name,
+    focus: () => {},
+    getClientRects: () => ({ length: visible ? 1 : 0 }),
+  })
+
+  it('returns to the row when it is visible', () => {
+    expect(resolveDeskReturnFocus(el('row', true), el('toggle', true), el('title', true))).toMatchObject({ name: 'row' })
+  })
+
+  it('returns to the group toggle when the row is inside a collapsed group', () => {
+    expect(resolveDeskReturnFocus(el('row', false), el('toggle', true), el('title', true))).toMatchObject({ name: 'toggle' })
+  })
+
+  it('falls back to the list heading when the row is not rendered at all', () => {
+    expect(resolveDeskReturnFocus(null, null, el('title', true))).toMatchObject({ name: 'title' })
+  })
+
+  it('the list heading is programmatically focusable for that fallback', () => {
+    expect(page).toMatch(/<h1\s+id="opp-desk-title"\s+tabindex="-1"/)
+    expect(group).toContain('class="opp-group-toggle"')
+    expect(group).toContain('v-show="!collapsed"')
   })
 })

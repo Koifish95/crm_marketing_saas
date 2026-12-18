@@ -11,15 +11,7 @@ import {
   type OpportunityDeskRow,
   type OpportunityDeskView,
 } from '~/utils/opportunity-desk'
-import {
-  createOpportunityDeskSession,
-  opportunityDeskApplySelectedQuery,
-  opportunityDeskClose,
-  opportunityDeskOnOverlayChange,
-  opportunityDeskRestoreOnMount,
-  opportunityDeskSelectRow,
-  type OpportunityDeskSessionAction,
-} from '~/utils/opportunity-desk-session'
+import { resolveDeskReturnFocus, useOpportunityDeskInspector } from '~/utils/opportunity-desk-inspector'
 import { opportunityStageLabel } from '#shared/utils/pipeline'
 
 definePageMeta({
@@ -133,9 +125,7 @@ function clearCompany() {
 /* ---- Inspector: open, close, restore position ---- */
 const wide = ref(true)
 const overlay = computed(() => !wide.value)
-const overlayOpen = computed(() => overlay.value && Boolean(selectedRow.value))
 const inspector = ref<{ focusHeading: () => void } | null>(null)
-const deskSession = createOpportunityDeskSession(selectedId.value)
 let mql: MediaQueryList | null = null
 let lockedScroll = false
 
@@ -169,67 +159,52 @@ function setShellChromeInert(on: boolean) {
   }
 }
 
-async function applyDeskAction(action: OpportunityDeskSessionAction, sync: boolean) {
-  if (!action.changed) {
-    return
-  }
-  selectedId.value = action.selectedId
-  if (sync) {
-    syncQuery()
-  }
-  await nextTick()
-  if (action.restoreScroll) {
-    window.scrollTo({ top: action.scrollY })
-  }
-  if (action.focus === 'heading') {
-    inspector.value?.focusHeading()
-  } else if (action.focus === 'row' && action.focusRowId) {
-    const button = document.querySelector<HTMLElement>(`[data-row-button="${action.focusRowId}"]`)
-    button?.focus({ preventScroll: true })
-  }
-}
-
-function inspectorHasFocus() {
-  if (!import.meta.client) {
-    return false
-  }
-  const panel = document.getElementById(INSPECTOR_ID)
-  return Boolean(panel && document.activeElement && panel.contains(document.activeElement))
-}
+const desk = useOpportunityDeskInspector({
+  selectedId,
+  visibleRows,
+  overlay,
+  syncQuery,
+  dom: {
+    scrollY: () => (import.meta.client ? window.scrollY : 0),
+    scrollTo: top => window.scrollTo({ top }),
+    focusHeading: () => inspector.value?.focusHeading(),
+    inspectorHasFocus() {
+      if (!import.meta.client) {
+        return false
+      }
+      const panel = document.getElementById(INSPECTOR_ID)
+      return Boolean(panel && document.activeElement && panel.contains(document.activeElement))
+    },
+    focusReturn(rowId) {
+      const rowButton = rowId ? document.querySelector<HTMLElement>(`[data-row-button="${rowId}"]`) : null
+      const groupToggle = rowButton?.closest('.opp-group')?.querySelector<HTMLElement>('.opp-group-toggle') ?? null
+      const target = resolveDeskReturnFocus(rowButton, groupToggle, document.getElementById('opp-desk-title'))
+      target?.focus({ preventScroll: true })
+    },
+    setChromeInert: setShellChromeInert,
+  },
+})
+const overlayOpen = desk.overlayOpen
 
 function onMediaChange() {
   const nextWide = mql?.matches ?? true
   const becameOverlay = wide.value && !nextWide
   wide.value = nextWide
-  if (becameOverlay && deskSession.selectedId) {
-    void applyDeskAction(
-      opportunityDeskOnOverlayChange(deskSession, true, window.scrollY, inspectorHasFocus()),
-      false,
-    )
-  }
+  void desk.overlayChanged(becameOverlay)
 }
 
 onMounted(async () => {
   mql = window.matchMedia('(min-width: 1280px)')
   wide.value = mql.matches
   mql.addEventListener('change', onMediaChange)
-  if (!wide.value && deskSession.selectedId) {
-    await applyDeskAction(
-      opportunityDeskOnOverlayChange(deskSession, true, window.scrollY, inspectorHasFocus()),
-      false,
-    )
-  }
-  await applyDeskAction(opportunityDeskRestoreOnMount(deskSession, window.scrollY), false)
+  await nextTick()
+  await desk.mount()
 })
-
-watch(overlayOpen, (on) => {
-  setShellChromeInert(on)
-}, { flush: 'post' })
 
 onBeforeUnmount(() => {
   mql?.removeEventListener('change', onMediaChange)
   clearTimeout(searchTimer)
-  setShellChromeInert(false)
+  desk.dispose()
 })
 
 /* Query-only navigation reuses this page (rail link, back/forward). */
@@ -237,20 +212,15 @@ watch(() => [route.query.stage, route.query.selected] as const, async () => {
   const filter = opportunityDeskFilterFromQuery(route.query.stage)
   view.value = filter.view
   onlyStage.value = filter.stage
-  const nextSelected = opportunityDeskSelectedFromQuery(route.query.selected)
-  const scrollY = import.meta.client ? window.scrollY : 0
-  await applyDeskAction(
-    opportunityDeskApplySelectedQuery(deskSession, nextSelected, scrollY, overlay.value),
-    false,
-  )
+  await desk.applyQuery(opportunityDeskSelectedFromQuery(route.query.selected))
 })
 
 async function select(id: number) {
-  await applyDeskAction(opportunityDeskSelectRow(deskSession, id, window.scrollY), true)
+  await desk.select(id)
 }
 
 async function closeInspector() {
-  await applyDeskAction(opportunityDeskClose(deskSession, overlay.value), true)
+  await desk.close()
 }
 
 async function onCreated(id: number) {
@@ -266,11 +236,15 @@ async function onCreated(id: number) {
   >
     <div
       class="opp-desk-list"
-      :inert="overlay && selectedRow ? true : undefined"
+      :inert="overlayOpen ? true : undefined"
     >
       <header class="opp-desk-head">
         <div class="min-w-0">
-          <h1 class="font-display text-2xl font-semibold tracking-tight text-ink">
+          <h1
+            id="opp-desk-title"
+            tabindex="-1"
+            class="font-display text-2xl font-semibold tracking-tight text-ink focus:outline-none"
+          >
             Opportunities
           </h1>
           <p class="mt-1 max-w-2xl text-sm text-muted">
