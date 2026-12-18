@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { prospectLaneLabel, prospectPriorityLabel, prospectStatusLabel } from '#shared/utils/prospect'
+import {
+  cancelProspectDetailApprove,
+  moveFocusToProspectConfirm,
+  requestProspectDetailApprove,
+} from '~/utils/prospects-review'
 
 definePageMeta({
   layout: 'internal',
@@ -96,9 +101,17 @@ function outreachLabel(value: string) {
 }
 
 async function beginApprove() {
-  confirmingApprove.value = true
-  await nextTick()
-  document.querySelector<HTMLElement>('[data-testid="prospect-approve-confirm"]')?.focus()
+  const next = requestProspectDetailApprove()
+  confirmingApprove.value = next.confirming
+  if (next.focusConfirm) {
+    await moveFocusToProspectConfirm(nextTick, () => {
+      document.querySelector<HTMLElement>('[data-testid="prospect-approve-confirm"]')?.focus()
+    })
+  }
+}
+
+function cancelApprove() {
+  confirmingApprove.value = cancelProspectDetailApprove().confirming
 }
 
 async function act(path: string, success: string) {
@@ -284,7 +297,7 @@ function formatWhen(value: string | Date) {
           type="button"
           variant="secondary"
           :disabled="saving"
-          @click="confirmingApprove = false"
+          @click="cancelApprove"
         >
           Cancel
         </AppButton>

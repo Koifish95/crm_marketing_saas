@@ -1,6 +1,19 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import {
+  PROSPECT_IMPORT_FILE_TOO_LARGE,
+  cancelProspectApprove,
+  cancelProspectDetailApprove,
+  confirmProspectApprove,
+  confirmProspectDetailApprove,
+  moveFocusToProspectConfirm,
+  prospectImportFileIsTooLarge,
+  prospectImportListDisabled,
+  requestProspectApprove,
+  requestProspectBulkApprove,
+  requestProspectDetailApprove,
+} from '../../app/utils/prospects-review'
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8').replace(/\r\n/g, '\n')
 const desk = read('app/pages/prospects/index.vue')
@@ -69,8 +82,57 @@ describe('prospect desk UI: discovery, review, and outreach stay distinct', () =
     expect(imported).toContain('\'/api/prospects/import\'')
     expect(imported).toContain('parseProspectImport')
     expect(imported).toContain('Import is discovery, not outreach')
-    expect(imported).toContain('That file is over 500 KB')
+    expect(imported).toContain('PROSPECT_IMPORT_FILE_TOO_LARGE')
     expect(imported).toContain('Nothing is sent until you approve it')
+    const template = imported.slice(imported.indexOf('<template>'))
+    expect(template).toContain('v-if="fileTooLarge"')
+    expect(template).toContain('<AppAlert')
+    expect(template).not.toContain('fileNote.startsWith')
+    expect(template.indexOf('v-if="fileTooLarge"')).toBe(template.lastIndexOf('v-if="fileTooLarge"'))
+  })
+
+  it('runs the import and two-step Approve rules', async () => {
+    expect(prospectImportFileIsTooLarge(500_000)).toBe(false)
+    expect(prospectImportFileIsTooLarge(500_001)).toBe(true)
+    expect(PROSPECT_IMPORT_FILE_TOO_LARGE).toBe('That file is over 500 KB. Split it into smaller lists.')
+    expect(prospectImportListDisabled('')).toBe(true)
+    expect(prospectImportListDisabled('website,city\nhttps://oak.example,Lehi')).toBe(true)
+    expect(prospectImportListDisabled('name,city\n,Lehi')).toBe(true)
+    expect(prospectImportListDisabled('name,city\nOak Lawn,Lehi')).toBe(false)
+
+    const sent: number[][] = []
+    const first = requestProspectApprove(12)
+    expect(first.send).toBe(false)
+    expect(first.ids).toBeNull()
+    expect(first.confirmingId).toBe(12)
+    expect(first.focusConfirm).toBe(true)
+    let focused = ''
+    await moveFocusToProspectConfirm(async () => {
+      focused = 'rendered'
+    }, () => {
+      focused += ':confirm'
+    })
+    expect(focused).toBe('rendered:confirm')
+
+    const cancelled = cancelProspectApprove()
+    expect(cancelled.send).toBe(false)
+    expect(cancelled.ids).toBeNull()
+    expect(cancelled.confirmingId).toBeNull()
+    expect(cancelled.confirmingBulk).toBe(false)
+    expect(sent).toEqual([])
+
+    const bulk = requestProspectBulkApprove()
+    expect(bulk.send).toBe(false)
+    expect(bulk.confirmingBulk).toBe(true)
+    expect(bulk.focusConfirm).toBe(true)
+    expect(confirmProspectApprove([12]).send).toBe(true)
+    sent.push(confirmProspectApprove([12]).ids!)
+    expect(sent).toEqual([[12]])
+
+    const detailFirst = requestProspectDetailApprove()
+    expect(detailFirst).toEqual({ confirming: true, send: false, focusConfirm: true })
+    expect(cancelProspectDetailApprove()).toEqual({ confirming: false, send: false, focusConfirm: false })
+    expect(confirmProspectDetailApprove().send).toBe(true)
   })
 
   it('wraps long values and stacks the desk stats on a narrow layout', () => {
