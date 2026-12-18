@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { PROSPECT_CATEGORIES } from '#shared/utils/prospect-categories'
+import { parseProspectImport } from '#shared/utils/prospect-import'
 
 definePageMeta({
   layout: 'internal',
@@ -39,6 +40,7 @@ const one = reactive({
 })
 const pasted = ref('')
 const fileNote = ref('')
+const parsePreview = computed(() => pasted.value.trim() ? parseProspectImport(pasted.value) : null)
 
 // A .csv or .txt file fills the box, so the list can be checked before it is imported.
 async function loadFile(event: Event) {
@@ -114,12 +116,18 @@ onBeforeUnmount(stopPolling)
 </script>
 
 <template>
-  <section class="space-y-6">
+  <section class="min-w-0 space-y-6">
     <AppPageHeader
       title="Add or import businesses"
-      description="Businesses you add land in Awaiting your OK (or in All prospects with the reason they cannot be emailed yet). Nothing is sent until you approve it."
+      description="Import is discovery, not outreach. Businesses you add land in Awaiting your OK, or in All prospects with the reason they cannot be emailed yet. Nothing is sent until you approve it."
     >
       <template #actions>
+        <NuxtLink
+          class="btn btn-secondary"
+          to="/prospects"
+        >
+          Prospect desk
+        </NuxtLink>
         <NuxtLink
           class="btn btn-secondary"
           to="/prospects?view=awaiting_approval"
@@ -152,13 +160,19 @@ onBeforeUnmount(stopPolling)
       <template v-else-if="run.status === 'done'">
         Done: {{ run.storedCount }} waiting for your OK, {{ run.rejectedCount }} kept without an email they can be sent to.
         <span v-if="run.detail">({{ run.detail }})</span>
+        <NuxtLink
+          class="ml-2 font-medium underline"
+          to="/prospects?view=awaiting_approval"
+        >
+          Review waiting businesses
+        </NuxtLink>
       </template>
       <template v-else>
         The import stopped. {{ run.error }}
       </template>
     </AppAlert>
     <AppPanel title="Default state">
-      <div class="grid gap-3 sm:grid-cols-3">
+      <div class="grid gap-3 sm:grid-cols-2">
         <AppField label="Used when a row has no state">
           <input
             v-model="defaultState"
@@ -274,23 +288,54 @@ onBeforeUnmount(stopPolling)
         </AppField>
         <p
           v-if="fileNote"
-          class="text-sm text-muted"
+          class="text-sm text-muted [overflow-wrap:anywhere]"
+          role="status"
         >
           {{ fileNote }}
         </p>
+        <AppAlert
+          v-if="fileNote.startsWith('That file is over')"
+          class="mt-0"
+        >
+          {{ fileNote }}
+        </AppAlert>
         <AppField label="Businesses">
           <textarea
             v-model="pasted"
-            class="control font-mono text-sm"
+            class="control min-h-40 font-mono text-sm"
             rows="10"
             :placeholder="SAMPLE"
             required
           />
         </AppField>
+        <div
+          v-if="parsePreview"
+          class="space-y-2"
+        >
+          <p
+            v-if="parsePreview.rows.length"
+            class="text-sm text-muted"
+          >
+            {{ parsePreview.rows.length }} {{ parsePreview.rows.length === 1 ? 'business' : 'businesses' }} ready to import. Check the names, then Import list.
+          </p>
+          <AppEmpty
+            v-else
+            title="Nothing to import yet"
+            description="Paste a header row with a name column, then at least one business."
+          />
+          <AppAlert
+            v-for="warning in parsePreview.errors"
+            :key="warning"
+            tone="warning"
+          >
+            {{ warning }}
+          </AppAlert>
+        </div>
         <div class="form-actions">
           <AppButton
             type="submit"
             :loading="sending === 'list'"
+            :disabled="Boolean(parsePreview && !parsePreview.rows.length)"
           >
             Import list
           </AppButton>
