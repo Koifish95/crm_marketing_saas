@@ -37,7 +37,7 @@ The tracker's child issue numbers are not recorded in the repository. Slices bel
 | UI-4 | Prospect desk | `prospects/index`, `prospects/[id]`, `prospects/import`, `settings/prospects` | — |
 | UI-5 | Companies and contacts | `companies/index`, `companies/[id]`, `contacts/index`, `contacts/[id]` | `SalesHistory` (shared with UI-6, UI-7) |
 | UI-6 | Leads and lead screening | `leads/index`, `leads/[id]`, `settings/screening` | — |
-| UI-7 | Opportunities and activities | `opportunities/index`, `opportunities/[id]`, `activities/index` | `SalesActivityComplete` |
+| UI-7 | Opportunities and activities | `opportunities/index`, `opportunities/[id]`, `activities/index` | `SalesActivityComplete`. Added for `opportunities/index` (issue #4): `components/opportunities/StageGroup`, `DeskRow`, `Inspector`, `CreateForm`, and `utils/opportunity-desk.ts` |
 | UI-8 | Offers and proposals | `offers/index`, `offers/[id]`, `proposals/index`, `proposals/[id]/r/[revisionId]`, `settings/proposals` | `ProposalDocumentView` |
 | UI-9 | Campaigns and public intake | `campaigns/index`, `campaigns/[id]`, `inquire`, `t/[token]`, `settings/intake` | `PublicIntakeForm` |
 | UI-10 | Administration | `users`, `security`, `settings/index`, `settings/access` | — |
@@ -135,7 +135,7 @@ Layout: `internal` is the core staff shell; `auth` and `default` are Sales layou
 
 | Route | File | Layout | Guard | Roles | Current interactions | Responsive state |
 |---|---|---|---|---|---|---|
-| `/opportunities` | `opportunities/index.vue` | internal | auth, sales | ADMIN, STAFF | Filter query; create form (company) → detail; list shows value and next action | `sm:grid-cols-2` form and filters; record list |
+| `/opportunities` | `opportunities/index.vue` | internal | auth, sales | ADMIN, STAFF | Filter query; create form (company) → detail; list shows value and next action. **UI-7 (issue #4):** header search (name, debounced, same API) + New opportunity drawer (client validation, same POST, → detail); Open / Won / Lost filter buttons with counts (`?stage=`; a legacy single active stage narrows to that group); collapsible Working, Proposal / Quote, Decision groups; rows show company, one-time and recurring separately, next action, and a direct link to the record; selecting a row opens a dismissible inspector (`?selected=`) with contact email/call, services, next task, recent activity and Open full record. `?accountId=` kept, with a Clear chip | At 1280 px and up the inspector sits beside the list (`clamp(380px, 34vw, 500px)`, sticky) and the page drops the `max-w-6xl` cap; below 1280 px it is a full-width sheet over the list (list `inert`), and closing restores scroll position and focus to the row |
 | `/opportunities/[id]` | `opportunities/[id].vue` (1451 lines, the largest page) | internal | auth, sales | ADMIN, STAFF | Edit details + stage save; lines add / edit / delete; Won and Lost with confirm step; Reopen; activities create / complete; proposal draft, revision select, save, issue (confirm), signed upload (file input), issued actions; serve handoff checklist; history | Stacked panels; edit toggles; long single column on phones |
 | `/activities` | `activities/index.vue` | internal | auth, sales | ADMIN, STAFF | Queue tabs (query); create form (opportunity or lead); complete inline with outcome + next | `sm:grid-cols-2` form; record list |
 

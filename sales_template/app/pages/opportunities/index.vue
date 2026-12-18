@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { formatUsdGrouped } from '#shared/utils/money'
 import {
-  ACTIVE_OPPORTUNITY_STAGES,
-  OPPORTUNITY_STAGES,
-  activityTypeLabel,
-  opportunityStageLabel,
-} from '#shared/utils/pipeline'
+  groupOpportunitiesForDesk,
+  opportunityDeskCounts,
+  opportunityDeskFilterFromQuery,
+  opportunityDeskStageQuery,
+  type OpportunityDeskRow,
+  type OpportunityDeskView,
+} from '~/utils/opportunity-desk'
+import { opportunityStageLabel } from '#shared/utils/pipeline'
 
 definePageMeta({
   layout: 'internal',
@@ -16,210 +18,694 @@ useHead({
   title: 'Opportunities',
 })
 
-type NextActivity = {
-  id: number
-  description: string
-  type: string
-  dueAt: string | Date | null
-  bucket: string
-} | null
-
-type Opportunity = {
-  id: number
-  accountId: number
-  name: string
-  amountCents: number | null
-  mrrCents: number | null
-  stage: string
-  companyName?: string
-  nextActivity?: NextActivity
-}
+/*
+ * Opportunities desk (UI-7). Three panes at desktop width: the Sales rail,
+ * this list, and a dismissible inspector for the selected row. Below 1280 px
+ * the inspector covers the list at full width. URLs stay the same:
+ * `?accountId=` (from a company) and `?stage=` still filter; `?selected=`
+ * keeps the open inspector across reloads.
+ */
+const INSPECTOR_ID = 'opportunity-inspector'
+const VIEWS: Array<{ value: OpportunityDeskView, label: string }> = [
+  { value: 'open', label: 'Open' },
+  { value: 'won', label: 'Won' },
+  { value: 'lost', label: 'Lost' },
+]
 
 const route = useRoute()
+const router = useRouter()
+
+const initialFilter = opportunityDeskFilterFromQuery(route.query.stage)
+const view = ref<OpportunityDeskView>(initialFilter.view)
+const onlyStage = ref<string | null>(initialFilter.stage)
+const accountId = computed(() => (typeof route.query.accountId === 'string' ? route.query.accountId : ''))
+const selectedId = ref<number | null>(Number(route.query.selected) || null)
+
 const search = ref('')
-const accountId = ref(typeof route.query.accountId === 'string' ? route.query.accountId : '')
-const stage = ref(typeof route.query.stage === 'string' ? route.query.stage : '')
-const name = ref('')
-const amount = ref('')
-const errorMessage = ref('')
-const saving = ref(false)
+const searchQuery = ref('')
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(search, (value) => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    searchQuery.value = value.trim()
+  }, 250)
+})
+
+const createOpen = ref(false)
+const collapsed = reactive<Record<string, boolean>>({})
 
 const { data: companies } = await useFetch<Array<{ id: number, name: string }>>('/api/companies')
 const query = computed(() => ({
-  search: search.value || undefined,
+  search: searchQuery.value || undefined,
   accountId: accountId.value || undefined,
-  stage: stage.value || undefined,
 }))
-const { data: opportunities, error, pending, refresh } = await useFetch<Opportunity[]>('/api/opportunities', { query })
+const { data: opportunities, error, status } = await useFetch<OpportunityDeskRow[]>('/api/opportunities', { query })
 
-function companyName(opportunity: Opportunity) {
+const rows = computed(() => opportunities.value ?? [])
+const counts = computed(() => opportunityDeskCounts(rows.value))
+const groups = computed(() => groupOpportunitiesForDesk(rows.value, view.value, onlyStage.value))
+const visibleRows = computed(() => groups.value.flatMap(group => group.rows))
+const visibleCount = computed(() => visibleRows.value.length)
+const loading = computed(() => status.value === 'pending' && !opportunities.value)
+const selectedRow = computed(() => visibleRows.value.find(row => row.id === selectedId.value) ?? null)
+const filterCompany = computed(() => companies.value?.find(row => String(row.id) === accountId.value)?.name
+  ?? (accountId.value ? `Company #${accountId.value}` : ''))
+
+function companyName(opportunity: OpportunityDeskRow) {
   return opportunity.companyName || companies.value?.find(row => row.id === opportunity.accountId)?.name || `Company #${opportunity.accountId}`
 }
 
-function nextLabel(next: NextActivity) {
-  if (!next) {
-    return 'No next action'
+function syncQuery() {
+  const next = { ...route.query }
+  const stage = opportunityDeskStageQuery(view.value, onlyStage.value)
+  if (stage) {
+    next.stage = stage
+  } else {
+    delete next.stage
   }
-  const when = next.dueAt ? new Date(next.dueAt).toLocaleString() : 'No due date'
-  const flag = next.bucket === 'overdue' ? 'Overdue · ' : next.bucket === 'due_today' ? 'Due today · ' : ''
-  return `${flag}${activityTypeLabel(next.type)} · ${next.description} · ${when}`
+  if (selectedId.value) {
+    next.selected = String(selectedId.value)
+  } else {
+    delete next.selected
+  }
+  router.replace({ query: next })
 }
 
-async function create() {
-  errorMessage.value = ''
-  saving.value = true
-  try {
-    const dollars = amount.value.trim()
-    const created = await $fetch<Opportunity>('/api/opportunities', {
-      method: 'POST',
-      body: {
-        accountId: Number(accountId.value),
-        name: name.value,
-        amountCents: dollars ? Math.round(Number(dollars) * 100) : undefined,
-        stage: 'working',
-      },
-    })
-    name.value = ''
-    amount.value = ''
-    await refresh()
-    await navigateTo(`/opportunities/${created.id}`)
-  } catch (caught: unknown) {
-    const err = caught as { data?: { message?: string } }
-    errorMessage.value = err.data?.message || 'Could not create that opportunity.'
-  } finally {
-    saving.value = false
+function setView(value: OpportunityDeskView) {
+  view.value = value
+  onlyStage.value = null
+  syncQuery()
+}
+
+function showAllStages() {
+  onlyStage.value = null
+  syncQuery()
+}
+
+function clearCompany() {
+  const next = { ...route.query }
+  delete next.accountId
+  router.replace({ query: next })
+}
+
+/* ---- Inspector: open, close, restore position ---- */
+const wide = ref(true)
+const overlay = computed(() => !wide.value)
+const inspector = ref<{ focusHeading: () => void } | null>(null)
+let mql: MediaQueryList | null = null
+let savedScrollY = 0
+let returnFocusId: number | null = null
+
+function onMediaChange() {
+  wide.value = mql?.matches ?? true
+}
+
+onMounted(() => {
+  mql = window.matchMedia('(min-width: 1280px)')
+  onMediaChange()
+  mql.addEventListener('change', onMediaChange)
+})
+
+onBeforeUnmount(() => {
+  mql?.removeEventListener('change', onMediaChange)
+  clearTimeout(searchTimer)
+})
+
+async function select(id: number) {
+  if (selectedId.value === id) {
+    inspector.value?.focusHeading()
+    return
   }
+  if (!selectedId.value) {
+    savedScrollY = window.scrollY
+  }
+  selectedId.value = id
+  returnFocusId = id
+  syncQuery()
+  await nextTick()
+  inspector.value?.focusHeading()
+}
+
+async function closeInspector() {
+  const focusId = returnFocusId ?? selectedId.value
+  selectedId.value = null
+  syncQuery()
+  await nextTick()
+  if (overlay.value) {
+    window.scrollTo({ top: savedScrollY })
+  }
+  const button = focusId ? document.querySelector<HTMLElement>(`[data-row-button="${focusId}"]`) : null
+  button?.focus({ preventScroll: true })
+}
+
+async function onCreated(id: number) {
+  createOpen.value = false
+  await navigateTo(`/opportunities/${id}`)
 }
 </script>
 
 <template>
-  <section class="space-y-6">
-    <AppPageHeader
-      title="Opportunities"
-      description="Pipeline: Working → Proposal / Quote → Decision → Won or Lost. Create after the Company and Contacts exist."
-    />
-    <AppAlert v-if="error || errorMessage">
-      {{ errorMessage || 'Could not load opportunities.' }}
-    </AppAlert>
-    <AppPanel title="New opportunity">
-      <form
-        class="grid gap-4 sm:grid-cols-2"
-        @submit.prevent="create"
-      >
-        <AppField
-          label="Company"
-          required
-        >
-          <select
-            v-model="accountId"
-            class="control"
-            required
+  <section
+    class="opp-desk"
+    :class="{ 'has-inspector': selectedRow }"
+  >
+    <div
+      class="opp-desk-list"
+      :inert="overlay && selectedRow ? true : undefined"
+    >
+      <header class="opp-desk-head">
+        <div class="min-w-0">
+          <h1 class="font-display text-2xl font-semibold tracking-tight text-ink">
+            Opportunities
+          </h1>
+          <p class="mt-1 max-w-2xl text-sm text-muted">
+            Pipeline: Working → Proposal / Quote → Decision → Won or Lost. Create after the Company and Contacts exist.
+          </p>
+        </div>
+        <div class="opp-desk-tools">
+          <div
+            role="search"
+            class="opp-desk-search"
           >
-            <option value="">
-              Select a company
-            </option>
-            <option
-              v-for="company in companies"
-              :key="company.id"
-              :value="String(company.id)"
+            <label
+              for="opp-search"
+              class="sr-only"
+            >Search opportunities</label>
+            <svg
+              viewBox="0 0 24 24"
+              class="opp-desk-search-icon"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              aria-hidden="true"
             >
-              {{ company.name }}
-            </option>
-          </select>
-        </AppField>
-        <AppField
-          label="Name"
-          required
-        >
-          <input
-            v-model="name"
-            class="control"
-            required
-          >
-        </AppField>
-        <AppField
-          label="Amount (USD)"
-          hint="Optional one-time line. Prefer commercial lines for MRR + setup."
-        >
-          <input
-            v-model="amount"
-            class="control"
-            inputmode="decimal"
-          >
-        </AppField>
-        <div class="sm:col-span-2 form-actions">
-          <AppButton
-            type="submit"
-            :loading="saving"
-          >
-            Create opportunity
+              <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z" />
+              <path d="M20 20l-4-4" />
+            </svg>
+            <input
+              id="opp-search"
+              v-model="search"
+              type="search"
+              class="control pl-9"
+              placeholder="Search by name"
+              autocomplete="off"
+            >
+          </div>
+          <AppButton @click="createOpen = true">
+            New opportunity
           </AppButton>
         </div>
-      </form>
-    </AppPanel>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <AppField label="Search">
-        <input
-          v-model="search"
-          class="control"
+      </header>
+
+      <div class="opp-desk-filters">
+        <div
+          role="group"
+          aria-label="Show opportunities"
+          class="sales-segmented"
         >
-      </AppField>
-      <AppField label="Stage">
-        <select
-          v-model="stage"
-          class="control"
-        >
-          <option value="">
-            All stages
-          </option>
-          <option
-            v-for="code in OPPORTUNITY_STAGES"
-            :key="code"
-            :value="code"
+          <button
+            v-for="option in VIEWS"
+            :key="option.value"
+            type="button"
+            class="sales-segment px-3"
+            :aria-pressed="view === option.value"
+            @click="setView(option.value)"
           >
-            {{ opportunityStageLabel(code) }}
-          </option>
-        </select>
-      </AppField>
-    </div>
-    <AppEmpty
-      v-if="!pending && !opportunities?.length"
-      title="No opportunities yet"
-    />
-    <ul
-      v-else
-      class="record-list"
-    >
-      <li
-        v-for="opportunity in opportunities"
-        :key="opportunity.id"
-        class="record-item"
-      >
-        <div class="record-row">
-          <div>
-            <NuxtLink
-              :to="`/opportunities/${opportunity.id}`"
-              class="record-item-title"
-            >
-              {{ opportunity.name }}
-            </NuxtLink>
-            <p class="record-item-meta">
-              {{ companyName(opportunity) }}
-              · {{ formatUsdGrouped(opportunity.amountCents ?? 0) }} one-time
-              · {{ formatUsdGrouped(opportunity.mrrCents ?? 0) }} MRR
-            </p>
-          </div>
-          <AppBadge tone="brand">
-            {{ opportunityStageLabel(opportunity.stage) }}
-          </AppBadge>
+            {{ option.label }}
+            <span class="tabular-nums opacity-80">{{ counts[option.value] }}</span>
+          </button>
         </div>
-        <p class="record-item-meta">
-          {{ nextLabel(opportunity.nextActivity ?? null) }}
+        <p
+          v-if="onlyStage"
+          class="opp-desk-chip"
+        >
+          Only {{ opportunityStageLabel(onlyStage) }}
+          <button
+            type="button"
+            class="opp-desk-chip-clear"
+            @click="showAllStages"
+          >
+            Show all stages
+          </button>
         </p>
-      </li>
-    </ul>
-    <p class="text-xs text-muted">
-      Active stages: {{ ACTIVE_OPPORTUNITY_STAGES.map(opportunityStageLabel).join(', ') }}. Won/Lost are terminal until Reopen.
-    </p>
+        <p
+          v-if="accountId"
+          class="opp-desk-chip"
+        >
+          <span class="min-w-0 truncate">Company: {{ filterCompany }}</span>
+          <button
+            type="button"
+            class="opp-desk-chip-clear"
+            @click="clearCompany"
+          >
+            Clear
+          </button>
+        </p>
+        <p
+          class="sr-only"
+          role="status"
+        >
+          {{ loading ? '' : `${visibleCount} ${visibleCount === 1 ? 'opportunity' : 'opportunities'} shown` }}
+        </p>
+      </div>
+
+      <AppAlert v-if="error">
+        Could not load opportunities.
+      </AppAlert>
+      <SalesLoading
+        v-else-if="loading"
+        label="Loading opportunities"
+        :rows="5"
+      />
+      <AppEmpty
+        v-else-if="!rows.length"
+        :title="searchQuery || accountId ? 'No matching opportunities' : 'No opportunities yet'"
+        :description="searchQuery || accountId ? 'Try a different name or clear the company filter.' : 'Create one after the Company and Contacts exist.'"
+      />
+      <div
+        v-else
+        class="space-y-5"
+      >
+        <OpportunitiesStageGroup
+          v-for="group in groups"
+          :key="group.stage"
+          v-model:collapsed="collapsed[group.stage]"
+          :stage="group.stage"
+          :label="group.label"
+          :count="group.rows.length"
+        >
+          <OpportunitiesDeskRow
+            v-for="opportunity in group.rows"
+            :key="opportunity.id"
+            :opportunity="opportunity"
+            :company-name="companyName(opportunity)"
+            :selected="opportunity.id === selectedId"
+            :inspector-id="INSPECTOR_ID"
+            @select="select"
+          />
+        </OpportunitiesStageGroup>
+      </div>
+      <p class="text-xs text-muted">
+        Won and Lost stay closed until Reopen on the full record.
+      </p>
+    </div>
+
+    <OpportunitiesInspector
+      v-if="selectedRow"
+      ref="inspector"
+      :key="selectedRow.id"
+      :opportunity="selectedRow"
+      :company-name="companyName(selectedRow)"
+      :panel-id="INSPECTOR_ID"
+      :overlay="overlay"
+      @close="closeInspector"
+    />
+
+    <SalesDrawer
+      v-model:open="createOpen"
+      title="New opportunity"
+      description="Starts in Working. You can add services on the full record."
+    >
+      <OpportunitiesCreateForm
+        v-if="createOpen"
+        :companies="companies ?? []"
+        :default-account-id="accountId"
+        @created="onCreated"
+        @cancel="createOpen = false"
+      />
+    </SalesDrawer>
   </section>
 </template>
+
+<style>
+/* Let the desk use the full content width beside the rail. */
+main.page-width:has(> .opp-desk) {
+  max-width: none;
+}
+
+.opp-desk {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.opp-desk-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.opp-desk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.opp-desk-tools {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.opp-desk-search {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.opp-desk-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 0.75rem;
+  width: 1rem;
+  height: 1rem;
+  transform: translateY(-50%);
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .opp-desk-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .opp-desk-tools {
+    width: auto;
+    flex-wrap: nowrap;
+  }
+
+  .opp-desk-search {
+    flex: 0 1 18rem;
+    width: 18rem;
+  }
+}
+
+.opp-desk-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.opp-desk-chip {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-paper);
+  padding: 0.25rem 0.375rem 0.25rem 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--color-ink);
+}
+
+.opp-desk-chip-clear {
+  min-height: 2rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 0 0.625rem;
+  font-weight: 500;
+  color: var(--color-brand-700);
+}
+
+.opp-desk-chip-clear:hover {
+  background: var(--color-canvas);
+}
+
+/* Groups */
+.opp-group-head {
+  margin-bottom: 0.5rem;
+}
+
+.opp-group-toggle {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 0.375rem;
+  padding: 0 0.5rem 0 0.25rem;
+  margin-left: -0.25rem;
+}
+
+.opp-group-toggle:hover {
+  background: var(--color-paper);
+}
+
+.opp-group-chevron {
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-muted);
+  transition: transform 120ms ease;
+}
+
+.opp-group-chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.opp-group-count {
+  border-radius: 999px;
+  background: var(--sales-rail-active-bg);
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--sales-rail-active-ink);
+}
+
+.opp-group-empty {
+  border: 1px dashed var(--color-line);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+/* Rows */
+.opp-row {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+}
+
+.opp-row-main {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 0.125rem;
+  padding: 0.75rem 0.5rem 0.75rem 1rem;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.opp-row-main:hover,
+.opp-row-open:hover {
+  background: var(--color-canvas);
+}
+
+.opp-row-main:focus-visible,
+.opp-row-open:focus-visible {
+  outline-offset: -2px;
+}
+
+.opp-row.is-selected {
+  background: var(--sales-rail-active-bg);
+}
+
+.opp-row.is-selected::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--sales-rail-active-ink);
+}
+
+.opp-row.is-selected .opp-row-main:hover,
+.opp-row.is-selected .opp-row-open:hover {
+  background: transparent;
+}
+
+.opp-row-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.opp-row-company {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.opp-row-money {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.375rem;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.opp-row-sep {
+  color: var(--color-muted);
+}
+
+.opp-row-next {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+
+.opp-row-flag {
+  margin-right: 0.375rem;
+  border-radius: 0.25rem;
+  padding: 0 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.opp-row-flag.is-overdue {
+  background: var(--color-danger-50);
+  color: var(--color-danger-700);
+}
+
+.opp-row-flag.is-today {
+  background: var(--color-warning-50);
+  color: var(--color-warning-800);
+}
+
+.opp-row-open {
+  display: inline-flex;
+  width: 2.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted);
+}
+
+/* Inspector: full-width sheet below 1280 px */
+.opp-inspector {
+  position: fixed;
+  inset: var(--sales-banner-h, 0px) 0 0 0;
+  z-index: 45;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  overscroll-behavior: contain;
+}
+
+.opp-inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--color-line);
+  padding: 1rem 0.5rem 1rem 1.25rem;
+}
+
+.opp-inspector-body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.25rem;
+}
+
+.opp-inspector-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  border-top: 1px solid var(--color-line);
+  padding: 0.75rem 1.25rem;
+}
+
+.opp-inspector-money {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.opp-inspector-money > div {
+  border: 1px solid var(--color-line);
+  border-radius: 0.5rem;
+  padding: 0.625rem 0.875rem;
+}
+
+.opp-inspector-money dt {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.opp-inspector-money dd {
+  overflow-wrap: anywhere;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.opp-inspector-money dd.is-empty {
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+.opp-inspector-label {
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.opp-inspector-card {
+  border: 1px solid var(--color-line);
+  border-radius: 0.5rem;
+  padding: 0.75rem 0.875rem;
+}
+
+.opp-inspector-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-left: 2px solid var(--color-line);
+  padding-left: 0.875rem;
+}
+
+@media (min-width: 1280px) {
+  .opp-desk.has-inspector {
+    grid-template-columns: minmax(0, 1fr) clamp(380px, 34vw, 500px);
+  }
+
+  .opp-inspector {
+    position: sticky;
+    inset: auto;
+    top: calc(var(--sales-banner-h, 0px) + 1.5rem);
+    z-index: auto;
+    max-height: calc(100vh - var(--sales-banner-h, 0px) - 3rem);
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    box-shadow: var(--sales-shadow);
+  }
+}
+</style>
