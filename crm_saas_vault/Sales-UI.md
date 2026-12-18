@@ -188,7 +188,9 @@ Names come from the work order. The color values are a UI-1 design decision and 
 
 ## Screenshot conventions
 
-Every slice that changes visible UI attaches screenshots to its PR.
+Every slice that changes visible UI attaches screenshots to its PR. Report the actual committed PNG paths with `required: true`. If capture fails, report the error and keep the requirement active.
+
+For documentation-only work with no visual change or reference inputs, report `{ "required": false, "paths": [], "error": "" }`. The filename pattern below illustrates naming only. Never list a template as evidence or substitute an unrelated screenshot.
 
 - Run the local Sales dev server (`pnpm dev`, http://localhost:5040) against a local lab database. No PROD data and no customer data. Never bind 3000, 5000, 5010, 5020, or 5030.
 - Use headless Edge or Chrome already on the machine. Do not add capture dependencies.
