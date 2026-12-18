@@ -1,4 +1,18 @@
 <script setup lang="ts">
+import {
+  addRecipient as addRecipientTo,
+  apiErrorMessage,
+  hasUnsavedChanges,
+  savedAtLabel,
+  screeningConsequences,
+  screeningErrors,
+  screeningPayload,
+  settingsSnapshot,
+  type FieldErrors,
+  type ScreeningDraft,
+  nextSubmitStep,
+} from '~/utils/sales-settings'
+
 definePageMeta({
   layout: 'internal',
   middleware: ['auth', 'admin'],
@@ -21,47 +35,64 @@ type ScreeningSettings = {
   }
 }
 
-const { data: settings, error, refresh } = await useFetch<ScreeningSettings>('/api/settings/lead-screening')
-const zipPrefixes = ref('')
-const states = ref('')
-const digestHour = ref(7)
-const digestTimeZone = ref('America/Denver')
-const recipients = ref<string[]>([])
+const { data: settings, error, pending, refresh } = await useFetch<ScreeningSettings>('/api/settings/lead-screening')
+
+function toDraft(value: ScreeningSettings): ScreeningDraft {
+  return {
+    zipPrefixes: value.serviceAreaZipPrefixes.join(', '),
+    states: value.serviceAreaStates.join(', '),
+    digestHour: value.digestHour,
+    digestTimeZone: value.digestTimeZone,
+    recipients: [...value.alertRecipients],
+  }
+}
+
+const draft = ref<ScreeningDraft>({ zipPrefixes: '', states: '', digestHour: 7, digestTimeZone: 'America/Denver', recipients: [] })
+const saved = computed(() => settings.value ? toDraft(settings.value) : null)
 const newRecipient = ref('')
+const recipientError = ref('')
 const testing = ref(false)
 const testNotice = ref('')
+const testError = ref('')
 const saving = ref(false)
 const notice = ref('')
 const formError = ref('')
+const savedLabel = ref('')
+const errors = ref<FieldErrors>({})
+const confirming = ref(false)
 
 watch(settings, (value) => {
-  if (!value) {
-    return
+  if (value) {
+    draft.value = toDraft(value)
   }
-  zipPrefixes.value = value.serviceAreaZipPrefixes.join(', ')
-  states.value = value.serviceAreaStates.join(', ')
-  digestHour.value = value.digestHour
-  digestTimeZone.value = value.digestTimeZone
-  recipients.value = [...value.alertRecipients]
 }, { immediate: true })
 
-const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/
+const dirty = computed(() => Boolean(saved.value && hasUnsavedChanges(draft.value, saved.value)))
+const consequences = computed(() => saved.value ? screeningConsequences(saved.value.recipients, draft.value) : [])
+
+watch(() => settingsSnapshot(draft.value), () => {
+  confirming.value = false
+  if (dirty.value) {
+    notice.value = ''
+  }
+  if (Object.keys(errors.value).length) {
+    errors.value = screeningErrors(draft.value)
+  }
+})
+
+useUnsavedSettingsGuard(dirty)
 
 function addRecipient() {
-  const address = newRecipient.value.trim().toLowerCase()
-  formError.value = ''
-  if (!EMAIL.test(address)) {
-    formError.value = 'Enter a valid email address.'
-    return
+  const result = addRecipientTo(draft.value.recipients, newRecipient.value)
+  recipientError.value = result.error
+  if (!result.error) {
+    draft.value.recipients = result.recipients
+    newRecipient.value = ''
   }
-  if (!recipients.value.includes(address)) {
-    recipients.value.push(address)
-  }
-  newRecipient.value = ''
 }
 
 function removeRecipient(address: string) {
-  recipients.value = recipients.value.filter(item => item !== address)
+  draft.value.recipients = draft.value.recipients.filter(item => item !== address)
 }
 
 const deliveryNote = computed(() => {
@@ -84,11 +115,10 @@ const deliveryNote = computed(() => {
 // Saved addresses only: the server refuses to test anything that is not on the saved list.
 const savedRecipients = computed(() => settings.value?.delivery.to ?? [])
 const selected = ref<string[]>([])
-const unsaved = computed(() => recipients.value.join('|') !== (settings.value?.alertRecipients ?? []).join('|'))
 
 async function sendTest(to?: string[]) {
   testNotice.value = ''
-  formError.value = ''
+  testError.value = ''
   testing.value = true
   try {
     const result = await $fetch<{ results: Array<{ to: string, sent: boolean, reason?: string }>, reason?: string }>(
@@ -96,7 +126,7 @@ async function sendTest(to?: string[]) {
       { method: 'POST', body: to ? { to } : {} },
     )
     if (result.reason === 'not_configured') {
-      formError.value = 'No test sent: there is no recipient, or email sending is not set up here.'
+      testError.value = 'No test sent: there is no recipient, or email sending is not set up here.'
       return
     }
     const ok = result.results.filter(row => row.sent).map(row => row.to)
@@ -105,18 +135,30 @@ async function sendTest(to?: string[]) {
       testNotice.value = `Test email accepted for ${ok.join(', ')}. Check each inbox and spam folder.`
     }
     if (failed.length) {
-      formError.value = `Not sent: ${failed.join(', ')}.`
+      testError.value = `Not sent: ${failed.join(', ')}.`
     }
   } catch (caught: unknown) {
-    const err = caught as { data?: { message?: string } }
-    formError.value = err.data?.message || 'Could not send the test email.'
+    testError.value = apiErrorMessage(caught, 'Could not send the test email.')
   } finally {
     testing.value = false
   }
 }
 
-function list(value: string) {
-  return value.split(/[,\s]+/).map(item => item.trim()).filter(Boolean)
+async function submit() {
+  formError.value = ''
+  errors.value = screeningErrors(draft.value)
+  const step = nextSubmitStep({ errors: errors.value, consequences: consequences.value, confirming: confirming.value })
+  if (step === 'fix') {
+    formError.value = 'Fix the highlighted fields, then save again.'
+    await nextTick()
+    document.querySelector<HTMLElement>('#screening-settings [aria-invalid="true"]')?.focus()
+    return
+  }
+  if (step === 'confirm') {
+    confirming.value = true
+    return
+  }
+  await save()
 }
 
 async function save() {
@@ -126,199 +168,317 @@ async function save() {
   try {
     await $fetch('/api/settings/lead-screening', {
       method: 'PATCH',
-      body: {
-        serviceAreaZipPrefixes: list(zipPrefixes.value),
-        serviceAreaStates: list(states.value),
-        digestHour: Number(digestHour.value),
-        digestTimeZone: digestTimeZone.value,
-        alertRecipients: recipients.value,
-      },
+      body: screeningPayload(draft.value),
     })
     await refresh()
+    confirming.value = false
+    selected.value = selected.value.filter(address => savedRecipients.value.includes(address))
+    savedLabel.value = savedAtLabel(new Date())
     notice.value = 'Lead screening saved.'
   } catch (caught: unknown) {
-    const err = caught as { data?: { message?: string } }
-    formError.value = err.data?.message || 'Could not save lead screening.'
+    formError.value = apiErrorMessage(caught, 'Could not save lead screening.')
   } finally {
     saving.value = false
   }
+}
+
+function invalid(key: string) {
+  return errors.value[key] ? 'true' : undefined
 }
 </script>
 
 <template>
   <section class="space-y-6">
     <AppPageHeader
+      eyebrow="Settings · Take in leads"
       title="Lead screening"
       description="Website leads are screened into Real (emailed right away), Suspicious (one email a day), and Spam (kept, hidden, never emailed). Nothing is dropped."
-    />
-    <AppAlert v-if="error || formError">
-      {{ formError || 'Could not load lead screening.' }}
+    >
+      <template #actions>
+        <NuxtLink
+          to="/settings"
+          class="btn btn-secondary"
+        >
+          All settings
+        </NuxtLink>
+      </template>
+    </AppPageHeader>
+    <AppAlert v-if="formError">
+      {{ formError }}
     </AppAlert>
     <AppAlert
-      v-if="notice || testNotice"
+      v-if="notice"
       tone="success"
     >
-      {{ notice || testNotice }}
+      {{ notice }}
     </AppAlert>
-    <form
-      class="form-measure space-y-4"
-      @submit.prevent="save"
+    <SalesLoading
+      v-if="pending && !settings"
+      label="Loading lead screening"
+      :rows="4"
+    />
+    <div
+      v-else-if="error && !settings"
+      class="space-y-3"
     >
-      <AppPanel title="Who gets lead emails">
+      <AppAlert>Could not load lead screening.</AppAlert>
+      <AppButton
+        variant="secondary"
+        @click="refresh()"
+      >
+        Try again
+      </AppButton>
+    </div>
+    <form
+      v-else
+      id="screening-settings"
+      class="space-y-6"
+      novalidate
+      @submit.prevent="submit"
+    >
+      <AppPanel
+        title="Who gets lead emails"
+        description="These addresses get each Real lead right away and the daily Suspicious digest. Spam is never emailed."
+      >
         <div class="space-y-4">
-          <p class="text-sm text-muted">
-            These addresses get each Real lead right away and the daily Suspicious digest. Spam is never emailed.
-          </p>
           <ul
-            v-if="recipients.length"
-            class="space-y-2"
+            v-if="draft.recipients.length"
+            class="screening-recipients"
+            aria-label="Lead email addresses"
           >
             <li
-              v-for="address in recipients"
+              v-for="address in draft.recipients"
               :key="address"
-              class="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm"
+              class="screening-recipient"
             >
-              <span>{{ address }}</span>
-              <AppButton
-                type="button"
-                variant="ghost"
-                @click="removeRecipient(address)"
-              >
-                Remove
-              </AppButton>
+              <span class="min-w-0 [overflow-wrap:anywhere]">{{ address }}</span>
+              <span class="flex shrink-0 items-center gap-2">
+                <AppBadge
+                  v-if="!saved?.recipients.includes(address)"
+                  tone="warning"
+                >
+                  Not saved
+                </AppBadge>
+                <AppButton
+                  type="button"
+                  variant="ghost"
+                  :aria-label="`Remove ${address}`"
+                  @click="removeRecipient(address)"
+                >
+                  Remove
+                </AppButton>
+              </span>
             </li>
           </ul>
-          <div class="flex flex-wrap items-end gap-2">
-            <AppField label="Add an email address">
+          <p
+            v-else
+            class="text-sm text-muted"
+          >
+            No addresses on the list.
+          </p>
+          <div class="flex flex-wrap items-start gap-2">
+            <AppField
+              class="min-w-0 flex-1 basis-64"
+              label="Add an email address"
+              :hint="draft.recipients.length >= 10 ? 'The list is full (10 addresses).' : ''"
+              :error="recipientError || errors.recipients"
+            >
               <input
                 v-model="newRecipient"
                 class="control"
+                :class="{ 'control-error': recipientError }"
+                :aria-invalid="recipientError ? 'true' : invalid('recipients')"
                 type="email"
+                autocomplete="off"
                 @keydown.enter.prevent="addRecipient"
               >
             </AppField>
             <AppButton
               type="button"
               variant="secondary"
-              :disabled="recipients.length >= 10"
+              class="sm:mt-7"
+              :disabled="draft.recipients.length >= 10"
               @click="addRecipient"
             >
               Add
             </AppButton>
           </div>
-          <p class="text-sm">
+          <p class="text-sm text-ink [overflow-wrap:anywhere]">
             {{ deliveryNote }}
           </p>
-          <div
-            v-if="savedRecipients.length"
-            class="space-y-2"
+        </div>
+      </AppPanel>
+
+      <AppPanel
+        v-if="savedRecipients.length"
+        title="Test delivery"
+        description="Sends one test email to each chosen saved address."
+      >
+        <div class="space-y-3">
+          <AppAlert
+            v-if="testError"
           >
-            <p class="text-sm font-medium">
-              Test delivery
-            </p>
-            <p
-              v-if="unsaved"
-              class="text-xs text-muted"
+            {{ testError }}
+          </AppAlert>
+          <AppAlert
+            v-if="testNotice"
+            tone="success"
+          >
+            {{ testNotice }}
+          </AppAlert>
+          <p
+            v-if="dirty"
+            class="text-xs text-muted"
+          >
+            You have unsaved changes. Tests go to the saved addresses below.
+          </p>
+          <ul class="divide-y divide-line">
+            <li
+              v-for="address in savedRecipients"
+              :key="address"
+              class="flex flex-wrap items-center justify-between gap-2 text-sm"
             >
-              You have unsaved changes. Tests go to the saved addresses below.
-            </p>
-            <ul class="space-y-2">
-              <li
-                v-for="address in savedRecipients"
-                :key="address"
-                class="flex flex-wrap items-center justify-between gap-2 text-sm"
-              >
-                <label class="touch-row">
-                  <input
-                    v-model="selected"
-                    type="checkbox"
-                    :value="address"
-                  >
-                  {{ address }}
-                </label>
-                <AppButton
-                  type="button"
-                  variant="ghost"
-                  :disabled="testing"
-                  @click="sendTest([address])"
+              <label class="touch-row min-w-0 flex-1 items-center">
+                <input
+                  v-model="selected"
+                  type="checkbox"
+                  :value="address"
                 >
-                  Test
-                </AppButton>
-              </li>
-            </ul>
-            <div class="flex flex-wrap gap-2">
+                <span class="min-w-0 [overflow-wrap:anywhere]">{{ address }}</span>
+              </label>
               <AppButton
                 type="button"
-                variant="secondary"
-                :disabled="testing || !selected.length"
-                @click="sendTest(selected.filter(address => savedRecipients.includes(address)))"
+                variant="ghost"
+                :disabled="testing"
+                :aria-label="`Send a test to ${address}`"
+                @click="sendTest([address])"
               >
-                Test selected ({{ selected.length }})
+                Test
               </AppButton>
-              <AppButton
-                type="button"
-                variant="secondary"
-                :loading="testing"
-                @click="sendTest()"
-              >
-                Test all
-              </AppButton>
-            </div>
+            </li>
+          </ul>
+          <div class="flex flex-wrap gap-2">
+            <AppButton
+              type="button"
+              variant="secondary"
+              :disabled="testing || !selected.length"
+              @click="sendTest(selected.filter(address => savedRecipients.includes(address)))"
+            >
+              Test selected ({{ selected.length }})
+            </AppButton>
+            <AppButton
+              type="button"
+              variant="secondary"
+              :loading="testing"
+              @click="sendTest()"
+            >
+              Test all
+            </AppButton>
           </div>
         </div>
       </AppPanel>
-      <AppPanel title="Service area">
-        <div class="space-y-4">
+
+      <AppPanel
+        title="Service area"
+        description="A lead from outside these areas is marked Suspicious."
+      >
+        <div class="sales-form">
           <AppField
             label="ZIP prefixes"
             hint="Comma-separated, for example 84 for Utah. A lead with a ZIP outside these is Suspicious."
+            :error="errors.zipPrefixes"
           >
             <input
-              v-model="zipPrefixes"
+              v-model="draft.zipPrefixes"
               class="control"
+              :class="{ 'control-error': errors.zipPrefixes }"
+              :aria-invalid="invalid('zipPrefixes')"
+              inputmode="numeric"
             >
           </AppField>
           <AppField
             label="States"
             hint="Two-letter codes, for example UT. Used when an address has a state but no ZIP. Leave both empty to skip the area check."
+            :error="errors.states"
           >
             <input
-              v-model="states"
+              v-model="draft.states"
               class="control"
+              :class="{ 'control-error': errors.states }"
+              :aria-invalid="invalid('states')"
             >
           </AppField>
         </div>
       </AppPanel>
-      <AppPanel title="Daily Suspicious digest">
+
+      <AppPanel
+        title="Daily Suspicious digest"
+        description="One email a day listing every new Suspicious lead and why it was flagged."
+      >
         <p class="mb-4 text-sm text-muted">
           Leads that might be real but have warning signs (for example an address outside the service area, scam-like wording, or a link) are not emailed one by one. Instead, once a day at the time below, one email lists every new Suspicious lead with the reason it was flagged, so you can review them in one place. No email is sent on days without Suspicious leads. Anything that turns out to be real can be moved to Real on the lead's page.
         </p>
-        <div class="grid gap-4 sm:grid-cols-2">
-          <AppField label="Hour (0–23)">
+        <div class="sales-form">
+          <AppField
+            label="Hour (0–23)"
+            :error="errors.digestHour"
+          >
             <input
-              v-model.number="digestHour"
+              v-model.number="draft.digestHour"
               class="control"
+              :class="{ 'control-error': errors.digestHour }"
+              :aria-invalid="invalid('digestHour')"
               type="number"
               min="0"
               max="23"
             >
           </AppField>
-          <AppField label="Time zone">
+          <AppField
+            label="Time zone"
+            :error="errors.digestTimeZone"
+          >
             <input
-              v-model="digestTimeZone"
+              v-model="draft.digestTimeZone"
               class="control"
+              :class="{ 'control-error': errors.digestTimeZone }"
+              :aria-invalid="invalid('digestTimeZone')"
             >
           </AppField>
         </div>
       </AppPanel>
-      <div class="form-actions">
-        <AppButton
-          type="submit"
-          :loading="saving"
-        >
-          Save
-        </AppButton>
-      </div>
+
+      <SettingsSaveBar
+        :dirty="dirty"
+        :saving="saving"
+        :saved-label="savedLabel"
+        :consequences="consequences"
+        :confirming="confirming"
+        submit-label="Save"
+        @confirm="save"
+        @cancel="confirming = false"
+      />
     </form>
   </section>
 </template>
+
+<style scoped>
+.screening-recipients {
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.screening-recipient {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  font-size: 0.875rem;
+}
+
+.screening-recipient + .screening-recipient {
+  border-top: 1px solid var(--color-line);
+}
+</style>
