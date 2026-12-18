@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { leadStageLabel, type LeadStage } from '#shared/utils/pipeline'
 import { LEAD_SCREENING_TIERS, type LeadScreeningTier, leadScreeningLabel, leadScreeningTone, parseScreeningReasons } from '#shared/utils/screening'
-import { leadDateText, leadWaitingText, telHref } from '#shared/utils/lead-triage'
+import { leadDateText, leadWaitingText, mailtoHref, telHref } from '#shared/utils/lead-triage'
 
 definePageMeta({
   layout: 'internal',
@@ -210,8 +210,9 @@ const nowMs = ref<number | null>(null)
 onMounted(() => {
   nowMs.value = Date.now()
 })
+// Dates use the browser's time zone, so they wait for mount too.
 const receivedText = computed(() => {
-  const date = leadDateText(lead.value?.createdAt)
+  const date = nowMs.value === null ? '' : leadDateText(lead.value?.createdAt)
   return date ? `Received ${date}` : ''
 })
 const waitingText = computed(() => {
@@ -364,12 +365,12 @@ function companyName(accountId: number | null) {
             </template>
           </dl>
           <div
-            v-if="lead.email || lead.phone"
+            v-if="mailtoHref(lead.email) || lead.phone"
             class="mt-4 flex flex-wrap gap-2"
           >
             <a
-              v-if="lead.email"
-              :href="`mailto:${lead.email}`"
+              v-if="mailtoHref(lead.email)"
+              :href="mailtoHref(lead.email)"
               class="btn btn-secondary"
             >Email</a>
             <a
@@ -595,7 +596,7 @@ function companyName(accountId: number | null) {
             >
           </AppField>
           <p
-            v-if="lead.capturedSourceName || lead.capturedTrackingLinkLabel"
+            v-if="lead.capturedSourceName || lead.capturedCampaignName || lead.capturedTrackingLinkLabel"
             class="text-sm text-muted [overflow-wrap:anywhere]"
           >
             Original captured:

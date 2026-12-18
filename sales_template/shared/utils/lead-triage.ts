@@ -87,3 +87,15 @@ export function leadDateText(value: string | Date | null | undefined) {
   }
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
+
+// One address, no spaces or characters that start mailto headers or extra recipients.
+const SIMPLE_EMAIL = /^[^\s@?&#%,;:/\\<>"'()[\]]+@[^\s@?&#%,;:/\\<>"'()[\]]+\.[^\s@?&#%,;:/\\<>"'()[\]]+$/
+
+/** Safe mailto: link, or '' when the stored value is not a single plain address. */
+export function mailtoHref(email: string | null | undefined) {
+  const value = (email || '').trim()
+  if (!SIMPLE_EMAIL.test(value)) {
+    return ''
+  }
+  return `mailto:${encodeURIComponent(value).replace(/%40/g, '@')}`
+}

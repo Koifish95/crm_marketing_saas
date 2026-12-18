@@ -7,6 +7,7 @@ import {
   leadFiltersFromQuery,
   leadFiltersToQuery,
   leadWaitingText,
+  mailtoHref,
   telHref,
   type LeadListFilters,
   type LeadScreeningFilter,
@@ -57,6 +58,7 @@ const filters = computed<LeadListFilters>(() => ({
   mine: mine.value,
 }))
 const filtered = computed(() => hasLeadFilters(filters.value))
+const creating = ref(false)
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch(search, (value) => {
@@ -71,11 +73,14 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
 const listRoutePath = route.path
 const onList = () => route.path === listRoutePath
 
-watch(filters, (value) => {
-  if (onList()) {
-    router.replace({ query: leadFiltersToQuery(value) })
+// The New lead drawer closes on any route change, so hold URL updates while it
+// is open and write the latest filters once it closes.
+function syncFilterQuery() {
+  if (onList() && !creating.value) {
+    router.replace({ query: leadFiltersToQuery(filters.value) })
   }
-})
+}
+watch(filters, syncFilterQuery)
 
 // Following the Leads nav link (or browser Back) changes the query from outside.
 watch(() => route.query, (query) => {
@@ -141,12 +146,17 @@ function receivedText(lead: Lead) {
       return `Waiting ${waiting} for first response`
     }
   }
-  const date = leadDateText(lead.createdAt)
+  // Dates use the browser's time zone, so they wait for mount too.
+  const date = nowMs.value === null ? '' : leadDateText(lead.createdAt)
   return date ? `Received ${date}` : ''
 }
 
 // New lead drawer
-const creating = ref(false)
+watch(creating, (open) => {
+  if (!open) {
+    syncFilterQuery()
+  }
+})
 const displayName = ref('')
 const email = ref('')
 const phone = ref('')
@@ -367,11 +377,15 @@ async function create() {
           </p>
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <a
-              v-if="lead.email"
-              :href="`mailto:${lead.email}`"
+              v-if="mailtoHref(lead.email)"
+              :href="mailtoHref(lead.email)"
               class="inline-flex min-h-11 min-w-0 items-center text-brand-700 underline-offset-2 [overflow-wrap:anywhere] hover:underline sm:min-h-0"
               :aria-label="`Email ${lead.displayName} at ${lead.email}`"
             >{{ lead.email }}</a>
+            <span
+              v-else-if="lead.email"
+              class="min-w-0 text-muted [overflow-wrap:anywhere]"
+            >{{ lead.email }}</span>
             <a
               v-if="lead.phone"
               :href="telHref(lead.phone)"

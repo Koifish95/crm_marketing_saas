@@ -7,6 +7,7 @@ import {
   leadFiltersFromQuery,
   leadFiltersToQuery,
   leadWaitingText,
+  mailtoHref,
   telHref,
 } from '../../shared/utils/lead-triage'
 import { convertLead, createLead, listLeads } from '../../server/services/sales'
@@ -55,11 +56,17 @@ describe('lead list filters in the URL', () => {
 
   it('the list page reads and writes the route query and remembers it for the detail Back link', () => {
     expect(list).toContain('leadFiltersFromQuery(route.query)')
-    expect(list).toContain('router.replace({ query: leadFiltersToQuery(value) })')
+    expect(list).toContain('router.replace({ query: leadFiltersToQuery(filters.value) })')
     expect(list).toContain('listPath.value = path')
     expect(list).toMatch(/const onList = \(\) => route\.path === listRoutePath/)
     expect(detail).toContain('const listPath = useLeadListPath()')
     expect(detail).toMatch(/:to="listPath"[\s\S]*Back to leads/)
+  })
+
+  it('holds filter URL updates while the New lead drawer is open', () => {
+    // SalesDrawer closes on any route change; a debounced search must not dismiss it.
+    expect(list).toContain('if (onList() && !creating.value) {')
+    expect(list).toMatch(/watch\(creating, \(open\) => \{\s*if \(!open\) \{\s*syncFilterQuery\(\)/)
   })
 
   it('stage filter buttons expose their state and the API gets the stage', () => {
@@ -101,7 +108,8 @@ describe('lead list states and creation', () => {
     expect(list).toContain('v-if="lead.screening !== \'real\'"')
     expect(list).toContain('v-if="lead.possibleDuplicateLeadId"')
     expect(list).toContain('ownerName(lead.ownerUserId)')
-    expect(list).toContain(':href="`mailto:${lead.email}`"')
+    expect(list).toContain(':href="mailtoHref(lead.email)"')
+    expect(list).not.toContain('`mailto:${')
     expect(list).toContain(':href="telHref(lead.phone)"')
     expect(list).toContain('[overflow-wrap:anywhere]')
   })
@@ -119,10 +127,20 @@ describe('lead detail triage', () => {
   })
 
   it('shows reach-out actions and the first-response prompt for new leads', () => {
-    expect(detail).toContain(':href="`mailto:${lead.email}`"')
+    expect(detail).toContain(':href="mailtoHref(lead.email)"')
+    expect(detail).not.toContain('`mailto:${')
     expect(detail).toContain(':href="telHref(lead.phone)"')
     expect(detail).toContain('After you reach out, mark it Contacted.')
     expect(detail).toContain(':aria-pressed="lead.stage === stage"')
+  })
+
+  it('renders the received date only after mount, in the browser time zone', () => {
+    expect(detail).toContain('nowMs.value === null ? \'\' : leadDateText(lead.value?.createdAt)')
+    expect(list).toContain('nowMs.value === null ? \'\' : leadDateText(lead.createdAt)')
+  })
+
+  it('shows the original capture when only a campaign was captured', () => {
+    expect(detail).toContain('v-if="lead.capturedSourceName || lead.capturedCampaignName || lead.capturedTrackingLinkLabel"')
   })
 
   it('an already converted lead links to its records and offers no Convert', () => {
@@ -148,6 +166,17 @@ describe('lead triage helpers', () => {
     expect(leadWaitingText(new Date(now + 60000).toISOString(), now)).toBe('')
     expect(leadDateText('2026-12-01T12:00:00.000Z')).toMatch(/Dec \d+, 2026/)
     expect(leadDateText('nope')).toBe('')
+  })
+
+  it('builds mailto: links only for a single plain address', () => {
+    expect(mailtoHref('person@example.com')).toBe('mailto:person@example.com')
+    expect(mailtoHref(' person+tag@example.com ')).toBe('mailto:person%2Btag@example.com')
+    expect(mailtoHref('person@example.com?bcc=other@example.com')).toBe('')
+    expect(mailtoHref('person@example.com&cc=x@example.com')).toBe('')
+    expect(mailtoHref('a@example.com,b@example.com')).toBe('')
+    expect(mailtoHref('not an email')).toBe('')
+    expect(mailtoHref('person@example.com#x')).toBe('')
+    expect(mailtoHref(null)).toBe('')
   })
 
   it('builds a dialable tel: link', () => {
