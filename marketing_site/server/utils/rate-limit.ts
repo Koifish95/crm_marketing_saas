@@ -1,35 +1,61 @@
 /**
  * In-memory sliding-window limiter for the anonymous call-request route. It keeps one visitor (and the site
  * as a whole) from spending the shared Sales intake quota, which is 300 keyed requests per ten minutes.
+ *
+ * Memory stays bounded: a visitor entry is only stored when a request is accepted, so at most
+ * CALL_REQUEST_LIMIT_SITE_WIDE visitors can hold in-window stamps at once. Rejected requests (visitor over
+ * the limit, or the site cap reached) never add a new key, so spoofed or rotating addresses cannot grow
+ * the map. Expired visitor entries are dropped whenever the map grows past MAX_TRACKED_VISITORS.
  */
-const buckets = new Map<string, number[]>()
+const visitors = new Map<string, number[]>()
+let siteStamps: number[] = []
 
 export const CALL_REQUEST_LIMIT_PER_VISITOR = 5
 export const CALL_REQUEST_LIMIT_SITE_WIDE = 60
 export const CALL_REQUEST_WINDOW_MS = 10 * 60_000
+const MAX_TRACKED_VISITORS = CALL_REQUEST_LIMIT_SITE_WIDE * 2
 
-export function allowRequest(key: string, limit: number, windowMs = CALL_REQUEST_WINDOW_MS, now = Date.now()) {
-  const recent = (buckets.get(key) ?? []).filter(timestamp => now - timestamp < windowMs)
-  if (recent.length >= limit) {
-    buckets.set(key, recent)
-    return false
+function recentStamps(stamps: number[] | undefined, now: number) {
+  return (stamps ?? []).filter(timestamp => now - timestamp < CALL_REQUEST_WINDOW_MS)
+}
+
+function pruneVisitors(now: number) {
+  for (const [key, stamps] of visitors) {
+    const recent = recentStamps(stamps, now)
+    if (recent.length === 0) visitors.delete(key)
+    else visitors.set(key, recent)
   }
-  recent.push(now)
-  buckets.set(key, recent)
-  if (buckets.size > 10_000) {
-    for (const [bucketKey, stamps] of buckets) {
-      if (!stamps.some(timestamp => now - timestamp < windowMs)) buckets.delete(bucketKey)
-    }
-  }
-  return true
 }
 
 /** Checks the visitor first, so a single visitor over the limit does not use up the site-wide budget. */
 export function allowCallRequest(visitor: string, now = Date.now()) {
-  return allowRequest(`visitor:${visitor}`, CALL_REQUEST_LIMIT_PER_VISITOR, CALL_REQUEST_WINDOW_MS, now)
-    && allowRequest('site', CALL_REQUEST_LIMIT_SITE_WIDE, CALL_REQUEST_WINDOW_MS, now)
+  const key = `visitor:${visitor}`
+  const visitorRecent = recentStamps(visitors.get(key), now)
+  if (visitorRecent.length >= CALL_REQUEST_LIMIT_PER_VISITOR) {
+    visitors.set(key, visitorRecent)
+    return false
+  }
+
+  siteStamps = recentStamps(siteStamps, now)
+  if (siteStamps.length >= CALL_REQUEST_LIMIT_SITE_WIDE) {
+    if (visitorRecent.length === 0) visitors.delete(key)
+    else visitors.set(key, visitorRecent)
+    return false
+  }
+
+  siteStamps.push(now)
+  visitorRecent.push(now)
+  visitors.set(key, visitorRecent)
+  if (visitors.size > MAX_TRACKED_VISITORS) pruneVisitors(now)
+  return true
+}
+
+/** Number of visitor entries held in memory. Exposed for tests. */
+export function trackedVisitorCount() {
+  return visitors.size
 }
 
 export function resetRateLimit() {
-  buckets.clear()
+  visitors.clear()
+  siteStamps = []
 }

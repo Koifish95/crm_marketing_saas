@@ -5,6 +5,7 @@ import {
   CALL_REQUEST_WINDOW_MS,
   allowCallRequest,
   resetRateLimit,
+  trackedVisitorCount,
 } from '../server/utils/rate-limit'
 
 describe('call request rate limit', () => {
@@ -35,5 +36,25 @@ describe('call request rate limit', () => {
     for (let i = 0; i < CALL_REQUEST_LIMIT_SITE_WIDE - CALL_REQUEST_LIMIT_PER_VISITOR; i++) {
       expect(allowCallRequest(`visitor-${i}`, now)).toBe(true)
     }
+  })
+
+  it('does not store new visitor entries once the site-wide cap is reached', () => {
+    const now = 4_000_000
+    for (let i = 0; i < CALL_REQUEST_LIMIT_SITE_WIDE; i++) allowCallRequest(`visitor-${i}`, now)
+    const tracked = trackedVisitorCount()
+    for (let i = 0; i < 5_000; i++) {
+      expect(allowCallRequest(`spoofed-${i}`, now)).toBe(false)
+    }
+    expect(trackedVisitorCount()).toBe(tracked)
+    expect(tracked).toBeLessThanOrEqual(CALL_REQUEST_LIMIT_SITE_WIDE)
+  })
+
+  it('keeps the number of stored visitors bounded across many windows', () => {
+    let now = 5_000_000
+    for (let window = 0; window < 20; window++) {
+      for (let i = 0; i < CALL_REQUEST_LIMIT_SITE_WIDE + 50; i++) allowCallRequest(`w${window}-v${i}`, now)
+      now += CALL_REQUEST_WINDOW_MS
+    }
+    expect(trackedVisitorCount()).toBeLessThanOrEqual(CALL_REQUEST_LIMIT_SITE_WIDE * 2 + 1)
   })
 })
