@@ -16,7 +16,13 @@ export default defineConfig({
   webServer: {
     command: `pnpm exec nuxt preview --port ${port}`,
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    // Never reuse a server that may have a real intake configured, and switch forwarding off here,
+    // so no e2e run can write a lead to a Sales environment.
+    reuseExistingServer: false,
+    env: {
+      NUXT_LEAD_INTAKE_URL: '',
+      NUXT_LEAD_INTAKE_KEY: '',
+    },
     timeout: 120_000,
   },
   projects: [

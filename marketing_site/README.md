@@ -21,9 +21,15 @@ The home page form posts to `server/api/call-request.post.ts`, which forwards it
 | `NUXT_LEAD_INTAKE_KEY` | The environment's `LEAD_INTAKE_KEY`, sent as `X-Intake-Key` |
 | `NUXT_LEAD_INTAKE_CAMPAIGN` | Campaign tag when the link has no `utm_campaign` (default `nuxxion-site`) |
 
-Mapping (`server/utils/lead-intake.ts`): First and Last name are separate form fields and join into the intake's single `name`. `email`, optional `phone`, and `source: "website"`. Business name, type of business, the campaign tag (`utm_campaign` from the link, else the configured tag) and the visitor's message go in `message`, because the keyed intake has no company or campaign field. No field is ever named `website` (a honeypot in Sales). Each form fill sends one `Idempotency-Key`, so a retry after an error does not create a second lead.
+Mapping (`server/utils/lead-intake.ts`): First and Last name are separate form fields and join into the intake's single `name`. `email`, optional `phone`, and `source: "website"`. Business name, type of business, the campaign tag (`utm_campaign` from the link, else the configured tag) and the visitor's message go in `message`, because the keyed intake has no company or campaign field. No field is ever named `website` (a honeypot in Sales). Each form fill sends one `Idempotency-Key`, so a retry after an error does not create a second lead. Editing any field after an error starts a new key, because Sales rejects a reused key with a different payload.
 
 With the URL or key blank, forwarding is off: the form still validates and acknowledges, and the server logs that forwarding is off. A failed forward returns 502; the form shows an error and keeps what was typed.
+
+Throttle (`server/utils/rate-limit.ts`, in memory): while forwarding is on, each visitor address (taken from `X-Forwarded-For`, since the site runs behind a proxy) gets 5 requests per 10 minutes and the whole site gets 60, well below the 300 per 10 minutes Sales allows on the keyed intake. Over the limit the route returns 429 and nothing is forwarded.
+
+Known limitation (needs a Sales change, out of scope here): Sales lead screening reads the forwarded `message` and treats phrases such as "website redesign", "SEO" and "more leads" as a strong spam signal. A genuine Nuxxion inquiry that uses those words is saved in Sales but screened as Spam, so no immediate email goes out. The marketing site forwards the visitor's words unchanged and its own fixed lines avoid those phrases. Until Sales has a screening exception for the operator's own inbound, review Spam in the Strategic Insights environment.
+
+The e2e suite always starts its own preview server with the intake URL and key blank, so tests never write a lead to a Sales environment.
 
 ## Martial Arts demo form
 

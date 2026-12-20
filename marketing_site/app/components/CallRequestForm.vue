@@ -18,7 +18,13 @@ const form = reactive({
   message: '',
 })
 
-const inputClass = 'mt-1 min-h-11 w-full rounded-md border border-navy-600/40 bg-paper px-3 text-base text-ink'
+// A changed request is a new request: it gets a new idempotency key, so a retry after an
+// ambiguous failure never collides with a different payload already saved under the old key.
+watch(form, () => {
+  requestId = undefined
+}, { deep: true })
+
+const inputClass = 'mt-1 min-h-11 w-full rounded-md border border-navy-600 bg-paper px-3 text-base text-ink'
 
 function attribution() {
   const query = route.query
@@ -71,8 +77,11 @@ async function onSubmit() {
       body: parsed.data,
     })
     submitted.value = true
-  } catch {
-    formError.value = 'Your request was not sent. Nothing you typed was lost. Please try again in a moment.'
+  } catch (error) {
+    const status = (error as { statusCode?: number })?.statusCode
+    formError.value = status === 429
+      ? 'Too many requests were sent from here. Nothing you typed was lost. Please try again in a few minutes.'
+      : 'Your request was not sent. Nothing you typed was lost. Please try again in a moment.'
   } finally {
     pending.value = false
   }
@@ -264,7 +273,7 @@ async function onSubmit() {
           rows="4"
           :aria-invalid="Boolean(fieldErrors.message)"
           :aria-describedby="describedBy('message')"
-          class="mt-1 w-full rounded-md border border-navy-600/40 bg-paper px-3 py-2 text-base text-ink"
+          class="mt-1 w-full rounded-md border border-navy-600 bg-paper px-3 py-2 text-base text-ink"
         />
         <p
           v-if="fieldErrors.message"
