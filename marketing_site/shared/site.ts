@@ -43,29 +43,18 @@ export const outcomes = [
     eyebrow: 'Follow-up',
     title: 'Know what needs attention',
     text: 'The dashboard and follow-up list show which households still need a call, which intros are coming up, and which people have already joined or been lost.',
-    image: '/product/follow-up.png',
-    alt: 'Nuxxion Martial Arts follow-up list showing open confirmation and conversion calls.',
   },
   {
     eyebrow: 'Households',
     title: 'Keep the family with the inquiry',
     text: 'A lead is a household, not a single name in a spreadsheet. Each prospective member has a program, a trial history, and their own joined or lost outcome.',
-    image: '/product/household.png',
-    alt: 'Nuxxion Martial Arts household workspace with a guardian and prospective members.',
   },
   {
     eyebrow: 'Attribution',
     title: 'See what produces members',
     text: 'Campaigns, sources, and reports stay on the inquiry. Staff can see which effort produced the trial and which people joined, without treating that number as cash collected.',
-    image: '/product/reports.png',
-    alt: 'Nuxxion Martial Arts report showing acquisition results by source.',
   },
 ] as const
-
-export const heroImage = {
-  src: '/product/dashboard.png',
-  alt: 'Nuxxion Martial Arts dashboard with household and follow-up counts.',
-}
 
 export const faqs = [
   {

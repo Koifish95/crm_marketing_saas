@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { faqs, heroImage, outcomes } from '~~/shared/site'
+import { faqs, outcomes } from '~~/shared/site'
 
 usePageMeta(
   'Nuxxion Martial Arts',
@@ -24,8 +24,8 @@ useHead({
 <template>
   <div>
     <section class="border-b border-line">
-      <SiteContainer class="grid items-center gap-12 py-16 lg:grid-cols-[1fr_1.05fr] lg:py-24">
-        <div class="reveal">
+      <SiteContainer class="py-16 lg:py-24">
+        <div class="reveal max-w-3xl">
           <p class="text-sm font-semibold uppercase tracking-[0.14em] text-brand-700">
             Nuxxion Martial Arts
           </p>
@@ -43,12 +43,6 @@ useHead({
               See How It Works
             </SecondaryButton>
           </div>
-        </div>
-        <div class="reveal">
-          <BrowserFrame
-            :src="heroImage.src"
-            :alt="heroImage.alt"
-          />
         </div>
       </SiteContainer>
     </section>
@@ -75,23 +69,20 @@ useHead({
     </section>
 
     <section class="bg-canvas">
-      <SiteContainer class="space-y-16 py-16 lg:space-y-24 lg:py-24">
+      <SiteContainer class="grid gap-12 py-16 lg:grid-cols-3 lg:py-24">
         <article
-          v-for="(item, index) in outcomes"
+          v-for="item in outcomes"
           :key="item.title"
-          class="grid items-center gap-8 lg:grid-cols-2"
         >
-          <div :class="index % 2 === 1 ? 'lg:order-2' : ''">
-            <SectionHeader
-              :eyebrow="item.eyebrow"
-              :title="item.title"
-              :text="item.text"
-            />
-          </div>
-          <ProductScreenshot
-            :src="item.image"
-            :alt="item.alt"
-          />
+          <p class="text-sm font-semibold uppercase tracking-[0.14em] text-brand-700">
+            {{ item.eyebrow }}
+          </p>
+          <h2 class="mt-3 font-display text-2xl font-semibold tracking-tight text-navy-900">
+            {{ item.title }}
+          </h2>
+          <p class="mt-4 text-base leading-7 text-muted">
+            {{ item.text }}
+          </p>
         </article>
       </SiteContainer>
     </section>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { heroImage, outcomes } from '~~/shared/site'
+import { outcomes } from '~~/shared/site'
 
 usePageMeta(
   'Product',
@@ -24,33 +24,22 @@ usePageMeta(
           Request a Demo
         </PrimaryButton>
       </div>
-      <div class="mt-12">
-        <BrowserFrame
-          :src="heroImage.src"
-          :alt="heroImage.alt"
-        />
-      </div>
     </SiteContainer>
 
     <section class="bg-canvas">
-      <SiteContainer class="space-y-16 py-16 lg:py-24">
+      <SiteContainer class="grid gap-10 py-16 md:grid-cols-3 lg:py-24">
         <article
           v-for="item in outcomes"
           :key="item.title"
-          class="grid items-start gap-6 lg:grid-cols-[0.8fr_1.2fr]"
         >
           <div>
-            <h2 class="font-display text-3xl font-semibold text-navy-900">
+            <h2 class="font-display text-2xl font-semibold text-navy-900">
               {{ item.title }}
             </h2>
             <p class="mt-4 text-base leading-7 text-muted">
               {{ item.text }}
             </p>
           </div>
-          <ProductScreenshot
-            :src="item.image"
-            :alt="item.alt"
-          />
         </article>
       </SiteContainer>
     </section>

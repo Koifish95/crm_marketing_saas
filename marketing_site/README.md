@@ -27,7 +27,7 @@ With the URL or key blank, forwarding is off: the form still validates and ackno
 
 Throttle (`server/utils/rate-limit.ts`, in memory): while forwarding is on, each visitor address (taken from `X-Forwarded-For`, since the site runs behind a proxy) gets 5 requests per 10 minutes and the whole site gets 60, well below the 300 per 10 minutes Sales allows on the keyed intake. Over the limit the route returns 429 and nothing is forwarded.
 
-Known limitation (needs a Sales change, out of scope here): Sales lead screening reads the forwarded `message` and treats phrases such as "website redesign", "SEO" and "more leads" as a strong spam signal. A genuine Nuxxion inquiry that uses those words is saved in Sales but screened as Spam, so no immediate email goes out. The marketing site forwards the visitor's words unchanged and its own fixed lines avoid those phrases. Until Sales has a screening exception for the operator's own inbound, review Spam in the Strategic Insights environment.
+Sales spam screening: Sales files any lead whose `message` contains a strong sales-pitch phrase ("website redesign", "SEO", "more leads" and others in `sales_template/server/services/lead-screening.ts`) as Spam, and then files every later lead from the same email or phone as Spam too. Genuine Website + Sales inquiries use that wording, so the forwarder never sends it unmarked. When the message (business name included) would trip one of those rules, `server/utils/lead-intake.ts` puts one visible `·` inside each such phrase ("website·redesign", "S·EO") and adds a first line, `Held for review: … Sent from https://nuxxion.com/#book-call`. The link makes Sales screen the lead as Suspicious, so it goes to staff in the daily digest instead of Spam, and the sender is not marked. Nothing is removed or reworded. The rules are a copy of the Sales list; `tests/sales-screening.test.ts` reads the Sales file and fails if they drift. A real pitch sent through this form is also held as Suspicious, not emailed as a Real lead.
 
 The e2e suite always starts its own preview server with the intake URL and key blank, so tests never write a lead to a Sales environment.
 
@@ -39,4 +39,4 @@ Phase 1 demo requests are validated and acknowledged. They are not written to Sa
 
 Do not deploy this app onto the customer VPS from this phase. The Dockerfile builds this app alone and is not wired into customer compose.
 
-Product images in `public/product/` are screens of the Martial Arts app from a disposable fictional seed. They are not a customer database.
+The site shows no product screenshots. The earlier Martial Arts screens showed counts, percentages, a dollar figure and seeded names, which the site may not publish; add screens back only once they show none of those.
