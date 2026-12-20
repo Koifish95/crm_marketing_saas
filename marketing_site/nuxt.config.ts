@@ -14,6 +14,10 @@ export default defineNuxtConfig({
   },
   css: ['~/assets/css/main.css'],
   runtimeConfig: {
+    // Server only. Set with NUXT_LEAD_INTAKE_URL, NUXT_LEAD_INTAKE_KEY and NUXT_LEAD_INTAKE_CAMPAIGN.
+    leadIntakeUrl: '',
+    leadIntakeKey: '',
+    leadIntakeCampaign: 'nuxxion-site',
     public: {
       siteUrl: process.env.NUXT_PUBLIC_SITE_URL || 'http://localhost:5050',
       siteName: 'Nuxxion',

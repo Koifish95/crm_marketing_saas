@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { companyLine } from '~~/shared/site'
+
+const route = useRoute()
+// Privacy and Terms are drafts: not linked from the home page until the owner approves their text.
+const showLegal = computed(() => route.path !== '/')
 </script>
 
 <template>
@@ -8,7 +12,7 @@ import { companyLine } from '~~/shared/site'
       <div>
         <SiteLogo />
         <p class="mt-4 max-w-md text-sm leading-6 text-muted">
-          Nuxxion Martial Arts is the acquisition CRM for trials, follow-up, and conversion.
+          Nuxxion builds websites and a Sales CRM for local service businesses, and Nuxxion Martial Arts for academies.
         </p>
         <p class="mt-4 max-w-md text-sm leading-6 text-navy-800">
           {{ companyLine }}
@@ -18,6 +22,14 @@ import { companyLine } from '~~/shared/site'
         aria-label="Footer"
         class="flex flex-col gap-2 text-sm"
       >
+        <NuxtLink
+          to="/"
+          class="min-h-11 py-2 text-navy-800 hover:text-brand-700 md:min-h-0 md:py-0"
+        >Website + Sales</NuxtLink>
+        <NuxtLink
+          to="/martial-arts"
+          class="min-h-11 py-2 text-navy-800 hover:text-brand-700 md:min-h-0 md:py-0"
+        >Martial Arts</NuxtLink>
         <NuxtLink
           to="/product"
           class="min-h-11 py-2 text-navy-800 hover:text-brand-700 md:min-h-0 md:py-0"
@@ -35,10 +47,12 @@ import { companyLine } from '~~/shared/site'
           class="min-h-11 py-2 text-navy-800 hover:text-brand-700 md:min-h-0 md:py-0"
         >Request a Demo</NuxtLink>
         <NuxtLink
+          v-if="showLegal"
           to="/privacy"
           class="min-h-11 py-2 text-navy-800 hover:text-brand-700 md:min-h-0 md:py-0"
         >Privacy</NuxtLink>
         <NuxtLink
+          v-if="showLegal"
           to="/terms"
           class="min-h-11 py-2 text-navy-800 hover:text-brand-700 md:min-h-0 md:py-0"
         >Terms</NuxtLink>

@@ -3,6 +3,10 @@ import { nav } from '~~/shared/site'
 
 const route = useRoute()
 const open = ref(false)
+// The local-services home page books a call; the Martial Arts pages keep the demo request.
+const cta = computed(() => route.path === '/'
+  ? { label: 'Book a call', to: '#book-call' }
+  : { label: 'Request a Demo', to: '/demo' })
 
 watch(() => route.path, () => {
   open.value = false
@@ -30,8 +34,8 @@ watch(() => route.path, () => {
         >
           {{ item.label }}
         </NuxtLink>
-        <PrimaryButton to="/demo">
-          Request a Demo
+        <PrimaryButton :to="cta.to">
+          {{ cta.label }}
         </PrimaryButton>
       </nav>
       <button
@@ -63,10 +67,10 @@ watch(() => route.path, () => {
           {{ item.label }}
         </NuxtLink>
         <PrimaryButton
-          to="/demo"
+          :to="cta.to"
           class="mt-2"
         >
-          Request a Demo
+          {{ cta.label }}
         </PrimaryButton>
       </SiteContainer>
     </div>

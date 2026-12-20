@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const port = 5050
+// E2E_PORT lets a second checkout run the suite without sharing 5050.
+const port = Number(process.env.E2E_PORT || 5050)
 const baseURL = `http://127.0.0.1:${port}`
 
 export default defineConfig({
@@ -13,7 +14,7 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   webServer: {
-    command: 'pnpm preview',
+    command: `pnpm exec nuxt preview --port ${port}`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
