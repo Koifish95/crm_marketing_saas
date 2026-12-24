@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { companyLine } from '~~/shared/site'
+import { companyLine, legalLinksVisible } from '~~/shared/site'
 
-const route = useRoute()
-// Privacy and Terms are drafts: not linked from the home page until the owner approves their text.
-const showLegal = computed(() => route.path !== '/')
+// Privacy and Terms stay unlinked until the owner approves their text.
+const showLegal = legalLinksVisible()
 </script>
 
 <template>

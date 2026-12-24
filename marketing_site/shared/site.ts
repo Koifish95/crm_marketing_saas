@@ -4,6 +4,11 @@ export const productName = 'Nuxxion Martial Arts'
 
 export const companyLine = 'Nuxxion is developed and operated by Strategic Insights Consulting.'
 
+/** Off until the owner approves the Terms and Privacy text. */
+export const legalTextApproved = false
+
+export const legalPagePaths = ['/privacy', '/terms'] as const
+
 export const nav = [
   { label: 'Website + Sales', to: '/' },
   { label: 'Martial Arts', to: '/martial-arts' },
@@ -101,3 +106,37 @@ export const pages = [
   { path: '/privacy', title: 'Privacy', description: 'Draft privacy notice for the Nuxxion marketing site and demo request form.' },
   { path: '/terms', title: 'Terms', description: 'Draft terms for the Nuxxion marketing site. Requesting a demo is not a customer agreement.' },
 ] as const
+
+export function isLegalPage(path: string) {
+  return (legalPagePaths as readonly string[]).includes(path)
+}
+
+export function publishedPages(approved = legalTextApproved) {
+  return approved ? [...pages] : pages.filter(page => !isLegalPage(page.path))
+}
+
+export function legalLinksVisible(approved = legalTextApproved) {
+  return approved
+}
+
+export function legalRobotsContent(approved = legalTextApproved) {
+  return approved ? undefined : 'noindex'
+}
+
+export function trimSiteUrl(siteUrl: string) {
+  return String(siteUrl).replace(/\/$/, '')
+}
+
+export function canonicalHref(siteUrl: string, path: string) {
+  return `${trimSiteUrl(siteUrl)}${path}`
+}
+
+export function robotsTxt(siteUrl: string) {
+  return `User-agent: *\nAllow: /\n\nSitemap: ${trimSiteUrl(siteUrl)}/sitemap.xml\n`
+}
+
+export function sitemapXml(siteUrl: string, approved = legalTextApproved) {
+  const origin = trimSiteUrl(siteUrl)
+  const urls = publishedPages(approved).map(page => `  <url><loc>${origin}${page.path}</loc></url>`).join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
+}

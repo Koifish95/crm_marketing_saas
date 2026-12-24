@@ -151,7 +151,7 @@ notes:
   qa_martial_arts_remediation_corrective_run: 89c446c6-a52d-4aa8-ae2a-bb161319c04d
   qa_martial_arts_remediation_tickets_done: 7
   qa_autonomous_remediation: forbidden
-  marketing_site: phase1_visual
+  marketing_site: demo_and_call_forward_to_lead_intake
   marketing_site_path: marketing_site
   marketing_site_package: nuxxion-marketing
   marketing_site_port: 5050
