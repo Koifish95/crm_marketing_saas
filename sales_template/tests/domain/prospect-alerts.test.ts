@@ -1,10 +1,11 @@
+import net from 'node:net'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { salesProspectAlerts, salesProspects, users } from '../../server/database/schema'
+import { salesProspectAlerts, salesProspectMessages, salesProspects, users } from '../../server/database/schema'
 import { leadNotifyConfigFromEnv, type LeadNotifyConfig } from '../../server/services/lead-notify'
 import { ownerAlertsNeedAddress } from '../../server/services/prospect-alerts'
 import { readProspectDeskConfig, writeProspectDeskConfig } from '../../server/services/prospect-desk-settings'
-import { createFixtureMailbox, imapLoginRefused, MailboxLoginError, SmtpSendError, type ProspectMailbox } from '../../server/services/prospect-mailbox'
+import { createFixtureMailbox, imapLoginRefused, MailboxLoginError, readUnseenOutreach, SmtpSendError, type InboundMail, type ProspectMailbox } from '../../server/services/prospect-mailbox'
 import { resumeProspectSending, runProspectTick, startProspectSending } from '../../server/services/prospect-outreach'
 import { approveProspect, createManualProspect, skipProspect } from '../../server/services/prospects'
 import { openTestDatabase } from '../helpers/db'
@@ -186,6 +187,81 @@ describe('reply email', () => {
     answer(subject, text)
     await tick(MON_1000 + MINUTE, mailbox)
     expect(sent).toHaveLength(0)
+  })
+})
+
+describe('a restart around a reply', () => {
+  const alerts = () => dbHandle.db.select().from(salesProspectAlerts)
+
+  it('stores neither the reply nor the alert when the alert cannot be saved, then both on the next tick', async () => {
+    const { id, mailbox, answer } = await emailed()
+    answer('Re: hello', 'Call me')
+    await dbHandle.client.execute('CREATE TRIGGER stop_alert BEFORE INSERT ON sales_prospect_alerts BEGIN SELECT RAISE(ABORT, \'stopped\'); END')
+    await expect(tick(MON_1000 + MINUTE, mailbox)).rejects.toThrow()
+    const stored = async () => ({
+      message: (await dbHandle.db.select().from(salesProspectMessages).where(eq(salesProspectMessages.prospectId, id)))[0],
+      prospect: (await dbHandle.db.select().from(salesProspects).where(eq(salesProspects.id, id)))[0],
+    })
+    expect(await stored()).toMatchObject({ message: { replyAt: null, replyExcerpt: null }, prospect: { outreachStatus: 'active' } })
+    expect(sent).toHaveLength(0)
+
+    await dbHandle.client.execute('DROP TRIGGER stop_alert')
+    await tick(MON_1000 + 2 * MINUTE, mailbox)
+    await tick(MON_1000 + 20 * MINUTE, mailbox)
+    expect(await stored()).toMatchObject({ message: { replyExcerpt: 'Call me' }, prospect: { outreachStatus: 'needs_you' } })
+    expect(sent.map(mail => mail.subject)).toEqual(['Reply Plumbing replied'])
+  })
+
+  it('emails once when the app stops after saving the reply but before marking it read', async () => {
+    const { mailbox, answer } = await emailed()
+    answer('Re: hello', 'Call me')
+    const stopsEarly: ProspectMailbox = {
+      ...mailbox,
+      poll: handle => mailbox.poll(async (message) => {
+        await handle(message)
+        throw new Error('stopped')
+      }),
+    }
+    await expect(tick(MON_1000 + MINUTE, stopsEarly)).rejects.toThrow('stopped')
+    expect(await alerts()).toHaveLength(1)
+    await tick(MON_1000 + 10 * MINUTE, mailbox)
+    expect(await alerts()).toHaveLength(1)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('marks mail read on the server only after it is saved', async () => {
+    const log: string[] = []
+    const server = net.createServer((socket) => {
+      socket.write('* OK fake IMAP\r\n')
+      socket.on('error', () => {})
+      socket.on('data', (chunk) => {
+        for (const line of chunk.toString().split('\r\n').filter(Boolean)) {
+          const tag = line.split(' ')[0]!
+          if (tag === 'A3') socket.write('* SEARCH 7\r\n')
+          if (tag === 'A4') socket.write('* 1 FETCH (BODY[] {99}\r\nMessage-ID: <r1@example>\r\nIn-Reply-To: <p1.s1.ab@prospects.nuxxion.local>\r\nSubject: Re: hello\r\n\r\nCall me\r\n)\r\n')
+          if (tag === 'A5') log.push(line)
+          socket.write(`${tag} OK done\r\n`)
+        }
+      })
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as net.AddressInfo
+    const read = async (handle: (message: InboundMail) => Promise<void>) => {
+      const socket = net.connect({ host: '127.0.0.1', port })
+      await new Promise<void>(resolve => socket.once('connect', () => resolve()))
+      await readUnseenOutreach(socket, { mailboxUsername: 'a@b.c', mailboxPassword: 'x' }, handle)
+    }
+    try {
+      await expect(read(() => Promise.reject(new Error('not saved')))).rejects.toThrow('not saved')
+      expect(log).toEqual([])
+      await read(async (message) => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+        log.push(`saved ${message.messageId}`)
+      })
+      expect(log).toEqual(['saved <r1@example>', 'A5 UID STORE 7 +FLAGS (\\Seen)'])
+    } finally {
+      server.close()
+    }
   })
 })
 

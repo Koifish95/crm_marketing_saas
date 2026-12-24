@@ -46,7 +46,7 @@ export function ownerAlertsNeedAddress(env: NodeJS.ProcessEnv = process.env) {
 
 export type ProspectAlerts = ReturnType<typeof createProspectAlerts>
 
-/** The alerts for one desk tick. Nothing here throws: a failed alert never stops the desk. */
+/** The alerts for one desk tick. Only `reply` can throw; any other failed alert never stops the desk. */
 export function createProspectAlerts(db: Database, nowMs: number, options: ProspectAlertOptions = {}) {
   const notify = options.notifyConfig === undefined ? leadNotifyConfigFromEnv() : options.notifyConfig
 
@@ -61,8 +61,9 @@ export function createProspectAlerts(db: Database, nowMs: number, options: Prosp
     }
   }
 
-  async function queue(alertKey: string, email: { subject: string, text: string }, expiresAtMs = nowMs + EXPIRES_AFTER_MS) {
-    await db.insert(salesProspectAlerts).values({
+  /** The insert, not yet run: await it, or put it in a batch. */
+  function queue(alertKey: string, email: { subject: string, text: string }, expiresAtMs = nowMs + EXPIRES_AFTER_MS) {
+    return db.insert(salesProspectAlerts).values({
       alertKey,
       sendToken: randomUUID(),
       subject: email.subject,
@@ -134,20 +135,22 @@ export function createProspectAlerts(db: Database, nowMs: number, options: Prosp
   }
 
   return {
-    /** A real reply was stored. `messageId` is the reply's own id; without one its text identifies it. */
-    reply(input: { prospectId: number, outreachMessageId: number, messageId: string | null, subject: string, text: string, excerpt: string }) {
-      return guarded(async () => {
-        if (!(await readProspectDeskConfig(db)).ownerAlerts) {
-          return
-        }
-        const [prospect] = await db.select({ name: salesProspects.name }).from(salesProspects)
-          .where(eq(salesProspects.id, input.prospectId)).limit(1)
-        const identity = createHash('sha256').update(input.messageId || `${input.subject}\n${input.text}`).digest('hex')
-        await queue(
-          `reply:${input.outreachMessageId}:${identity}`,
-          buildReplyAlert({ id: input.prospectId, name: prospect?.name, excerpt: input.excerpt }),
-        )
-      })
+    /**
+     * The alert for a real reply, for the caller to save in the same batch as the reply, so a stored reply
+     * always has its alert. Empty when alerts are off. Throws if the desk cannot be read: the reply then
+     * stays unread and is tried again. `messageId` is the reply's own id; without one its text identifies it.
+     */
+    async reply(input: { prospectId: number, outreachMessageId: number, messageId: string | null, subject: string, text: string, excerpt: string }) {
+      if (!notify || !(await readProspectDeskConfig(db)).ownerAlerts) {
+        return []
+      }
+      const [prospect] = await db.select({ name: salesProspects.name }).from(salesProspects)
+        .where(eq(salesProspects.id, input.prospectId)).limit(1)
+      const identity = createHash('sha256').update(input.messageId || `${input.subject}\n${input.text}`).digest('hex')
+      return [queue(
+        `reply:${input.outreachMessageId}:${identity}`,
+        buildReplyAlert({ id: input.prospectId, name: prospect?.name, excerpt: input.excerpt }),
+      )]
     },
 
     /** Call just before the pause is saved. Keyed by the running settings it ends, so each pause alerts once. */

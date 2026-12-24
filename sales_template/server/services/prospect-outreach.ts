@@ -142,9 +142,11 @@ async function deskTick(db: Database, nowMs: number, alerts: ProspectAlerts, giv
     return { sent: 0, polled: 0, blockReason: 'Prospects are turned off.' }
   }
   const mailbox = givenMailbox ?? (mailboxReady(config) ? createSmtpImapMailbox(config) : null)
-  let inbound: InboundMail[]
+  let polled = 0
   try {
-    inbound = mailbox ? await mailbox.poll() : []
+    await mailbox?.poll(async (item) => {
+      polled += await applyInbound(db, item, nowMs, alerts) ? 1 : 0
+    })
   } catch (error) {
     // Reading replies logs in before sending does, so a wrong password shows up here first.
     if (error instanceof MailboxLoginError && !config.senderPaused) {
@@ -152,7 +154,6 @@ async function deskTick(db: Database, nowMs: number, alerts: ProspectAlerts, giv
     }
     throw error
   }
-  const polled = await applyInbound(db, inbound, nowMs, alerts)
   const refreshed = await readProspectDeskConfig(db)
   const messages = await db.select().from(salesProspectMessages)
   const sentToday = messages.filter(row => row.sentAt && denverYmd(row.sentAt.getTime()) === denverYmd(nowMs)).length
@@ -332,67 +333,68 @@ function nextTouchFor(config: ProspectDeskConfig, sequenceStartedAtMs: number, s
   return null
 }
 
-async function applyInbound(db: Database, inbound: InboundMail[], nowMs: number, alerts: ProspectAlerts) {
-  let applied = 0
+/** Saves one inbound mail. It can come again if the app stops before the mail is marked read. False when it is not ours. */
+async function applyInbound(db: Database, item: InboundMail, nowMs: number, alerts: ProspectAlerts) {
   const messages = await db.select().from(salesProspectMessages)
-  for (const item of inbound) {
-    // A reply names our Message-ID in its headers; a bounce often only quotes it in the body.
-    const headerIds = `${item.inReplyTo ?? ''} ${item.subject}`
-    const quoted = new Set(item.outreachIds ?? [])
-    const named = (id: string) => quoted.has(id) || item.text.includes(id)
-    const match = messages.find(message => message.providerMessageId && headerIds.includes(message.providerMessageId))
-      ?? messages.find(message => message.providerMessageId && named(message.providerMessageId))
-    if (!match) {
-      continue
-    }
-    const kind = classifyProspectReply(item.subject, item.text)
-    const stamp = nowDate(nowMs)
-    if (kind === 'bounce') {
-      await db.update(salesProspectMessages).set({
-        delivery: 'bounced',
-        bouncedAt: stamp,
-        replyExcerpt: excerpt(item.text),
-      }).where(eq(salesProspectMessages.id, match.id))
-      await db.update(salesProspects).set({
-        outreachStatus: 'bounced',
-        nextTouchAt: null,
-        updatedAt: stamp,
-      }).where(eq(salesProspects.id, match.prospectId))
-    } else if (kind === 'unsubscribe') {
-      await db.update(salesProspectMessages).set({
+  // A reply names our Message-ID in its headers; a bounce often only quotes it in the body.
+  const headerIds = `${item.inReplyTo ?? ''} ${item.subject}`
+  const quoted = new Set(item.outreachIds ?? [])
+  const named = (id: string) => quoted.has(id) || item.text.includes(id)
+  const match = messages.find(message => message.providerMessageId && headerIds.includes(message.providerMessageId))
+    ?? messages.find(message => message.providerMessageId && named(message.providerMessageId))
+  if (!match) {
+    return false
+  }
+  const kind = classifyProspectReply(item.subject, item.text)
+  const stamp = nowDate(nowMs)
+  if (kind === 'bounce') {
+    await db.update(salesProspectMessages).set({
+      delivery: 'bounced',
+      bouncedAt: stamp,
+      replyExcerpt: excerpt(item.text),
+    }).where(eq(salesProspectMessages.id, match.id))
+    await db.update(salesProspects).set({
+      outreachStatus: 'bounced',
+      nextTouchAt: null,
+      updatedAt: stamp,
+    }).where(eq(salesProspects.id, match.prospectId))
+  } else if (kind === 'unsubscribe') {
+    await db.update(salesProspectMessages).set({
+      replyExcerpt: excerpt(item.text),
+      replyAt: stamp,
+    }).where(eq(salesProspectMessages.id, match.id))
+    await markProspectDoNotContact(db, match.prospectId)
+  } else if (kind === 'out_of_office') {
+    const [prospect] = await db.select().from(salesProspects).where(eq(salesProspects.id, match.prospectId)).limit(1)
+    const base = prospect?.nextTouchAt?.getTime() ?? nowMs
+    await db.update(salesProspects).set({
+      nextTouchAt: new Date(base + 7 * 86_400_000),
+      updatedAt: stamp,
+    }).where(eq(salesProspects.id, match.prospectId))
+  } else {
+    const alert = await alerts.reply({
+      prospectId: match.prospectId,
+      outreachMessageId: match.id,
+      messageId: item.messageId,
+      subject: item.subject,
+      text: item.text,
+      excerpt: excerpt(item.text),
+    })
+    // One transaction: a reply is never stored without its alert.
+    await db.batch([
+      db.update(salesProspectMessages).set({
         replyExcerpt: excerpt(item.text),
         replyAt: stamp,
-      }).where(eq(salesProspectMessages.id, match.id))
-      await markProspectDoNotContact(db, match.prospectId)
-    } else if (kind === 'out_of_office') {
-      const [prospect] = await db.select().from(salesProspects).where(eq(salesProspects.id, match.prospectId)).limit(1)
-      const base = prospect?.nextTouchAt?.getTime() ?? nowMs
-      await db.update(salesProspects).set({
-        nextTouchAt: new Date(base + 7 * 86_400_000),
-        updatedAt: stamp,
-      }).where(eq(salesProspects.id, match.prospectId))
-    } else {
-      await db.update(salesProspectMessages).set({
-        replyExcerpt: excerpt(item.text),
-        replyAt: stamp,
-      }).where(eq(salesProspectMessages.id, match.id))
-      await db.update(salesProspects).set({
+      }).where(eq(salesProspectMessages.id, match.id)),
+      db.update(salesProspects).set({
         outreachStatus: 'needs_you',
         nextTouchAt: null,
         updatedAt: stamp,
-      }).where(eq(salesProspects.id, match.prospectId))
-      await alerts.reply({
-        prospectId: match.prospectId,
-        outreachMessageId: match.id,
-        messageId: item.messageId,
-        subject: item.subject,
-        text: item.text,
-        excerpt: excerpt(item.text),
-      })
-    }
-    applied += 1
+      }).where(eq(salesProspects.id, match.prospectId)),
+      ...alert,
+    ])
   }
-  return applied
+  return true
 }
 
 export async function prospectDeskSummary(db: Database, nowMs = utcNowMs()) {
