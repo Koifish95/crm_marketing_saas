@@ -27,3 +27,12 @@ pnpm dev
 Never bind 3000, 5000, 5010, 5020, or 5030.
 
 Before finishing a behavior change: `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm build`.
+
+## Screenshots: `pnpm test:screens`
+
+- Run it after changing a Sales screen and use its pictures in the pull request. Do not make your own by hand.
+- `pnpm test:screens --only leads` takes one screen: `dashboard`, `leads`, `lead`, `prospects`, `settings`, `proposal`, `intake` or `opportunity`.
+- Pictures: `test-screens/<name>-1440.png` and `-390.png`, ignored by git. Copy the ones you need to `agent-screenshots/`.
+- It needs Chrome or Edge and nothing else: own build, free port, temporary database, made-up data, no outgoing mail.
+- It fails on a missing text, an uncaught browser error, sideways scrolling or Martial Arts wording.
+- New screen: add it to `scripts/screens/fixture.mjs` and a step in `tests/e2e/sales-journey.e2e.mjs`.

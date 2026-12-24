@@ -4,73 +4,88 @@
  * `tests/ui/sales-journeys.test.ts` checks the route manifest and drives the services
  * behind the pages. This script drives the rendered pages instead: it types into the
  * forms, presses the buttons, follows the route changes and answers the confirmation
- * steps, the way a person would. It is not part of `pnpm test` (it needs a running
- * dev server and a lab database), and it adds no dependencies: it talks to Edge or
- * Chrome already on the machine over the DevTools protocol, using Node's WebSocket.
+ * steps, the way a person would. It adds no dependencies: it talks to Edge or Chrome
+ * already on the machine over the DevTools protocol, using Node's WebSocket.
  *
- * Run against a dev server on a LAB database only (never real data):
- *   SALES_E2E_PASSWORD=... node tests/e2e/sales-journey.e2e.mjs --base http://localhost:20436
- * Options: --browser <path to chrome/msedge>, --user <admin email>, --shots <dir> (optional
- * screenshots of each step), --mobile (390 × 844 instead of 1440 × 900).
+ * Run it with `pnpm test:screens` (scripts/test-screens.mjs). That command prepares the
+ * temporary database this journey expects (scripts/screens/seed.ts), starts the server and
+ * passes the options: --base, --width (1440 or 390), --shots <dir>, --browser and --only.
  *
- * Exit code 0 when every step passed; 1 with the failing step otherwise.
+ * A step also fails on an uncaught browser error, a page that scrolls sideways, or Martial
+ * Arts wording. Exit code 0 when every step passed; 1 with the failing step otherwise.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
+import { isLocalAddress } from '../../scripts/screens/browser.mjs'
+import { ADMIN, BUSINESS, INQUIRY as fixture, PROSPECTS, SCREENS, WEBSITE_LEAD } from '../../scripts/screens/fixture.mjs'
 
 const args = process.argv.slice(2)
 const option = (name, fallback) => {
   const index = args.indexOf(`--${name}`)
   return index >= 0 ? args[index + 1] : fallback
 }
-const base = option('base', 'http://localhost:20436').replace(/\/$/, '')
-const user = option('user', 'admin@local')
+const base = option('base', '').replace(/\/$/, '')
+const user = ADMIN.email
 const password = process.env.SALES_E2E_PASSWORD
+const profile = process.env.SALES_E2E_PROFILE
 const shotsDir = option('shots', '')
-const mobile = args.includes('--mobile')
-const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
-const browserPath = option('browser', [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-].find(existsSync))
+const only = option('only', '')
+const width = Number(option('width', '1440'))
+const mobile = width < 1024
+const viewport = { width, height: mobile ? 844 : 900 }
+const browserPath = option('browser', '')
 
-if (!password) {
-  console.error('Set SALES_E2E_PASSWORD to the lab admin password.')
+if (!password || !profile || !shotsDir || !browserPath) {
+  console.error('Run this journey with `pnpm test:screens`.')
   process.exit(1)
 }
-if (!browserPath) {
-  console.error('No Chrome or Edge found. Pass --browser <path>.')
+if (!isLocalAddress(base)) {
+  console.error(`Refusing ${base || 'an empty address'}: the journey only runs against this machine.`)
   process.exit(1)
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-const stamp = Date.now().toString(36)
-const fixture = {
-  name: `E2E Journey ${stamp}`,
-  email: `e2e-${stamp}@example.test`,
-  phone: '555-0100',
-  company: `E2E Synthetic Company ${stamp}`,
-  message: 'Synthetic inquiry from the UI-11 browser journey. Not a real person.',
-}
+const LINE = 'Repair retainer'
+const CALL = 'Call about the start date'
+const FOLLOW_UP = 'Send the welcome letter'
 
 // --- Browser and DevTools protocol --------------------------------------------------------
 
-const profile = mkdtempSync(join(tmpdir(), 'sales-e2e-'))
 const browser = spawn(browserPath, [
   '--headless=new',
   '--disable-gpu',
   '--no-first-run',
   '--no-default-browser-check',
+  '--disable-extensions',
+  '--disable-background-networking',
+  // The page may only reach this machine.
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+  // CI containers may lack the sandbox; only our own local pages are opened.
+  ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
   '--remote-debugging-port=0',
   `--user-data-dir=${profile}`,
   `--window-size=${viewport.width},${viewport.height}`,
   'about:blank',
 ], { stdio: 'ignore' })
+const browserClosed = new Promise((resolve) => {
+  browser.once('exit', resolve)
+  browser.once('error', resolve)
+})
+
+async function closeBrowser() {
+  browser.kill()
+  await Promise.race([browserClosed, sleep(3000)])
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  } catch {
+    // The runner deletes the whole temporary folder.
+  }
+}
+
+// The runner closes this channel to stop the journey; it also closes when the runner dies.
+process.on('disconnect', () => void closeBrowser().then(() => process.exit(1)))
 
 async function devToolsPort() {
   const file = join(profile, 'DevToolsActivePort')
@@ -89,6 +104,21 @@ async function devToolsPort() {
 let socket
 let nextId = 1
 const pending = new Map()
+const browserErrors = []
+
+/** Uncaught errors and rejections, plus the errors Vue catches in a production build and only logs. */
+function noteBrowserError({ method, params }) {
+  if (method === 'Runtime.exceptionThrown') {
+    const { exception, text } = params.exceptionDetails
+    browserErrors.push(exception?.description || text)
+  }
+  if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
+    const error = params.args.find(arg => arg.subtype === 'error')
+    if (error) {
+      browserErrors.push(error.description)
+    }
+  }
+}
 
 async function connect() {
   const port = await devToolsPort()
@@ -110,6 +140,13 @@ async function connect() {
         resolve(message.result)
       }
     }
+    noteBrowserError(message)
+  })
+  socket.addEventListener('close', () => {
+    for (const { reject } of pending.values()) {
+      reject(new Error('The browser closed.'))
+    }
+    pending.clear()
   })
   await send('Page.enable')
   await send('Runtime.enable')
@@ -170,19 +207,44 @@ async function reload() {
   await hydrated()
 }
 
+// Compared with the size we asked for: on a phone, window.innerWidth grows with a page that is too wide.
+async function noOverflow() {
+  let found = 0
+  for (let i = 0; i < 20; i += 1) {
+    found = await run(() => document.documentElement.scrollWidth).catch(() => found)
+    if (found && found <= width) {
+      return
+    }
+    await sleep(150)
+  }
+  throw new Error(`The page is ${found} px wide, so it scrolls sideways at ${width} px: ${await run(() => location.href)}`)
+}
+
+// A line the app itself shows after Won (server/services/sales.ts, opportunityServeHandoff).
+// Only this exact line is let through, and never in a picture.
+const KNOWN_HANDOFF_LINE = 'Add a Martial Arts product instance'
+
+/** What must hold on every page of the journey. */
+async function checkPage(allowed = '') {
+  await noOverflow()
+  const wording = await run(allowed => `${document.title}\n${document.body.innerText}`.replace(allowed, '').match(/martial|academy|dojo|karate|jiu.?jitsu|\bgym\b/i)?.[0], allowed)
+  if (wording) {
+    throw new Error(`Martial Arts wording on a Sales page: "${wording}"`)
+  }
+  if (browserErrors.length) {
+    throw new Error(`Uncaught browser error: ${browserErrors.splice(0).join('\n')}`)
+  }
+}
+
 const shots = []
 async function shot(name) {
-  if (!shotsDir) {
+  if (only && !SCREENS[only].includes(name)) {
     return
   }
+  // The styles may show the name in capitals.
+  await waitFor(`the business name ${BUSINESS}`, name => document.body.innerText.toLowerCase().includes(name.toLowerCase()), BUSINESS)
+  await checkPage()
   mkdirSync(shotsDir, { recursive: true })
-  // The dev-only Nuxt DevTools pill is not part of the app.
-  await run(() => {
-    const style = document.createElement('style')
-    style.textContent = '#nuxt-devtools-container { display: none !important; }'
-    document.head.append(style)
-    return true
-  })
   // Grow the viewport to the page height so sticky bars sit where they really end.
   const { cssContentSize } = await send('Page.getLayoutMetrics')
   const height = Math.max(viewport.height, Math.ceil(cssContentSize.height))
@@ -190,7 +252,7 @@ async function shot(name) {
   await sleep(250)
   const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile })
-  const file = join(shotsDir, `${name}.png`)
+  const file = join(shotsDir, `${name}-${width}.png`)
   writeFileSync(file, Buffer.from(data, 'base64'))
   shots.push(file)
 }
@@ -289,10 +351,16 @@ const atPath = pattern => waitFor(`URL matching ${pattern}`, source => new RegEx
 // --- The journey ------------------------------------------------------------------------------
 
 const results = []
-async function step(name, body) {
+const ALL = 'all'
+/** With --only, a step runs when it takes that screen's pictures or `screens` says they need it. */
+async function step(name, screens, body) {
+  if (only && screens !== ALL && !screens.includes(only)) {
+    return
+  }
   const started = Date.now()
   try {
     await body()
+    await checkPage(KNOWN_HANDOFF_LINE)
     results.push({ step: name, ok: true, ms: Date.now() - started })
     console.log(`ok   ${name}`)
   } catch (error) {
@@ -301,8 +369,6 @@ async function step(name, body) {
     throw error
   }
 }
-
-const noOverflow = () => waitFor('no horizontal page overflow', () => document.documentElement.scrollWidth <= window.innerWidth + 1)
 
 /** Reads the saved Accept inquiries switch from a fresh load of /settings/intake. */
 async function savedIntake() {
@@ -353,12 +419,12 @@ let leadPath = ''
 let opportunityPath = ''
 
 async function journey() {
-  await step('signed out: /dashboard redirects to /login with the original path', async () => {
+  await step('signed out: /dashboard redirects to /login with the original path', ALL, async () => {
     await goto('/dashboard')
     await atPath('^/login\\?redirect=(%2F|/)dashboard')
   })
 
-  await step('sign-in: empty submit is refused before the call, then a real sign-in lands on /dashboard', async () => {
+  await step('sign-in: empty submit is refused before the call, then a real sign-in lands on /dashboard', ALL, async () => {
     await click('Sign in', 'form')
     await waitFor('aria-invalid on the email field', () => document.querySelector('form input[type="text"]')?.getAttribute('aria-invalid') === 'true')
     await fill('Username or email', user)
@@ -371,11 +437,68 @@ async function journey() {
     await click('Sign in', 'form')
     await atPath('^/dashboard$')
     await seeText('Work today')
-    await noOverflow()
+  })
+
+  await step('dashboard: the website lead waits for a first call', ['dashboard'], async () => {
+    await seeText('New leads waiting')
+    await seeText(WEBSITE_LEAD.name)
+    await seeText('Open opportunities')
     await shot('dashboard')
   })
 
-  await step('theme: Charcoal persists across a reload, then back to Pine (the default)', async () => {
+  await step('leads: the list shows the website lead with its service and phone', ['leads'], async () => {
+    await goto('/leads')
+    await seeText(WEBSITE_LEAD.name, '.sales-row')
+    await seeText(WEBSITE_LEAD.service, '.sales-row')
+    await seeText(WEBSITE_LEAD.phone, '.sales-row')
+    await shot('leads')
+  })
+
+  await step('lead: the website form details are there, and no email went out', ['lead'], async () => {
+    await goto('/leads')
+    await click(WEBSITE_LEAD.name)
+    await atPath('^/leads/\\d+$')
+    for (const asked of [WEBSITE_LEAD.message, WEBSITE_LEAD.service, WEBSITE_LEAD.address, WEBSITE_LEAD.timeline]) {
+      await seeText(asked, '[data-testid="lead-asked-for"]')
+    }
+    await seeText('Reached them', '[data-testid="lead-call-result"]')
+    await seeText('for a first response', '[data-testid="lead-contact-status"]')
+    await seeText('not sent, because email notifications are not configured')
+    await shot('lead')
+  })
+
+  await step('prospects: stored businesses wait for an OK, and nothing can send', ['prospects'], async () => {
+    await goto('/prospects?view=awaiting_approval')
+    for (const prospect of PROSPECTS) {
+      await seeText(prospect.name)
+    }
+    await seeText('Nothing sends yet. Still needed in Desk settings: the mailbox connection, the mailbox password.')
+    await shot('prospects')
+  })
+
+  await step('settings: every settings page is listed', ['settings'], async () => {
+    await goto('/settings')
+    for (const title of ['Public intake', 'Lead screening', 'Prospect desk', 'Proposal letterhead', 'Access']) {
+      await seeText(title, '.settings-task-grid')
+    }
+    await shot('settings')
+  })
+
+  await step('proposal: the issued proposal carries our name, the customer and the price', ['proposal'], async () => {
+    await goto('/proposals')
+    await waitFor('a proposal link', () => {
+      const link = [...document.querySelectorAll('a')].find(el => /^\/proposals\/\d+\/r\/\d+$/.test(el.getAttribute('href') || '') && window.__salesE2E.visible(el))
+      link?.click()
+      return Boolean(link)
+    })
+    await atPath('^/proposals/\\d+/r/\\d+$')
+    await seeText(BUSINESS, '.proposal-review-paper')
+    await seeText('Northwind Advisors', '.proposal-review-paper')
+    await seeText('$12000.00', '.proposal-review-paper')
+    await shot('proposal')
+  })
+
+  await step('theme: Charcoal persists across a reload, then back to Pine (the default)', [], async () => {
     const theme = () => run(() => `${document.documentElement.dataset.salesTheme || 'pine'}|${getComputedStyle(document.documentElement).colorScheme}|${localStorage.getItem('sales-theme')}`)
     if (!(await theme()).startsWith('pine')) {
       throw new Error(`Expected Pine by default, got ${await theme()}`)
@@ -395,7 +518,7 @@ async function journey() {
     }
   })
 
-  await step('shell: the Account link opens /account for the signed-in person', async () => {
+  await step('shell: the Account link opens /account for the signed-in person', [], async () => {
     if (mobile) {
       await click('Menu')
     }
@@ -404,23 +527,23 @@ async function journey() {
     await seeText(user)
   })
 
-  await step('settings: switching public intake off asks to confirm, then /inquire shows the unavailable state', async () => {
+  await step('settings: switching public intake off asks to confirm, then /inquire shows the unavailable state', ['intake'], async () => {
     // A fresh lab database starts with intake off, so open it first (setup only) and then
     // require a real off toggle, save and confirm. Already being off must not pass this step.
     await setIntake(true)
     if (!(await savedIntake())) {
       throw new Error('Setup could not turn public intake on before testing the off toggle.')
     }
-    await setIntake(false, 'settings-intake-off-confirm', true)
+    await setIntake(false, 'intake-off-confirm', true)
     await goto('/inquire')
     await seeText('Inquiry form unavailable')
   })
 
-  await step('settings: turning public intake on asks to confirm, then saves', async () => {
-    await setIntake(true, 'settings-intake-confirm', true)
+  await step('settings: turning public intake on asks to confirm, then saves', ['intake', 'opportunity'], async () => {
+    await setIntake(true, 'intake-on-confirm', true)
   })
 
-  await step('public: /inquire refuses missing required fields, then accepts a synthetic inquiry', async () => {
+  await step('public: /inquire refuses missing required fields, then accepts a synthetic inquiry', ['opportunity'], async () => {
     await goto('/inquire')
     await waitFor('the inquiry form', () => Boolean(document.querySelector('form button[type="submit"]')))
     await run(() => {
@@ -467,7 +590,7 @@ async function journey() {
     await seeText('Inquiry received')
   })
 
-  await step('leads: the inquiry is a lead; opening it goes to its detail page', async () => {
+  await step('leads: the inquiry is a lead; opening it goes to its detail page', ['opportunity'], async () => {
     await goto(`/leads?q=${encodeURIComponent(fixture.name)}`)
     await seeText(fixture.name)
     await click(fixture.name)
@@ -475,26 +598,26 @@ async function journey() {
     await seeText('Convert Lead')
   })
 
-  await step('lead → opportunity: Convert Lead routes to the new opportunity', async () => {
+  await step('lead → opportunity: Convert Lead routes to the new opportunity', ['opportunity'], async () => {
     await click('Convert Lead')
     opportunityPath = new URL(await atPath('^/opportunities/\\d+')).pathname
     await seeText(fixture.name)
     await seeText('Commercial lines')
   })
 
-  await step('opportunity: add a commercial line', async () => {
+  await step('opportunity: add a commercial line', ['opportunity'], async () => {
     await click('Add line')
-    await fill('Description', 'E2E onboarding package', '#opp-line-add')
+    await fill('Description', LINE, '#opp-line-add')
     await fill('Qty', '1', '#opp-line-add')
     await fill('Quoted unit price (USD)', '1250', '#opp-line-add')
     await run(() => {
       document.querySelector('#opp-line-add button[type="submit"]').click()
       return true
     })
-    await seeText('E2E onboarding package')
+    await seeText(LINE)
   })
 
-  await step('proposal: create a draft, Issue asks to confirm, Confirm Issue issues it', async () => {
+  await step('proposal: create a draft, Issue asks to confirm, Confirm Issue issues it', ['opportunity'], async () => {
     await click('Create Draft Proposal')
     await seeText('Save Draft')
     await click('Issue')
@@ -505,47 +628,47 @@ async function journey() {
     await shot('opportunity-proposal-issued')
   })
 
-  await step('activities: create a call for the opportunity, complete it with an outcome and a follow-up', async () => {
+  await step('activities: create a call for the opportunity, complete it with an outcome and a follow-up', ['opportunity'], async () => {
     await goto('/activities?queue=all')
     const due = new Date(Date.now() - 60 * 60 * 1000)
     const local = new Date(due.getTime() - due.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-    await fill('Description', `E2E call ${stamp}`)
+    await fill('Description', CALL)
     await choose('Type', 'Call')
     await fill('Due', local)
     await choose('Opportunity', fixture.name)
     await click('Create activity')
-    await seeText(`E2E call ${stamp}`, '.record-list')
-    await run((stamp) => {
-      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(`E2E call ${stamp}`))
+    await seeText(CALL, '.record-list')
+    await run((call) => {
+      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(call))
       ;[...item.querySelectorAll('button')].find(el => el.innerText.trim() === 'Complete').click()
       return true
-    }, stamp)
-    await waitFor('the completion form', (stamp) => {
-      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(`E2E call ${stamp}`))
+    }, CALL)
+    await waitFor('the completion form', (call) => {
+      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(call))
       return Boolean(item?.querySelector('form'))
-    }, stamp)
-    await run((stamp) => {
-      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(`E2E call ${stamp}`))
+    }, CALL)
+    await run((call) => {
+      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(call))
       const form = item.querySelector('form')
       const outcome = form.querySelector('select')
       const pick = [...outcome.options].find(option => option.value)
       window.__salesE2E.set(outcome, pick.value)
-      window.__salesE2E.set(form.querySelector('textarea'), 'Synthetic call notes.')
+      window.__salesE2E.set(form.querySelector('textarea'), 'They can start on the first of the month.')
       const schedule = [...form.querySelectorAll('input[type="checkbox"]')][0]
       window.__salesE2E.set(schedule, true)
       return true
-    }, stamp)
+    }, CALL)
     await waitFor('follow-up fields', () => Boolean(window.__salesE2E.field('Next description')))
-    await fill('Next description', `E2E follow-up ${stamp}`)
-    await run((stamp) => {
-      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(`E2E call ${stamp}`))
+    await fill('Next description', FOLLOW_UP)
+    await run((call) => {
+      const item = [...document.querySelectorAll('.record-item')].find(el => el.innerText.includes(call))
       item.querySelector('form button[type="submit"]').click()
       return true
-    }, stamp)
-    await seeText(`E2E follow-up ${stamp}`)
+    }, CALL)
+    await seeText(FOLLOW_UP)
   })
 
-  await step('outcome: Mark Won (confirming the open follow-up), then the serve handoff shows', async () => {
+  await step('outcome: Mark Won (confirming the open follow-up), then the serve handoff shows', ['opportunity'], async () => {
     await goto(opportunityPath)
     await seeText('Mark Won')
     await click('Mark Won')
@@ -562,12 +685,12 @@ async function journey() {
     await shot('opportunity-confirm-won')
     await click('Confirm Won', '[aria-label="Confirm Won"]')
     await waitFor('the handoff section', () => Boolean(document.querySelector('#handoff')))
-    await seeText('E2E onboarding package', '#handoff')
+    await seeText(LINE, '#handoff')
     await noOverflow()
-    await shot('opportunity-won-handoff')
+    // No picture here: the handoff list names Martial Arts (KNOWN_HANDOFF_LINE).
   })
 
-  await step('lead stays converted and links to its records, with no Convert', async () => {
+  await step('lead stays converted and links to its records, with no Convert', [], async () => {
     await goto(leadPath)
     await seeText('Converted')
     const convert = await run(() => Boolean(window.__salesE2E.button('Convert Lead')))
@@ -576,7 +699,7 @@ async function journey() {
     }
   })
 
-  await step('sign out: Log out returns to /login and staff pages redirect again', async () => {
+  await step('sign out: Log out returns to /login and staff pages redirect again', [], async () => {
     await goto('/dashboard')
     if (mobile) {
       await click('Menu')
@@ -592,18 +715,19 @@ let failed = false
 try {
   await connect()
   await journey()
-} catch {
+} catch (error) {
   failed = true
+  if (results.every(result => result.ok)) {
+    console.log(`FAIL ${error.message}`)
+  }
 } finally {
   try {
     socket?.close()
   } catch {
     // already closed
   }
-  browser.kill()
-  await sleep(500)
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  await closeBrowser()
 }
 
-console.log(JSON.stringify({ base, viewport: mobile ? 'mobile 390x844' : 'desktop 1440x900', passed: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok).length, shots }, null, 2))
+console.log(`${results.filter(r => r.ok).length} steps passed, ${results.filter(r => !r.ok).length} failed, ${shots.length} pictures`)
 process.exit(failed ? 1 : 0)
