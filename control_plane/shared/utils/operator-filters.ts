@@ -168,6 +168,7 @@ export type AttentionKind
     | 'offhost'
     | 'release'
     | 'disk'
+    | 'certificate'
 
 export function environmentAttention(env: FleetEnvironment, instanceEnvs: readonly FleetEnvironment[] = []): OperatorAlert[] {
   if (isArchivedLifecycle(env.lifecycleStatus)) {

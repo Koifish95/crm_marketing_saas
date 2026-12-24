@@ -111,7 +111,7 @@ export function buildOperatorReports(input: {
     },
     gaps: [
       'Historical uptime percentages are not collected.',
-      'Live TLS certificate expiry is not probed from the Control Plane.',
+      'Certificate expiry is read from the installed files; the live TLS endpoint is not probed.',
       'Container CPU/memory telemetry is not collected.',
     ],
   }

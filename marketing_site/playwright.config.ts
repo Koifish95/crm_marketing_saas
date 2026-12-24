@@ -22,6 +22,7 @@ export default defineConfig({
     env: {
       NUXT_LEAD_INTAKE_URL: '',
       NUXT_LEAD_INTAKE_KEY: '',
+      NUXT_PUBLIC_SITE_URL: process.env.NUXT_PUBLIC_SITE_URL || 'https://nuxxion.example',
     },
     timeout: 120_000,
   },

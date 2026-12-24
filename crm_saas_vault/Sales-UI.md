@@ -59,7 +59,7 @@ Sales `extends: ['@crm/core']` (`sales_template/nuxt.config.ts`). The work order
 | `staff-shell.css` | every staff page | Loaded by the core layer's `css` |
 | Plugin `00.core-shell` | all | Imports core shell registration |
 | Components `AppPageHeader`, `AppEnvBanner`, `AppEnvSwitcher`, `AppBrandMark`, `AppRecordWorkspace` | headers on most pages; `AppEnvBanner` in all three Sales layouts (`default`, `auth`, inherited `internal`); `AppEnvSwitcher` in `auth` and inherited `internal` only (not `default`) | Sales can wrap or shadow them with Sales-local components |
-| Nav registry (`shared/utils/nav`) | `sales_template/lib/register-sales-shell.ts` | Sales registers Prospects (11), Companies (12), Opportunities (16), Activities (20), Contacts (24), Leads (32), Campaigns (55), Offers (58), Proposals (59). Visible to ADMIN, or STAFF with `VIEW_SALES`. Prospects is also hidden unless the prospect desk is enabled |
+| Nav registry (`shared/utils/nav`) | `sales_template/lib/register-sales-shell.ts` | Sales registers Leads (10.5), Prospects (11), Companies (12), Opportunities (16), Activities (20), Contacts (24), Campaigns (55), Offers (58), Proposals (59). Visible to ADMIN, or STAFF with `VIEW_SALES`. Prospects is also hidden unless the prospect desk is enabled. Leads sits directly after Dashboard. |
 | Settings registry (`shared/utils/settings-registry`) | `settings/index` | Sales registers Access (10), Public intake (20), Lead screening (25), Proposal letterhead (30), Prospect desk (40) |
 | Permission catalog | `settings/access` | Lists Sales Access Rights registered on core |
 
@@ -104,7 +104,7 @@ Layout: `internal` is the Sales staff shell (UI-1 shadows core's); `auth` and `d
 
 | Route | File | Layout | Guard | Roles | As built | Narrow layout | Merged in |
 |---|---|---|---|---|---|---|---|
-| `/dashboard` | `dashboard.vue` | internal | auth | ADMIN, STAFF, VIEWER (API requires `VIEW_SALES`) | **Work today** first: Overdue and Due today counts (zero shown), rows link to the related record and keep queue URLs; Active opportunities. **Reporting** below: range preset / custom dates (query string, still usable when the request fails), pipeline, revenue, source performance, campaign performance, tracking link clicks | Work panels stack; report tables become row groups | #23 |
+| `/dashboard` | `dashboard.vue` | internal | auth | ADMIN, STAFF, VIEWER (API requires `VIEW_SALES`) | **New leads waiting** first for ADMIN and STAFF: up to 5 Real leads in stage New, oldest first, with Call and Text when a phone is on file; a short line when none wait. VIEWER does not see that block and the API omits it. **Work today** keeps Overdue and Due today counts (zero shown), rows link to the related record and keep queue URLs; Active opportunities. **Reporting** below: range preset / custom dates (query string, still usable when the request fails), pipeline, revenue, source performance, campaign performance, tracking link clicks. Monthly figures say "per month" and hide when neither the open pipeline nor the period has a monthly amount. Dates show no seconds. | Work panels stack; report tables become row groups | #23 |
 
 ### UI-4 Prospect desk
 

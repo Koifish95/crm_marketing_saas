@@ -6,3 +6,7 @@ certs/*
 !certs/.gitkeep
 acme/*
 !acme/.gitkeep
+
+# Written by renew-certs.sh on the hosting node.
+renew-status.txt
+renew-status.txt.tmp

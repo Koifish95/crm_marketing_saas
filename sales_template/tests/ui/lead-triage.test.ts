@@ -231,7 +231,6 @@ describe('lead triage helpers', () => {
   it('builds a dialable tel: link', () => {
     expect(telHref('(801) 555-0100 ext')).toBe('tel:8015550100')
     expect(telHref('+1 801 555 0100')).toBe('tel:+18015550100')
-    expect(smsHref('(801) 555-0100')).toBe('sms:8015550100')
   })
 
   it('shortens only long messages, at a word', () => {
@@ -249,6 +248,10 @@ describe('lead triage helpers', () => {
     expect(lastLeadContact([older, newer, row('call', 'open', null), row('task', 'completed', '2026-12-23T12:00:00Z')])).toBe(newer)
     expect(lastLeadContact([])).toBeNull()
     expect(lastLeadContact(null)).toBeNull()
+  })
+
+  it('builds a text sms: link', () => {
+    expect(smsHref('(801) 555-0100 ext')).toBe('sms:8015550100')
   })
 })
 

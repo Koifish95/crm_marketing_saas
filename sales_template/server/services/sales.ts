@@ -378,6 +378,66 @@ export async function listLeads(db: Database, filters: {
   })
 }
 
+export const WAITING_NEW_LEADS_LIMIT = 5
+
+function createdAtMs(value: Date | number | null | undefined) {
+  if (value == null) {
+    return 0
+  }
+  return value instanceof Date ? value.getTime() : value
+}
+
+/** What a waiting lead asked about: job service, else the website message. */
+export function leadAskedAbout(lead: { jobService?: string | null }, notes: Array<{ body: string }>) {
+  const service = lead.jobService?.trim()
+  if (service) {
+    return service
+  }
+  for (const note of notes) {
+    const body = note.body.trim()
+    if (body.startsWith('Website inquiry: ')) {
+      const asked = body.slice('Website inquiry: '.length).split('\n')[0]?.trim()
+      if (asked) {
+        return asked.slice(0, 140)
+      }
+    }
+    if (body.startsWith('Submitted via ') || body.startsWith('Screened as ') || body.startsWith('Email notification:')) {
+      continue
+    }
+    if (body) {
+      return body.split('\n')[0]!.trim().slice(0, 140)
+    }
+  }
+  return 'Asked to be contacted'
+}
+
+/**
+ * Stage New, screened Real, oldest first. Suspicious and spam stay out, so this
+ * matches `/leads?stage=new&screening=real`.
+ */
+export async function listWaitingNewLeads(db: Database, limit = WAITING_NEW_LEADS_LIMIT) {
+  const rows = (await db.select().from(salesLeads))
+    .filter(row => row.stage === 'new' && row.screening === 'real')
+    .sort((left, right) => createdAtMs(left.createdAt) - createdAtMs(right.createdAt) || left.id - right.id)
+  const shown = rows.slice(0, limit)
+  const notes = shown.length ? await db.select().from(salesNotes) : []
+  return {
+    total: rows.length,
+    items: shown.map((row) => {
+      const leadNotes = notes
+        .filter(note => note.recordKind === 'lead' && note.recordId === row.id)
+        .sort((left, right) => createdAtMs(left.createdAt) - createdAtMs(right.createdAt) || left.id - right.id)
+      return {
+        id: row.id,
+        displayName: row.displayName,
+        askedAbout: leadAskedAbout(row, leadNotes),
+        createdAt: row.createdAt,
+        phone: row.phone,
+      }
+    }),
+  }
+}
+
 export async function getLead(db: Database, id: number) {
   const [row] = await db.select().from(salesLeads).where(eq(salesLeads.id, id)).limit(1)
   if (!row) {
