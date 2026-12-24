@@ -3,6 +3,7 @@ import type { Database } from '../database'
 import { environments } from '../database/schema'
 import type { FleetEnvironment } from '../../shared/utils/fleet'
 import { stopRegisteredEnvironment } from './docker-relaunch'
+import { inspectRegisteredContainer } from './docker-runtime'
 import { trackEnvironmentOperation } from './environment-operations'
 
 /**
@@ -27,15 +28,25 @@ export function stopByOperator(db: Database, row: { id: string } & Parameters<ty
 
 /**
  * Runs work that starts the app again, then clears the stop that it ended.
- * A Stop pressed while the work was running is newer and stays stored.
+ * A Stop pressed while the work was running takes its turn after it, so its mark and the app agree.
  */
-export async function startByOperator<T>(db: Database, id: string, work: () => T | Promise<T>): Promise<T> {
-  const before = await storedStop(db, id)
-  const result = await trackEnvironmentOperation(id, work)
-  if (before) {
-    await clearOperatorStop(db, id, before)
-  }
-  return result
+export function startByOperator<T>(db: Database, id: string, work: () => T | Promise<T>): Promise<T> {
+  return trackEnvironmentOperation(id, async () => {
+    const before = await storedStop(db, id)
+    try {
+      const result = await work()
+      if (before) {
+        await clearOperatorStop(db, id, before)
+      }
+      return result
+    } catch (error) {
+      // It can fail after the app was started, for example on the health check.
+      if (before && await isRunning(db, id)) {
+        await clearOperatorStop(db, id, before)
+      }
+      throw error
+    }
+  })
 }
 
 /** Clears only the stop that was `seen`, not a newer one. */
@@ -46,6 +57,11 @@ export async function clearOperatorStop(db: Database, id: string, seen: string) 
 async function storedStop(db: Database, id: string) {
   const [row] = await db.select({ at: environments.operatorStoppedAt }).from(environments).where(eq(environments.id, id)).limit(1)
   return row?.at ?? null
+}
+
+async function isRunning(db: Database, id: string) {
+  const [row] = await db.select({ name: environments.containerName }).from(environments).where(eq(environments.id, id)).limit(1)
+  return Boolean(row) && inspectRegisteredContainer(row!.name, [row!.name]) === 'running'
 }
 
 async function replaceStop(db: Database, id: string, seen: string, next: string | null) {

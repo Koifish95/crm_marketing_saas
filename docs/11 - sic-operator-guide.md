@@ -183,7 +183,7 @@ To turn it off, remove the line and restart. Without a recipient or a sender not
 | Action | What it runs | Use when |
 |---|---|---|
 | **Start** | `docker compose … start app` | Environment is **stopped**, customer/product are active (not missing, not decommissioned/archived/provisioning/failed) |
-| **Stop** | `docker compose … stop app` | Halt process; **never** sets decommissioned |
+| **Stop** | `docker compose … stop app` | Halt process; **never** sets decommissioned. Pressed during a restore, upgrade, rollback or relaunch, it waits for that to finish and then stops the app |
 | **Relaunch** | `up -d --force-recreate --no-deps app` | Recreate process, **same volumes** |
 | **Retry** | Continue provision | Failed or still provisioning |
 | **Decommission** | `compose rm -f --stop app` | Remove process; **volumes stay**; gated checkbox |

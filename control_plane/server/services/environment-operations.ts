@@ -5,15 +5,27 @@
  */
 const running = new Map<string, number>()
 const settlingUntil = new Map<string, number>()
+const lastInLine = new Map<string, Promise<unknown>>()
 
 /** The app needs a moment to start after its container was recreated. */
 export const OPERATION_SETTLE_MS = 2 * 60 * 1000
 
+/**
+ * One operation at a time per environment: a Stop pressed during a restore waits, then stops the restored app.
+ * So `work` must never track another operation on the same environment.
+ */
 export async function trackEnvironmentOperation<T>(id: string, work: () => T | Promise<T>): Promise<T> {
   running.set(id, (running.get(id) || 0) + 1)
+  const turn = (lastInLine.get(id) ?? Promise.resolve()).then(work)
+  // The next one starts after this one, whether it worked or not.
+  const over = turn.catch(() => undefined)
+  lastInLine.set(id, over)
   try {
-    return await work()
+    return await turn
   } finally {
+    if (lastInLine.get(id) === over) {
+      lastInLine.delete(id)
+    }
     const left = (running.get(id) || 1) - 1
     if (left > 0) {
       running.set(id, left)

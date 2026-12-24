@@ -10,16 +10,21 @@ import { environmentBackups, environments, operatorAlertProblems, operatorEvents
 import { seedRegistry } from '../../server/database/seed'
 import { deactivateProductInstance } from '../../server/services/account-lifecycle'
 import { backupRegisteredEnvironment } from '../../server/services/fleet-backup'
+import { environmentsInOperation } from '../../server/services/environment-operations'
 import { alertState, runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
 import { adoptEarlierStops, clearOperatorStop, startByOperator, stopByOperator } from '../../server/services/operator-stop'
 import { listRegisteredEnvironments } from '../../server/services/registry'
 import type { FleetEnvironment } from '../../shared/utils/fleet'
 
-const { stop, snapshot, writeZip } = vi.hoisted(() => ({ stop: vi.fn(), snapshot: vi.fn(), writeZip: vi.fn() }))
+const { stop, inspect, snapshot, writeZip } = vi.hoisted(() => ({ stop: vi.fn(), inspect: vi.fn(), snapshot: vi.fn(), writeZip: vi.fn() }))
 
 vi.mock('../../server/services/docker-relaunch', async importOriginal => ({
   ...await importOriginal<typeof import('../../server/services/docker-relaunch')>(),
   stopRegisteredEnvironment: stop,
+}))
+vi.mock('../../server/services/docker-runtime', async importOriginal => ({
+  ...await importOriginal<typeof import('../../server/services/docker-runtime')>(),
+  inspectRegisteredContainer: inspect,
 }))
 vi.mock('../../server/services/fleet-backup-snapshot', () => ({
   snapshotRegisteredEnvironment: snapshot,
@@ -45,6 +50,7 @@ beforeEach(async () => {
   connection = createDb(url)
   row = (await listRegisteredEnvironments(connection.db))[0]!
   stop.mockReset()
+  inspect.mockReset().mockReturnValue('stopped')
   snapshot.mockReset()
   writeZip.mockReset()
 })
@@ -71,14 +77,46 @@ describe('operator stop', () => {
     expect((await read()).operatorStoppedAt).toBeTruthy()
   })
 
-  it('stays stored when Stop is pressed while the app is being started again', async () => {
+  it('takes its turn when Stop is pressed during a restore, so the mark and the app always agree', async () => {
     for (const before of ['2026-12-20T03:00:00.000Z', null]) {
-      await connection.db.update(environments).set({ operatorStoppedAt: before }).where(eq(environments.id, row.id))
-      await startByOperator(connection.db, row.id, () => stopByOperator(connection.db, row))
-      const { operatorStoppedAt } = await read()
-      expect(operatorStoppedAt).toBeTruthy()
-      expect(operatorStoppedAt).not.toBe(before)
+      for (const fails of [false, true]) {
+        await connection.db.update(environments).set({ operatorStoppedAt: before }).where(eq(environments.id, row.id))
+        let app = 'stopped'
+        stop.mockImplementation(() => {
+          app = 'stopped'
+        })
+        let finish: (() => void) | undefined
+        const restore = startByOperator(connection.db, row.id, async () => {
+          await new Promise<void>((resolve) => {
+            finish = resolve
+          })
+          // The last step of a restore starts the app.
+          app = 'running'
+          if (fails) {
+            throw new Error('not healthy')
+          }
+        }).catch(() => undefined)
+        const stopped = stopByOperator(connection.db, row)
+        await vi.waitFor(() => expect(finish).toBeDefined())
+        expect((await read()).operatorStoppedAt).toBe(before)
+        expect(environmentsInOperation().has(row.id)).toBe(true)
+        finish!()
+        await Promise.all([restore, stopped])
+        expect(app).toBe('stopped')
+        const { operatorStoppedAt } = await read()
+        expect(operatorStoppedAt).toBeTruthy()
+        expect(operatorStoppedAt).not.toBe(before)
+      }
     }
+  })
+
+  it('is cleared when the work failed after it had started the app', async () => {
+    await connection.db.update(environments).set({ operatorStoppedAt: '2026-12-20T03:00:00.000Z' }).where(eq(environments.id, row.id))
+    inspect.mockReturnValue('running')
+    await expect(startByOperator(connection.db, row.id, () => {
+      throw new Error('not healthy')
+    })).rejects.toThrow('not healthy')
+    expect((await read()).operatorStoppedAt).toBeNull()
   })
 
   it('is kept when the app could not be started again', async () => {
