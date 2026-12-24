@@ -33,7 +33,13 @@ The e2e suite always starts its own preview server with the intake URL and key b
 
 ## Martial Arts demo form
 
-Phase 1 demo requests are validated and acknowledged. They are not written to Sales. Do not send an academy URL in a field named `website`. Sales public intake uses that name as a honeypot and requires separate first and last names. Phase 2 has to map the single Name field on purpose.
+The demo form posts to `server/api/demo-request.post.ts`, which uses the same keyed lead intake as the call form: the same `NUXT_LEAD_INTAKE_URL` / `NUXT_LEAD_INTAKE_KEY` settings, throttle, idempotency key, spam-phrase handling, and failure behavior. First and last names are separate fields, labeled like the home page form, and join into the intake's `name`. The lead is marked as a Martial Arts demo request and keeps the academy name. No field is named `website`.
+
+With the URL or key blank, forwarding is off: the form still validates and acknowledges, matching the call form. A failed forward returns 502; `/demo` shows an error and keeps what was typed.
+
+## Legal pages
+
+`legalTextApproved` in `shared/site.ts` is off by default. While it is off, no page links to `/terms` or `/privacy`, the sitemap leaves them out, and both pages carry `noindex`. Turn the switch on only after the owner approves the legal text; every footer then links them and the sitemap lists them. The Terms and Privacy wording is not changed by this switch.
 
 `NUXT_PUBLIC_ANALYTICS_ENABLED` defaults to false. No analytics vendor is loaded.
 

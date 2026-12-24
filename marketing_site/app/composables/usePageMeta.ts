@@ -1,8 +1,9 @@
+import { canonicalHref } from '~~/shared/site'
+
 export function usePageMeta(title: string, description: string) {
   const config = useRuntimeConfig()
   const route = useRoute()
-  const siteUrl = String(config.public.siteUrl).replace(/\/$/, '')
-  const canonical = `${siteUrl}${route.path}`
+  const canonical = canonicalHref(String(config.public.siteUrl), route.path)
   const fullTitle = route.path === '/' ? title : `${title} · Nuxxion`
 
   useSeoMeta({

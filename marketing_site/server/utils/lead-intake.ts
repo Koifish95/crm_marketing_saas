@@ -1,4 +1,5 @@
 import type { CallRequestInput } from '../../shared/call-request'
+import type { DemoRequestInput } from '../../shared/demo-request'
 
 /** Header names of the Sales keyed public lead intake (`sales_template/server/api/public/lead-intake.post.ts`). */
 export const LEAD_INTAKE_KEY_HEADER = 'X-Intake-Key'
@@ -18,6 +19,11 @@ export interface LeadIntakePayload {
   phone?: string
   message: string
   source: 'website'
+}
+
+type AttributionCarrier = {
+  attribution?: { utm_campaign?: string }
+  requestId?: string
 }
 
 /**
@@ -74,8 +80,31 @@ export function markPitchWording(text: string) {
   return marked
 }
 
-export function campaignTag(input: CallRequestInput, config: LeadIntakeConfig) {
+export function campaignTag(input: AttributionCarrier, config: LeadIntakeConfig) {
   return input.attribution?.utm_campaign?.trim() || config.campaign?.trim() || DEFAULT_CAMPAIGN_TAG
+}
+
+function withPitchHold(text: string) {
+  // Wording Sales files as Spam is marked, and the lead is held as Suspicious so staff still review it:
+  // a genuine inquiry is never Spam, and a real pitch sent through this form is not emailed as a Real lead.
+  if (hasStrongPitch(text)) {
+    return `${HELD_FOR_REVIEW_LINE}\n${markPitchWording(text)}`
+  }
+  return text
+}
+
+function intakePayload(name: string, email: string, phone: string | undefined, message: string): LeadIntakePayload {
+  const payload: LeadIntakePayload = {
+    name,
+    email: email.trim(),
+    message,
+    source: 'website',
+  }
+  const trimmedPhone = phone?.trim()
+  if (trimmedPhone) {
+    payload.phone = trimmedPhone
+  }
+  return payload
 }
 
 /**
@@ -94,23 +123,30 @@ export function toLeadIntakePayload(input: CallRequestInput, config: LeadIntakeC
   if (message) {
     lines.push('', message)
   }
-  // Wording Sales files as Spam is marked, and the lead is held as Suspicious so staff still review it:
-  // a genuine inquiry is never Spam, and a real pitch sent through this form is not emailed as a Real lead.
-  let text = lines.join('\n')
-  if (hasStrongPitch(text)) {
-    text = `${HELD_FOR_REVIEW_LINE}\n${markPitchWording(text)}`
-  }
-  const payload: LeadIntakePayload = {
-    name: `${input.firstName.trim()} ${input.lastName.trim()}`,
-    email: input.email.trim(),
-    message: text,
-    source: 'website',
-  }
-  const phone = input.phone?.trim()
-  if (phone) {
-    payload.phone = phone
-  }
-  return payload
+  return intakePayload(
+    `${input.firstName.trim()} ${input.lastName.trim()}`,
+    input.email,
+    input.phone,
+    withPitchHold(lines.join('\n')),
+  )
+}
+
+/**
+ * Maps a Martial Arts demo request onto the same keyed intake. First and last names join into `name`.
+ * The academy and campaign ride in the message. The lead is labeled as a demo request.
+ */
+export function toDemoLeadIntakePayload(input: DemoRequestInput, config: LeadIntakeConfig = {}): LeadIntakePayload {
+  const lines = [
+    'Martial Arts demo request (nuxxion.com)',
+    `Academy: ${input.academy.trim()}`,
+    `Campaign: ${campaignTag(input, config)}`,
+  ]
+  return intakePayload(
+    `${input.firstName.trim()} ${input.lastName.trim()}`,
+    input.email,
+    input.phone,
+    withPitchHold(lines.join('\n')),
+  )
 }
 
 export function leadIntakeEnabled(config: LeadIntakeConfig) {
@@ -126,9 +162,10 @@ export class LeadForwardError extends Error {
   }
 }
 
-/** Posts the request to Sales. Never logs or returns the URL or the key. */
-export async function forwardCallRequest(
-  input: CallRequestInput,
+/** Posts a mapped lead to Sales. Never logs or returns the URL or the key. */
+export async function forwardLeadPayload(
+  payload: LeadIntakePayload,
+  requestId: string | undefined,
   config: LeadIntakeConfig,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ForwardResult> {
@@ -139,15 +176,15 @@ export async function forwardCallRequest(
     'Content-Type': 'application/json',
     [LEAD_INTAKE_KEY_HEADER]: config.key!.trim(),
   }
-  if (input.requestId) {
-    headers[LEAD_IDEMPOTENCY_HEADER] = `nuxxion-site-${input.requestId}`
+  if (requestId) {
+    headers[LEAD_IDEMPOTENCY_HEADER] = `nuxxion-site-${requestId}`
   }
   let response: Response
   try {
     response = await fetchImpl(config.url!.trim(), {
       method: 'POST',
       headers,
-      body: JSON.stringify(toLeadIntakePayload(input, config)),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(10_000),
     })
   } catch {
@@ -157,4 +194,22 @@ export async function forwardCallRequest(
     throw new LeadForwardError(response.status)
   }
   return { forwarded: true }
+}
+
+/** Posts the call request to Sales. Never logs or returns the URL or the key. */
+export async function forwardCallRequest(
+  input: CallRequestInput,
+  config: LeadIntakeConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ForwardResult> {
+  return forwardLeadPayload(toLeadIntakePayload(input, config), input.requestId, config, fetchImpl)
+}
+
+/** Posts the demo request through the same intake path as the call request. */
+export async function forwardDemoRequest(
+  input: DemoRequestInput,
+  config: LeadIntakeConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ForwardResult> {
+  return forwardLeadPayload(toDemoLeadIntakePayload(input, config), input.requestId, config, fetchImpl)
 }
