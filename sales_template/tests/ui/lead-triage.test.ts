@@ -7,6 +7,7 @@ import {
   leadFiltersFromQuery,
   leadFiltersToQuery,
   lastLeadContact,
+  leadContactStatusText,
   leadWaitingText,
   mailtoHref,
   shortMessage,
@@ -252,6 +253,18 @@ describe('lead triage helpers', () => {
     expect(lastLeadContact([older, newer, row('call', 'open', null), row('task', 'completed', '2026-12-23T12:00:00Z')])).toBe(newer)
     expect(lastLeadContact([])).toBeNull()
     expect(lastLeadContact(null)).toBeNull()
+  })
+
+  it('always has a waiting or last-contact line, whatever the stage', () => {
+    const now = Date.parse('2026-12-24T12:00:00Z')
+    const createdAt = '2026-12-21T12:00:00Z'
+    const call = { type: 'call', status: 'completed', outcome: 'no_answer', completedAt: '2026-12-22T12:00:00Z' }
+    expect(leadContactStatusText({ stage: 'new', createdAt }, [], now)).toBe('Waiting 3 d for a first response')
+    for (const stage of ['contacted', 'qualified', 'converted']) {
+      expect(leadContactStatusText({ stage, createdAt }, [], now)).toBe('Came in 3 d ago. No contact recorded.')
+      expect(leadContactStatusText({ stage, createdAt }, [call], now)).toBe('Last contacted Dec 22, 2026 (Call: No Answer)')
+    }
+    expect(leadContactStatusText({ stage: 'contacted', createdAt }, null, now)).toBe('Came in 3 d ago.')
   })
 
   it('builds a text sms: link', () => {

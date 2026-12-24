@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import {
-  activityOutcomeLabel,
-  activityTypeLabel,
   LEAD_CALL_RESULTS,
   type LeadCallOutcome,
   leadCallResultLabel,
@@ -9,7 +7,7 @@ import {
   type LeadStage,
 } from '#shared/utils/pipeline'
 import { LEAD_SCREENING_TIERS, type LeadScreeningTier, leadScreeningLabel, leadScreeningTone, parseScreeningReasons } from '#shared/utils/screening'
-import { lastLeadContact, leadDateText, leadWaitingText, mailtoHref, shortMessage, smsHref, telHref } from '#shared/utils/lead-triage'
+import { leadContactStatusText, leadDateText, mailtoHref, shortMessage, smsHref, telHref } from '#shared/utils/lead-triage'
 
 definePageMeta({
   layout: 'internal',
@@ -297,18 +295,9 @@ const receivedText = computed(() => {
   const date = nowMs.value === null ? '' : leadDateText(lead.value?.createdAt)
   return date ? `Received ${date}` : ''
 })
-const contactText = computed(() => {
-  if (!lead.value || nowMs.value === null) {
-    return ''
-  }
-  const last = lastLeadContact(activities.value)
-  if (last) {
-    const outcome = last.outcome ? `: ${activityOutcomeLabel(last.outcome)}` : ''
-    return `Last contacted ${leadDateText(last.completedAt)} (${activityTypeLabel(last.type)}${outcome})`
-  }
-  const waiting = lead.value.stage === 'new' ? leadWaitingText(lead.value.createdAt, nowMs.value) : ''
-  return waiting ? `Waiting ${waiting} for a first response` : ''
-})
+const contactText = computed(() => lead.value && nowMs.value !== null
+  ? leadContactStatusText(lead.value, activities.value, nowMs.value)
+  : '')
 
 function companyName(accountId: number | null) {
   if (!accountId) {

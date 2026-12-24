@@ -134,6 +134,28 @@ describe('website message on a lead', () => {
     expect(await leadWebsiteMessage(dbHandle.db, repeat)).toBeNull()
   })
 
+  it('keeps a public form message that reads like a system note', async () => {
+    await writePublicIntakeConfig(dbHandle.db, { enabled: true }, adminId)
+    const submit = async (message?: string) => {
+      await submitPublicIntake(dbHandle.db, {
+        values: { firstName: 'Sky', lastName: 'Sample', email: 'sky@example.com', message },
+      })
+      const rows = await dbHandle.client.execute('SELECT max(id) AS id FROM sales_leads')
+      return Number(rows.rows[0]!.id)
+    }
+    const first = await submit('Email notification: please email me before arriving')
+    const messages = [
+      `Possible duplicate of Lead #${first} (I sent this twice)`,
+      'Possible duplicate of Lead #9999 (not sure)',
+      'Possible duplicate public inquiry created Lead #9999 (sorry)',
+    ]
+    for (const message of messages) {
+      expect(await leadWebsiteMessage(dbHandle.db, await submit(message))).toBe(message)
+    }
+    expect(await leadWebsiteMessage(dbHandle.db, await submit())).toBeNull()
+    expect(await leadWebsiteMessage(dbHandle.db, first)).toBe('Email notification: please email me before arriving')
+  })
+
   it('a staff-made lead has none, whatever staff write in History', async () => {
     const lead = await newLead()
     await createNote(dbHandle.db, { recordKind: 'lead', recordId: lead.id, body: 'Website inquiry: typed by staff', authorUserId: adminId })

@@ -1,5 +1,5 @@
 /** Pure helpers for the Leads list and lead detail triage views. */
-import { LEAD_STAGES, type LeadStage } from './pipeline'
+import { activityOutcomeLabel, activityTypeLabel, LEAD_STAGES, type LeadStage } from './pipeline'
 
 export const LEAD_SCREENING_FILTERS = ['visible', 'real', 'suspicious', 'spam', 'all'] as const
 export type LeadScreeningFilter = typeof LEAD_SCREENING_FILTERS[number]
@@ -102,6 +102,26 @@ export function leadWaitingText(since: string | Date | null | undefined, nowMs: 
     return `${hours} h`
   }
   return `${Math.floor(hours / 24)} d`
+}
+
+/** The line under the lead's name: the last contact, or how long ago they came in. */
+export function leadContactStatusText(
+  lead: { stage: string, createdAt: string | Date | null },
+  activities: readonly ContactActivity[] | null | undefined,
+  nowMs: number,
+) {
+  const last = lastLeadContact(activities)
+  if (last) {
+    const outcome = last.outcome ? `: ${activityOutcomeLabel(last.outcome)}` : ''
+    return `Last contacted ${leadDateText(last.completedAt)} (${activityTypeLabel(last.type)}${outcome})`
+  }
+  const waiting = leadWaitingText(lead.createdAt, nowMs)
+  if (lead.stage === 'new') {
+    return waiting ? `Waiting ${waiting} for a first response` : ''
+  }
+  // The stage can be moved by hand, so a later stage does not prove anyone was in touch.
+  // Without the activity list (it failed to load), do not claim there was no contact.
+  return [waiting && `Came in ${waiting} ago.`, activities && 'No contact recorded.'].filter(Boolean).join(' ')
 }
 
 export function leadDateText(value: string | Date | null | undefined) {
