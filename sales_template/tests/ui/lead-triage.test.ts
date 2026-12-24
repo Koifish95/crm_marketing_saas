@@ -198,6 +198,8 @@ describe('lead detail triage', () => {
     expect(detail).toContain('v-if="lead && !converted && !deleted && canManage"')
     expect(detail).toContain('became an opportunity')
     expect(detail).toContain('Open the opportunity')
+    expect(detail).toContain('if (formError.value.includes(\'became an opportunity\'))')
+    expect(detail).toContain('v-if="lead?.convertedOpportunityId && formError.includes(\'became an opportunity\')"')
   })
 
   it('a deleted lead says Deleted, offers Restore, and locks history notes', () => {

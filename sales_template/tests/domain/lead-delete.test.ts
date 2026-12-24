@@ -23,6 +23,7 @@ import {
   listWaitingNewLeads,
   recordLeadCall,
   restoreLead,
+  updateActivity,
   updateLead,
 } from '../../server/services/sales'
 import { isKnownSpamSender, setLeadScreening, writeLeadScreeningSettings } from '../../server/services/lead-screening'
@@ -98,6 +99,8 @@ describe('lead delete migration', () => {
       })
       const indexes = await client.execute(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'sales_leads_deleted_at_idx'`)
       expect(indexes.rows).toHaveLength(1)
+      const foreignKeys = await client.execute('PRAGMA foreign_key_list(sales_leads)')
+      expect(foreignKeys.rows.some(row => row.from === 'deleted_by_user_id' && row.table === 'users')).toBe(true)
     } finally {
       client.close()
       try {
@@ -263,6 +266,59 @@ describe('delete and restore a lead', () => {
     await restoreLead(dbHandle.db, lead.id, adminId)
     expect((await listActivities(dbHandle.db, { queue: 'overdue' })).some(row => row.id === leadOnly.id)).toBe(true)
     expect(shared.id).toBeGreaterThan(0)
+  })
+
+  it('does not save a completion when scheduling the next activity would attach it to a deleted lead', async () => {
+    const lead = await newLead('Shared Follow Up', 'shared-follow@example.com')
+    const company = await createCompany(dbHandle.db, { name: 'Follow Up Co' })
+    const opportunity = await createOpportunity(dbHandle.db, {
+      accountId: company.id,
+      name: 'Follow up work',
+      ownerUserId: adminId,
+    })
+    const shared = await createActivity(dbHandle.db, {
+      leadId: lead.id,
+      opportunityId: opportunity.id,
+      ownerUserId: adminId,
+      type: 'call',
+      description: 'Shared call',
+      dueAt: Date.now() - 86_400_000,
+    })
+    const leadOnly = await createActivity(dbHandle.db, {
+      leadId: lead.id,
+      ownerUserId: adminId,
+      type: 'call',
+      description: 'Lead only call',
+      dueAt: Date.now() - 86_400_000,
+    })
+    await deleteLead(dbHandle.db, lead.id, adminId)
+
+    await expect(updateActivity(dbHandle.db, shared.id, {
+      completed: true,
+      outcome: 'no_answer',
+      nextActivity: {
+        type: 'call',
+        description: 'Try again',
+        dueAt: Date.now() + 86_400_000,
+      },
+    })).rejects.toThrow(/deleted/)
+    const [sharedAfter] = await dbHandle.db.select().from(salesActivities).where(eq(salesActivities.id, shared.id))
+    expect(sharedAfter!.status).toBe('open')
+    expect(sharedAfter!.completedAt).toBeNull()
+    expect((await dbHandle.db.select().from(salesActivities).where(eq(salesActivities.leadId, lead.id))).length).toBe(2)
+
+    await expect(updateActivity(dbHandle.db, leadOnly.id, {
+      completed: true,
+      outcome: 'no_answer',
+    })).rejects.toThrow(/deleted/)
+    const [leadOnlyAfter] = await dbHandle.db.select().from(salesActivities).where(eq(salesActivities.id, leadOnly.id))
+    expect(leadOnlyAfter!.status).toBe('open')
+
+    const completed = await updateActivity(dbHandle.db, shared.id, {
+      completed: true,
+      outcome: 'no_answer',
+    })
+    expect(completed.status).toBe('completed')
   })
 
   it('keeps counting deleted leads in period, source, campaign and conversion figures', async () => {

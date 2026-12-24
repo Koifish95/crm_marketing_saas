@@ -220,6 +220,9 @@ async function deleteThisLead() {
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
     formError.value = err.data?.message || 'Could not delete this lead.'
+    if (formError.value.includes('became an opportunity')) {
+      await refresh()
+    }
   } finally {
     deleting.value = false
   }
@@ -579,7 +582,7 @@ function companyName(accountId: number | null) {
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load this lead.' }}
       <NuxtLink
-        v-if="converted && lead?.convertedOpportunityId && formError.includes('became an opportunity')"
+        v-if="lead?.convertedOpportunityId && formError.includes('became an opportunity')"
         :to="`/opportunities/${lead.convertedOpportunityId}`"
         class="ml-1 font-medium underline"
       >

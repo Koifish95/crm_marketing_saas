@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull, ne } from 'drizzle-orm'
 import { DomainError } from '@crm/core/server/services/errors'
 import type { Database } from '../database'
 import {
@@ -42,6 +42,24 @@ import { addOpportunityLine, listOpportunityLines } from './commercial'
 
 function now() {
   return new Date(utcNowMs())
+}
+
+/** Writers already inside a Sales transaction, so a nested call reuses that writer. */
+const writersInTransaction = new WeakSet<object>()
+
+async function withSalesTransaction<T>(db: Database, fn: (writer: Database) => Promise<T>): Promise<T> {
+  if (writersInTransaction.has(db)) {
+    return fn(db)
+  }
+  return db.transaction(async (tx) => {
+    const writer = tx as unknown as Database
+    writersInTransaction.add(writer)
+    try {
+      return await fn(writer)
+    } finally {
+      writersInTransaction.delete(writer)
+    }
+  })
 }
 
 function blankToNull(value: string | null | undefined) {
@@ -646,63 +664,76 @@ export async function updateLead(db: Database, id: number, input: {
 }
 
 export async function convertLead(db: Database, id: number, actorUserId: number) {
-  const lead = await getLead(db, id)
-  if (leadIsDeleted(lead)) {
-    throw new DomainError(DELETED_LEAD_MESSAGE)
-  }
-  if (lead.stage === 'converted') {
-    throw new DomainError('This Lead is already converted.')
-  }
-  await requireOwner(db, actorUserId)
-  const ownerUserId = lead.ownerUserId ?? actorUserId
+  return withSalesTransaction(db, async (writer) => {
+    const lead = await getLead(writer, id)
+    if (leadIsDeleted(lead)) {
+      throw new DomainError(DELETED_LEAD_MESSAGE)
+    }
+    if (lead.stage === 'converted') {
+      throw new DomainError('This Lead is already converted.')
+    }
+    await requireOwner(writer, actorUserId)
+    const ownerUserId = lead.ownerUserId ?? actorUserId
 
-  let account = lead.accountId ? await requireAccount(db, lead.accountId) : null
-  if (!account) {
-    account = await createCompany(db, { name: lead.intakeCompanyName?.trim() || lead.displayName })
-  }
+    let account = lead.accountId ? await requireAccount(writer, lead.accountId) : null
+    if (!account) {
+      account = await createCompany(writer, { name: lead.intakeCompanyName?.trim() || lead.displayName })
+    }
 
-  let contact = null
-  if (lead.email) {
-    const matches = await listContacts(db, { accountId: account.id })
-    contact = matches.find(row => row.email && row.email.toLowerCase() === lead.email!.toLowerCase()) ?? null
-  }
-  if (!contact) {
-    const names = splitDisplayName(lead.displayName)
-    contact = await createContact(db, {
+    let contact = null
+    if (lead.email) {
+      const matches = await listContacts(writer, { accountId: account.id })
+      contact = matches.find(row => row.email && row.email.toLowerCase() === lead.email!.toLowerCase()) ?? null
+    }
+    if (!contact) {
+      const names = splitDisplayName(lead.displayName)
+      contact = await createContact(writer, {
+        accountId: account.id,
+        firstName: names.firstName,
+        lastName: names.lastName,
+        email: lead.email ?? undefined,
+        phone: lead.phone ?? undefined,
+      })
+    }
+
+    const opportunity = await createOpportunity(writer, {
       accountId: account.id,
-      firstName: names.firstName,
-      lastName: names.lastName,
-      email: lead.email ?? undefined,
-      phone: lead.phone ?? undefined,
+      primaryContactId: contact.id,
+      name: lead.displayName,
+      ownerUserId,
+      sourceLeadId: lead.id,
+      ...attributionFieldsFromLead(lead),
     })
-  }
 
-  const opportunity = await createOpportunity(db, {
-    accountId: account.id,
-    primaryContactId: contact.id,
-    name: lead.displayName,
-    ownerUserId,
-    sourceLeadId: lead.id,
-    ...attributionFieldsFromLead(lead),
+    const convertedAt = now()
+    const [marked] = await writer.update(salesLeads).set({
+      stage: 'converted',
+      convertedAt,
+      convertedAccountId: account.id,
+      convertedContactId: contact.id,
+      convertedOpportunityId: opportunity.id,
+      accountId: account.id,
+      updatedAt: convertedAt,
+    }).where(and(
+      eq(salesLeads.id, id),
+      isNull(salesLeads.deletedAt),
+      ne(salesLeads.stage, 'converted'),
+    )).returning({ id: salesLeads.id })
+    if (!marked) {
+      const current = await getLead(writer, id)
+      if (leadIsDeleted(current)) {
+        throw new DomainError(DELETED_LEAD_MESSAGE)
+      }
+      throw new DomainError('This Lead is already converted.')
+    }
+
+    return {
+      lead: await getLead(writer, id),
+      company: account,
+      contact,
+      opportunity,
+    }
   })
-
-  const convertedAt = now()
-  await db.update(salesLeads).set({
-    stage: 'converted',
-    convertedAt,
-    convertedAccountId: account.id,
-    convertedContactId: contact.id,
-    convertedOpportunityId: opportunity.id,
-    accountId: account.id,
-    updatedAt: convertedAt,
-  }).where(eq(salesLeads.id, id))
-
-  return {
-    lead: await getLead(db, id),
-    company: account,
-    contact,
-    opportunity,
-  }
 }
 
 async function actorDisplayName(db: Database, userId: number) {
@@ -723,41 +754,63 @@ async function writeLeadHistory(db: Database, leadId: number, body: string, auth
 /**
  * Marks a lead deleted. The row, its notes and its activities stay.
  * A second delete changes nothing. A converted lead cannot be deleted.
+ * The marker and the history line are saved together.
  */
 export async function deleteLead(db: Database, id: number, actorUserId: number) {
-  const lead = await getLead(db, id)
-  if (lead.stage === 'converted') {
-    throw new DomainError('This lead became an opportunity and cannot be deleted.')
-  }
-  if (leadIsDeleted(lead)) {
-    return getLeadDetail(db, id)
-  }
-  const actorName = await actorDisplayName(db, actorUserId)
-  const at = now()
-  await db.update(salesLeads).set({
-    deletedAt: at,
-    deletedByUserId: actorUserId,
-    updatedAt: at,
-  }).where(eq(salesLeads.id, id))
-  await writeLeadHistory(db, id, `Deleted by ${actorName}.`, actorUserId, at)
-  return getLeadDetail(db, id)
+  return withSalesTransaction(db, async (writer) => {
+    const lead = await getLead(writer, id)
+    if (lead.stage === 'converted') {
+      throw new DomainError('This lead became an opportunity and cannot be deleted.')
+    }
+    if (leadIsDeleted(lead)) {
+      return getLeadDetail(writer, id)
+    }
+    const actorName = await actorDisplayName(writer, actorUserId)
+    const at = now()
+    const [marked] = await writer.update(salesLeads).set({
+      deletedAt: at,
+      deletedByUserId: actorUserId,
+      updatedAt: at,
+    }).where(and(
+      eq(salesLeads.id, id),
+      isNull(salesLeads.deletedAt),
+      ne(salesLeads.stage, 'converted'),
+    )).returning({ id: salesLeads.id })
+    if (!marked) {
+      const current = await getLead(writer, id)
+      if (current.stage === 'converted') {
+        throw new DomainError('This lead became an opportunity and cannot be deleted.')
+      }
+      return getLeadDetail(writer, id)
+    }
+    await writeLeadHistory(writer, id, `Deleted by ${actorName}.`, actorUserId, at)
+    return getLeadDetail(writer, id)
+  })
 }
 
 /** Clears the deleted marker. A second restore changes nothing. Stage and screening stay as they were. */
 export async function restoreLead(db: Database, id: number, actorUserId: number) {
-  const lead = await getLead(db, id)
-  if (!leadIsDeleted(lead)) {
-    return getLeadDetail(db, id)
-  }
-  const actorName = await actorDisplayName(db, actorUserId)
-  const at = now()
-  await db.update(salesLeads).set({
-    deletedAt: null,
-    deletedByUserId: null,
-    updatedAt: at,
-  }).where(eq(salesLeads.id, id))
-  await writeLeadHistory(db, id, `Restored by ${actorName}.`, actorUserId, at)
-  return getLeadDetail(db, id)
+  return withSalesTransaction(db, async (writer) => {
+    const lead = await getLead(writer, id)
+    if (!leadIsDeleted(lead)) {
+      return getLeadDetail(writer, id)
+    }
+    const actorName = await actorDisplayName(writer, actorUserId)
+    const at = now()
+    const [cleared] = await writer.update(salesLeads).set({
+      deletedAt: null,
+      deletedByUserId: null,
+      updatedAt: at,
+    }).where(and(
+      eq(salesLeads.id, id),
+      isNotNull(salesLeads.deletedAt),
+    )).returning({ id: salesLeads.id })
+    if (!cleared) {
+      return getLeadDetail(writer, id)
+    }
+    await writeLeadHistory(writer, id, `Restored by ${actorName}.`, actorUserId, at)
+    return getLeadDetail(writer, id)
+  })
 }
 
 export function activityHiddenByDeletedLead(
@@ -1281,94 +1334,107 @@ export async function updateActivity(db: Database, id: number, input: {
     notes?: string
   }
 }) {
-  const current = await getActivity(db, id)
-  if (input.ownerUserId != null) {
-    await requireOwner(db, input.ownerUserId)
-  }
-  if (input.leadId) {
-    await assertLeadNotDeleted(db, input.leadId)
-  }
-  if (input.opportunityId) {
-    await getOpportunity(db, input.opportunityId)
-  }
-  if (input.type && !isActivityType(input.type)) {
-    throw new DomainError('Unknown activity type.')
-  }
-  if (input.status && !isActivityStatus(input.status)) {
-    throw new DomainError('Unknown activity status.')
-  }
-  if (input.outcome && !isActivityOutcome(input.outcome)) {
-    throw new DomainError('Unknown activity outcome.')
-  }
-  const completing = input.completed === true || input.status === 'completed'
-  const type = input.type ?? current.type
-  if (completing && activityOutcomeRequired(type) && !input.outcome && !current.outcome) {
-    throw new DomainError('Choose an outcome before completing this activity.')
-  }
-  if (input.nextActivity && !completing) {
-    throw new DomainError('Schedule the next activity while completing the current one.')
-  }
-  const patch: Partial<typeof salesActivities.$inferInsert> = { updatedAt: now() }
-  if (input.description !== undefined) {
-    patch.description = input.description.trim()
-  }
-  if (input.notes !== undefined) {
-    patch.notes = blankToNull(input.notes)
-  }
-  if (input.dueAt !== undefined) {
-    patch.dueAt = input.dueAt == null ? null : new Date(input.dueAt)
-  }
-  if (input.type !== undefined) {
-    patch.type = input.type
-  }
-  if (input.outcome !== undefined) {
-    patch.outcome = input.outcome
-  }
-  if (input.ownerUserId !== undefined) {
-    patch.ownerUserId = input.ownerUserId
-  }
-  if (input.leadId !== undefined) {
-    patch.leadId = input.leadId
-  }
-  if (input.opportunityId !== undefined) {
-    patch.opportunityId = input.opportunityId
-  }
-  if (completing) {
-    patch.status = 'completed'
-    patch.completedAt = current.completedAt ?? now()
-    if (input.outcome) {
-      patch.outcome = input.outcome
+  return withSalesTransaction(db, async (writer) => {
+    const current = await getActivity(writer, id)
+    if (input.ownerUserId != null) {
+      await requireOwner(writer, input.ownerUserId)
     }
-  } else if (input.completed === false) {
-    patch.status = 'open'
-    patch.completedAt = null
-  } else if (input.status === 'cancelled') {
-    patch.status = 'cancelled'
-  } else if (input.status === 'open') {
-    patch.status = 'open'
-    patch.completedAt = null
-  }
-  await db.update(salesActivities).set(patch).where(eq(salesActivities.id, id))
-  const activity = await getActivity(db, id)
-  let nextActivity = null
-  if (completing && input.nextActivity) {
-    const ownerUserId = current.ownerUserId ?? input.ownerUserId
-    if (!ownerUserId) {
+    if (input.leadId) {
+      await assertLeadNotDeleted(writer, input.leadId)
+    }
+    if (input.opportunityId) {
+      await getOpportunity(writer, input.opportunityId)
+    }
+    if (input.type && !isActivityType(input.type)) {
+      throw new DomainError('Unknown activity type.')
+    }
+    if (input.status && !isActivityStatus(input.status)) {
+      throw new DomainError('Unknown activity status.')
+    }
+    if (input.outcome && !isActivityOutcome(input.outcome)) {
+      throw new DomainError('Unknown activity outcome.')
+    }
+    const completing = input.completed === true || input.status === 'completed'
+    const type = input.type ?? current.type
+    if (completing && activityOutcomeRequired(type) && !input.outcome && !current.outcome) {
+      throw new DomainError('Choose an outcome before completing this activity.')
+    }
+    if (input.nextActivity && !completing) {
+      throw new DomainError('Schedule the next activity while completing the current one.')
+    }
+    if (current.leadId) {
+      const lead = await getLead(writer, current.leadId)
+      if (leadIsDeleted(lead)) {
+        if (!current.opportunityId) {
+          throw new DomainError(DELETED_LEAD_MESSAGE)
+        }
+        if (input.nextActivity) {
+          throw new DomainError(DELETED_LEAD_MESSAGE)
+        }
+      }
+    }
+    const nextOwnerUserId = current.ownerUserId ?? input.ownerUserId
+    if (completing && input.nextActivity && !nextOwnerUserId) {
       throw new DomainError('Owner is required to schedule the next activity.')
     }
-    nextActivity = await createActivity(db, {
-      accountId: current.accountId ?? undefined,
-      contactId: current.contactId ?? undefined,
-      opportunityId: current.opportunityId ?? undefined,
-      leadId: current.leadId ?? undefined,
-      ownerUserId,
-      type: input.nextActivity.type ?? (isActivityType(type) ? type : 'task'),
-      description: input.nextActivity.description,
-      notes: input.nextActivity.notes,
-      dueAt: input.nextActivity.dueAt,
-    })
-  }
-  return { ...activity, nextActivity }
+    const patch: Partial<typeof salesActivities.$inferInsert> = { updatedAt: now() }
+    if (input.description !== undefined) {
+      patch.description = input.description.trim()
+    }
+    if (input.notes !== undefined) {
+      patch.notes = blankToNull(input.notes)
+    }
+    if (input.dueAt !== undefined) {
+      patch.dueAt = input.dueAt == null ? null : new Date(input.dueAt)
+    }
+    if (input.type !== undefined) {
+      patch.type = input.type
+    }
+    if (input.outcome !== undefined) {
+      patch.outcome = input.outcome
+    }
+    if (input.ownerUserId !== undefined) {
+      patch.ownerUserId = input.ownerUserId
+    }
+    if (input.leadId !== undefined) {
+      patch.leadId = input.leadId
+    }
+    if (input.opportunityId !== undefined) {
+      patch.opportunityId = input.opportunityId
+    }
+    if (completing) {
+      patch.status = 'completed'
+      patch.completedAt = current.completedAt ?? now()
+      if (input.outcome) {
+        patch.outcome = input.outcome
+      }
+    } else if (input.completed === false) {
+      patch.status = 'open'
+      patch.completedAt = null
+    } else if (input.status === 'cancelled') {
+      patch.status = 'cancelled'
+    } else if (input.status === 'open') {
+      patch.status = 'open'
+      patch.completedAt = null
+    }
+    await writer.update(salesActivities).set(patch).where(eq(salesActivities.id, id))
+    const activity = await getActivity(writer, id)
+    let nextActivity = null
+    if (completing && input.nextActivity) {
+      nextActivity = await createActivity(writer, {
+        accountId: current.accountId ?? undefined,
+        contactId: current.contactId ?? undefined,
+        opportunityId: current.opportunityId ?? undefined,
+        leadId: current.leadId ?? undefined,
+        ownerUserId: nextOwnerUserId!,
+        type: input.nextActivity.type ?? (isActivityType(type) ? type : 'task'),
+        description: input.nextActivity.description,
+        notes: input.nextActivity.notes,
+        dueAt: input.nextActivity.dueAt,
+      })
+    }
+    return { ...activity, nextActivity }
+  })
 }
 
 /**
@@ -1380,8 +1446,7 @@ export async function recordLeadCall(db: Database, leadId: number, outcome: stri
   if (!label || !isActivityOutcome(outcome)) {
     throw new DomainError('Choose Reached them, Left a message, or No answer.')
   }
-  return db.transaction(async (tx) => {
-    const writer = tx as unknown as Database
+  return withSalesTransaction(db, async (writer) => {
     const lead = await assertLeadNotDeleted(writer, leadId)
     const created = await createActivity(writer, {
       leadId,
