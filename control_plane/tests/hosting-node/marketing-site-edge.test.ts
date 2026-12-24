@@ -287,10 +287,56 @@ describe('marketing hostname assignment', () => {
     }
   })
 
+  it('reports a restored nginx.conf as not written after hostname assignment', async () => {
+    process.env.HOSTING_NODE_NAME = 'vps-1'
+    process.env.HOSTING_NODE_KIND = 'vps'
+    const root = tmpRoot()
+    const edgeDir = join(root, 'edge')
+    process.env.EDGE_ROOT = edgeDir
+    mkdirSync(edgeDir, { recursive: true })
+    writeFileSync(join(edgeDir, 'nginx.conf'), 'previous-good-config\n', 'utf8')
+    setProductionEdgeDockerForTests({
+      containerRunning: () => true,
+      nginxTest: () => ({ ok: false, output: 'nginx: configuration file test failed' }),
+      nginxReload: () => ({ ok: true, output: '' }),
+    })
+    const url = `file:${join(root, 'control-plane.sqlite').replaceAll('\\', '/')}`
+    await migrateDatabase(url)
+    await seedRegistry(url)
+    const { client, db } = createDb(url)
+    try {
+      const account = await createCustomerAccount(db, {
+        displayName: 'Nova BJJ',
+        slug: 'nova-bjj',
+        adminEmail: 'admin@nova.local',
+        filesRoot: root,
+      })
+      const added = await addProductInstance(db, account.customerId, {
+        productId: 'sales',
+        filesRoot: root,
+      })
+      const prodId = added.environments.find(env => env.type === 'PROD')!.id
+      const assigned = await assignPublicHostname(db, prodId, 'nova.example.com', {
+        filesRoot: root,
+        edgeDir,
+        relaunch: true,
+        certificate: false,
+      })
+      expect(assigned.edge.written).toBe(false)
+      expect(assigned.edge.reloaded).toBe(false)
+      expect(assigned.edge.reason).toMatch(/configuration file test failed/)
+      expect(assigned.relaunch).toBeNull()
+      expect(assigned.certificate.status).toBe('skipped')
+      expect(readFileSync(join(edgeDir, 'nginx.conf'), 'utf8')).toBe('previous-good-config\n')
+    } finally {
+      client.close()
+    }
+  })
+
   it.each([
     ['at the first check', 1, false],
     ['after the certificate was issued', 3, true],
-  ])('keeps the previous address when the edge refuses a hostname %s', async (_when, failingTest, certificate) => {
+  ])('undoes a hostname the edge refuses during provisioning %s', async (_when, failingTest, certificate) => {
     process.env.HOSTING_NODE_NAME = 'vps-1'
     process.env.HOSTING_NODE_KIND = 'vps'
     const root = tmpRoot()
@@ -339,12 +385,55 @@ describe('marketing hostname assignment', () => {
         relaunch: true,
         certificate,
         issuer: fakeIssuer,
+        undoIfRefused: true,
       })
       expect(assigned.edge).toMatchObject({ written: false, reloaded: false })
       expect(assigned.edge.reason).toMatch(/configuration file test failed/)
-      expect(assigned.publicOrigin).toBe('https://nova.example.com')
       expect(assigned.relaunch).toBeNull()
       expect(assigned.certificate.status).toBe(certificate ? 'issued' : 'skipped')
+      expect(await state()).toEqual(before)
+    } finally {
+      client.close()
+    }
+  })
+
+  it('saves nothing when the marketing site already claims the name of another environment', async () => {
+    process.env.HOSTING_NODE_NAME = 'vps-1'
+    process.env.HOSTING_NODE_KIND = 'vps'
+    const root = tmpRoot()
+    const edgeDir = join(root, 'edge')
+    process.env.EDGE_ROOT = edgeDir
+    mkdirSync(edgeDir, { recursive: true })
+    const url = `file:${join(root, 'control-plane.sqlite').replaceAll('\\', '/')}`
+    await migrateDatabase(url)
+    await seedRegistry(url)
+    const { client, db } = createDb(url)
+    try {
+      const account = await createCustomerAccount(db, {
+        displayName: 'Nova BJJ',
+        slug: 'nova-bjj',
+        adminEmail: 'admin@nova.local',
+        filesRoot: root,
+      })
+      const added = await addProductInstance(db, account.customerId, {
+        productId: 'sales',
+        filesRoot: root,
+      })
+      const prodId = added.environments.find(env => env.type === 'PROD')!.id
+      const devId = added.environments.find(env => env.type === 'DEV')!.id
+      const options = { filesRoot: root, edgeDir, relaunch: false, certificate: false }
+      await assignPublicHostname(db, prodId, 'nuxxion.com', options)
+      process.env.MARKETING_SITE_HOSTNAMES = 'nuxxion.com'
+      const state = async () => {
+        const rows = (await listRegisteredEnvironments(db)).filter(row => row.customer.id === account.customerId)
+        return {
+          rows: rows.map(row => [row.type, row.publicHostname, row.accessUrl]),
+          files: rows.map(row => readFileSync(join(root, row.envFileLocal), 'utf8')),
+          nginx: readFileSync(join(edgeDir, 'nginx.conf'), 'utf8'),
+        }
+      }
+      const before = await state()
+      await expect(assignPublicHostname(db, devId, 'nova-dev.example.com', options)).rejects.toThrow(/nuxxion\.com/)
       expect(await state()).toEqual(before)
     } finally {
       client.close()

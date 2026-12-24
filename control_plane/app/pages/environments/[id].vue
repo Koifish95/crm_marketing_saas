@@ -221,7 +221,7 @@ async function assignHostname() {
     const result = await $fetch<{
       hostname: {
         hostname: string
-        publicOrigin: string | null
+        publicOrigin: string
         relaunchError?: string | null
         certificate?: { status: string, message?: string }
         edge?: { written?: boolean, reason?: string }
@@ -239,7 +239,7 @@ async function assignHostname() {
     const certificate = result.hostname.certificate
     if (result.hostname.edge?.written === false) {
       actionNotice.value = ''
-      actionError.value = `${result.hostname.hostname} was not saved, because the edge configuration failed its check: ${result.hostname.edge.reason || 'nginx validation failed'}. This environment keeps ${result.hostname.publicOrigin || 'its local address'}. Fix the cause, then Save hostname again.`
+      actionError.value = `Hostname saved as ${result.hostname.publicOrigin}, but the edge configuration was not rewritten: ${result.hostname.edge.reason || 'nginx validation failed'}. The previous nginx.conf was restored. Save hostname again.`
       return
     }
     if (certificate?.status === 'failed') {

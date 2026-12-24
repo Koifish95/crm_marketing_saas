@@ -20,7 +20,7 @@ export class HostnameError extends Error {
   }
 }
 
-/** The env files as they are now, to put back when the edge refuses the new hostname. */
+/** The env files as they are now, to put back when the new hostname is undone. */
 function snapshotEnvFiles(envFiles: readonly string[], filesRoot?: string) {
   const files = envFiles.map((envFileLocal) => {
     const path = provisionedEnvAbsolutePath(envFileLocal, filesRoot)
@@ -44,6 +44,8 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
   /** Issue a Let's Encrypt certificate when none is installed. Default: on when EDGE_AUTO_CERT is set. */
   certificate?: boolean
   issuer?: CertificateIssuer
+  /** Put the previous address back when nginx refuses the new one. Provisioning needs it: it starts the container next. */
+  undoIfRefused?: boolean
 } = {}) {
   let hostname: string
   try {
@@ -109,54 +111,48 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
   }
 
   const edgeKind = row.node.kind === 'vps' ? 'vps' : 'laptop'
-  let edge = generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
+  const writeEdge = async () => generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
     edgeDir: input.edgeDir,
     kind: edgeKind,
   })
-
-  // The HTTP vhost written above already serves /.well-known/acme-challenge/ for this name.
-  // Once the certificate exists, regenerate so nginx adds the 443 server and the redirect.
-  let certificate: CertificateResult = { status: 'skipped' }
-  if (edge.written && (input.certificate ?? autoCertificateEnabled())) {
-    certificate = ensureHostnameCertificate(hostname, input.edgeDir || edgeRoot(), input.issuer)
-    if (certificate.status === 'issued') {
-      edge = generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
-        edgeDir: input.edgeDir,
-        kind: edgeKind,
-      })
-    }
-  }
-
-  // A failed nginx -t restores the previous file, so the live edge does not route the new name.
-  // Put the registry and env files back too: the environment keeps the address it had.
-  if (!edge.written) {
+  const undo = async () => {
     restoreEnvFiles()
     await db.update(environments).set({
       publicHostname: row.publicHostname,
       accessUrl: row.accessUrl,
     }).where(eq(environments.id, id))
+  }
+
+  let edge: Awaited<ReturnType<typeof writeEdge>>
+  let certificate: CertificateResult = { status: 'skipped' }
+  try {
+    edge = await writeEdge()
+    // The HTTP vhost written above already serves /.well-known/acme-challenge/ for this name.
+    // Once the certificate exists, regenerate so nginx adds the 443 server and the redirect.
+    if (edge.written && (input.certificate ?? autoCertificateEnabled())) {
+      certificate = ensureHostnameCertificate(hostname, input.edgeDir || edgeRoot(), input.issuer)
+      if (certificate.status === 'issued') {
+        edge = await writeEdge()
+      }
+    }
+  } catch (error) {
+    // The configuration could not even be generated, for example when two sites claim one name. Nothing is saved.
+    await undo()
+    throw error
+  }
+  if (!edge.written && input.undoIfRefused) {
+    await undo()
     if (certificate.status === 'issued') {
       // The first write passed and already routed the name over HTTP. Take it out again.
-      generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
-        edgeDir: input.edgeDir,
-        kind: edgeKind,
-      })
-    }
-    return {
-      id: row.id,
-      hostname,
-      publicOrigin: row.publicHostname ? publicOriginForHostname(row.publicHostname) : null,
-      accessUrl: row.accessUrl,
-      edge: { written: false, reloaded: false, reason: edge.reason },
-      certificate,
-      relaunch: null,
-      relaunchError: null,
+      await writeEdge()
     }
   }
 
   let relaunch: { slug: string } | null = null
   let relaunchError: string | null = null
-  if (input.relaunch !== false && row.lifecycleStatus !== 'provisioning' && row.lifecycleStatus !== 'failed') {
+  // A failed nginx -t restores the previous file. Reloading the app origin then
+  // would point the container at a name the live edge no longer routes.
+  if (edge.written && input.relaunch !== false && row.lifecycleStatus !== 'provisioning' && row.lifecycleStatus !== 'failed') {
     try {
       relaunch = relaunchRegisteredEnvironment({
         slug: row.slug,
@@ -177,7 +173,7 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     hostname,
     publicOrigin: origin,
     accessUrl,
-    edge: { written: true, reloaded: edge.reloaded, reason: edge.reason },
+    edge: { written: edge.written, reloaded: edge.reloaded, reason: edge.reason },
     certificate,
     relaunch,
     relaunchError,
@@ -256,6 +252,7 @@ export async function autoAssignPublicHostname(db: Database, row: {
       relaunch: false,
       certificate: input.certificate,
       issuer: input.issuer,
+      undoIfRefused: true,
     })
     if (!assigned.edge.written) {
       return {
