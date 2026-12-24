@@ -3,7 +3,8 @@
  *
  * Transactional only: one email per new lead, sent through the Resend API from the
  * Nuxxion notifications sender. It is off unless RESEND_API_KEY and a recipient are set,
- * it never throws, and it never logs the key. Prospect outreach does not use this sender.
+ * it never throws, and it never logs the key. Prospect outreach does not use this sender; the
+ * prospect desk's alerts to the owner (prospect-alerts.ts) do.
  */
 
 import { isNonProductionAppEnv, readAppEnv } from '@crm/core/shared/utils/app-env'
@@ -179,7 +180,7 @@ export async function sendNotifyEmail(
   payload: NotifyEmail,
   label: string,
   config: LeadNotifyConfig,
-  options: { fetchImpl?: typeof fetch, timeoutMs?: number } = {},
+  options: { fetchImpl?: typeof fetch, timeoutMs?: number, idempotencyKey?: string } = {},
 ): Promise<LeadNotifyResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? TIMEOUT_MS)
@@ -189,6 +190,7 @@ export async function sendNotifyEmail(
       headers: {
         'authorization': `Bearer ${config.apiKey}`,
         'content-type': 'application/json',
+        ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
@@ -267,6 +269,71 @@ export function buildSuspiciousDigestEmail(leads: DigestLead[], config: LeadNoti
     to: config.to,
     subject: `${count} suspicious ${count === 1 ? 'lead' : 'leads'} to review`,
     text: lines.join('\n'),
+  }
+}
+
+const ALERT_NAMES_SHOWN = 5
+
+const ALERT_FOOTER = [
+  '',
+  'You get this email because you are the admin of this Nuxxion Sales account.',
+  'Turn these alerts off in Settings, Prospect desk.',
+]
+
+function alertLink(label: string, path: string, config: LeadNotifyConfig) {
+  return config.origin ? [`${label}: ${config.origin}${path}`] : []
+}
+
+/** Owner alert: businesses are waiting for approval on the prospect desk. */
+export function buildBatchWaitingAlert(names: string[], config: LeadNotifyConfig) {
+  const count = names.length
+  const more = count - ALERT_NAMES_SHOWN
+  const subject = `${count} ${count === 1 ? 'business is' : 'businesses are'} awaiting your OK`
+  return {
+    subject,
+    text: [
+      `${subject} in ${config.appName}. Nothing is sent to them until you approve.`,
+      '',
+      ...names.slice(0, ALERT_NAMES_SHOWN).map(name => `- ${oneLine(name)}`),
+      ...(more > 0 ? [`- and ${more} more`] : []),
+      '',
+      ...alertLink('Review the batch', '/prospects?view=awaiting_approval', config),
+      ...ALERT_FOOTER,
+    ].join('\n'),
+  }
+}
+
+/** Owner alert: a prospect sent a real reply. */
+export function buildReplyAlert(prospect: { id: number, name?: string | null, excerpt: string }, config: LeadNotifyConfig) {
+  const name = oneLine(prospect.name) || 'A prospect'
+  return {
+    subject: `${name} replied`,
+    text: [
+      `${name} replied to your outreach email. No more automatic emails go to them.`,
+      '',
+      'Their reply:',
+      multiLine(prospect.excerpt) || '(no text)',
+      '',
+      ...alertLink('Open the prospect', `/prospects/${prospect.id}`, config),
+      'Answer from your outreach mailbox. A reply to this alert does not reach them.',
+      ...ALERT_FOOTER,
+    ].join('\n'),
+  }
+}
+
+/** Owner alert: the desk paused sending by itself. */
+export function buildSendingPausedAlert(reason: string, config: LeadNotifyConfig) {
+  return {
+    subject: 'Prospect sending is paused',
+    text: [
+      `Prospect sending is paused in ${config.appName}.`,
+      '',
+      `Reason: ${oneLine(reason, 300)}`,
+      '',
+      ...alertLink('Resume sending', '/prospects', config),
+      ...alertLink('Prospect desk settings', '/settings/prospects', config),
+      ...ALERT_FOOTER,
+    ].join('\n'),
   }
 }
 

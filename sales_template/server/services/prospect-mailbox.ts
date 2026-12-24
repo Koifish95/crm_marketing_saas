@@ -35,6 +35,19 @@ export class SmtpSendError extends Error {
   }
 }
 
+/** The mailbox refused the username or password while reading replies. A temporary server problem is not this. */
+export class MailboxLoginError extends Error {
+  constructor() {
+    super('IMAP login failed.')
+    this.name = 'MailboxLoginError'
+  }
+}
+
+/** True for a real refusal ("A1 NO ..."), not for a server that says it is busy or down. */
+export function imapLoginRefused(line: string) {
+  return /^A1 NO(\s|$)/i.test(line) && !/\[(UNAVAILABLE|INUSE|LIMIT|SERVERBUG)\]/i.test(line)
+}
+
 export type ProspectMailbox = {
   send: (message: OutboundMail) => Promise<{ providerMessageId: string }>
   poll: () => Promise<InboundMail[]>
@@ -322,7 +335,7 @@ async function imapPollUnseen(config: MailboxConfig): Promise<InboundMail[]> {
     proto.write(`A1 LOGIN ${imapQuote(config.mailboxUsername)} ${imapQuote(config.mailboxPassword)}`)
     const login = await readImapTag(proto, 'A1')
     if (!imapTaggedOk(login, 'A1')) {
-      throw new Error('IMAP login failed.')
+      throw imapLoginRefused(login) ? new MailboxLoginError() : new Error('IMAP login failed.')
     }
     proto.write('A2 SELECT INBOX')
     await readImapTag(proto, 'A2')

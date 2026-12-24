@@ -23,7 +23,8 @@ import {
 } from '../../shared/utils/prospect-desk'
 import { denverYmd, utcNowMs } from '../../shared/utils/time'
 import { readProspectDeskConfig, saveProspectDeskInternal } from './prospect-desk-settings'
-import { createSmtpImapMailbox, SmtpSendError, type InboundMail, type ProspectMailbox, type SendOutcome } from './prospect-mailbox'
+import { createProspectAlerts, type ProspectAlertOptions, type ProspectAlerts } from './prospect-alerts'
+import { createSmtpImapMailbox, MailboxLoginError, SmtpSendError, type InboundMail, type ProspectMailbox, type SendOutcome } from './prospect-mailbox'
 import { markProspectDoNotContact, requalifyStoredProspects } from './prospects'
 
 type ProspectRow = typeof salesProspects.$inferSelect
@@ -114,28 +115,51 @@ export async function recordProspectOpen(db: Database, token: string) {
   return true
 }
 
+const LOGIN_FAILED_REASON = 'The mailbox login failed, so sending is paused. Check the mailbox password in Settings, then resume.'
+
 export async function runProspectTick(db: Database, options: {
   nowMs?: number
   mailbox?: ProspectMailbox
-} = {}) {
+} & ProspectAlertOptions = {}) {
   const nowMs = options.nowMs ?? utcNowMs()
+  const alerts = createProspectAlerts(db, nowMs, options)
+  try {
+    return await deskTick(db, nowMs, alerts, options.mailbox)
+  } finally {
+    // Also when the mailbox could not be read: the owner still hears about the batch or the pause.
+    await alerts.run()
+  }
+}
+
+async function pauseSending(db: Database, config: ProspectDeskConfig, reason: string, alerts: ProspectAlerts) {
+  await alerts.paused(reason)
+  return saveProspectDeskInternal(db, { ...config, senderPaused: true, senderPausedReason: reason }, null)
+}
+
+async function deskTick(db: Database, nowMs: number, alerts: ProspectAlerts, givenMailbox?: ProspectMailbox) {
   const config = await readProspectDeskConfig(db)
   if (!config.enabled) {
     return { sent: 0, polled: 0, blockReason: 'Prospects are turned off.' }
   }
-  const mailbox = options.mailbox ?? (mailboxReady(config) ? createSmtpImapMailbox(config) : null)
-  const polled = mailbox ? await applyInbound(db, await mailbox.poll(), nowMs) : 0
+  const mailbox = givenMailbox ?? (mailboxReady(config) ? createSmtpImapMailbox(config) : null)
+  let inbound: InboundMail[]
+  try {
+    inbound = mailbox ? await mailbox.poll() : []
+  } catch (error) {
+    // Reading replies logs in before sending does, so a wrong password shows up here first.
+    if (error instanceof MailboxLoginError && !config.senderPaused) {
+      await pauseSending(db, config, LOGIN_FAILED_REASON, alerts)
+    }
+    throw error
+  }
+  const polled = await applyInbound(db, inbound, nowMs, alerts)
   const refreshed = await readProspectDeskConfig(db)
   const messages = await db.select().from(salesProspectMessages)
   const sentToday = messages.filter(row => row.sentAt && denverYmd(row.sentAt.getTime()) === denverYmd(nowMs)).length
   const bouncedToday = messages.filter(row => row.bouncedAt && denverYmd(row.bouncedAt.getTime()) === denverYmd(nowMs)).length
   let activeConfig = refreshed
   if (!refreshed.senderPaused && bouncedToday >= refreshed.bouncePauseLine) {
-    activeConfig = await saveProspectDeskInternal(db, {
-      ...refreshed,
-      senderPaused: true,
-      senderPausedReason: `${bouncedToday} bounces today reached the pause line.`,
-    }, null)
+    activeConfig = await pauseSending(db, refreshed, `${bouncedToday} ${bouncedToday === 1 ? 'bounce' : 'bounces'} today reached the pause line.`, alerts)
   }
   const lastSentAtMs = messages.reduce((latest, row) => {
     const ms = row.sentAt?.getTime() ?? 0
@@ -152,7 +176,7 @@ export async function runProspectTick(db: Database, options: {
     return { sent: 0, polled, blockReason: null }
   }
   try {
-    await sendTouch(db, mailbox, activeConfig, prospect, nowMs)
+    await sendTouch(db, mailbox, activeConfig, prospect, nowMs, alerts)
   } catch (error) {
     return {
       sent: 0,
@@ -215,6 +239,7 @@ async function sendTouch(
   config: ProspectDeskConfig,
   target: { row: typeof salesProspects.$inferSelect, step: number },
   nowMs: number,
+  alerts: ProspectAlerts,
 ) {
   const template = config.templates[target.step - 1]
   if (!template || !target.row.email) {
@@ -270,11 +295,7 @@ async function sendTouch(
       await db.delete(salesProspectMessages).where(eq(salesProspectMessages.providerMessageId, providerMessageId))
       if (error instanceof SmtpSendError && error.stage === 'auth') {
         // Retrying a wrong password every tick can get the mailbox locked.
-        await saveProspectDeskInternal(db, {
-          ...config,
-          senderPaused: true,
-          senderPausedReason: 'The mailbox login failed, so sending is paused. Check the mailbox password in Settings, then resume.',
-        }, null)
+        await pauseSending(db, config, LOGIN_FAILED_REASON, alerts)
       }
     } else {
       await db.update(salesProspectMessages).set({
@@ -311,7 +332,7 @@ function nextTouchFor(config: ProspectDeskConfig, sequenceStartedAtMs: number, s
   return null
 }
 
-async function applyInbound(db: Database, inbound: InboundMail[], nowMs: number) {
+async function applyInbound(db: Database, inbound: InboundMail[], nowMs: number, alerts: ProspectAlerts) {
   let applied = 0
   const messages = await db.select().from(salesProspectMessages)
   for (const item of inbound) {
@@ -360,6 +381,14 @@ async function applyInbound(db: Database, inbound: InboundMail[], nowMs: number)
         nextTouchAt: null,
         updatedAt: stamp,
       }).where(eq(salesProspects.id, match.prospectId))
+      await alerts.reply({
+        prospectId: match.prospectId,
+        outreachMessageId: match.id,
+        messageId: item.messageId,
+        subject: item.subject,
+        text: item.text,
+        excerpt: excerpt(item.text),
+      })
     }
     applied += 1
   }

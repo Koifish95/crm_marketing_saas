@@ -85,6 +85,13 @@
       "when": 1794009600000,
       "tag": "0011_sales_lead_job_details",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798070400000,
+      "tag": "0012_sales_prospect_alerts",
+      "breakpoints": true
     }
   ]
 }
