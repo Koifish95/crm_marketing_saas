@@ -80,9 +80,13 @@ export type ProspectDeskConfig = {
   // True once the owner pressed Start sending. Anything that makes sending impossible
   // (desk off, paused, mailbox or address missing) clears it, so it must be pressed again.
   sendingStarted: boolean
+  // Email the owner when a batch is waiting, a prospect replies, or sending pauses.
+  ownerAlerts: boolean
 }
 
 export type PublicProspectDeskConfig = Omit<ProspectDeskConfig, 'mailboxPassword'> & {
+  // Read only: owner alerts are held because the app's web address is not set on the server.
+  ownerAlertsNeedAddress?: boolean
   passwordSet: boolean
 }
 
@@ -168,6 +172,7 @@ export function baseProspectDeskConfig(): ProspectDeskConfig {
     senderPaused: false,
     senderPausedReason: null,
     sendingStarted: false,
+    ownerAlerts: true,
   }
 }
 
@@ -240,6 +245,7 @@ export function normalizeProspectDeskConfig(
     senderPaused: Boolean(source.senderPaused),
     senderPausedReason: source.senderPausedReason ? String(source.senderPausedReason).slice(0, 300) : null,
     sendingStarted: Boolean(source.sendingStarted),
+    ownerAlerts: Boolean(source.ownerAlerts ?? defaults.ownerAlerts),
   }
   config.sendingStarted = config.sendingStarted && senderCanRun(config)
   return config

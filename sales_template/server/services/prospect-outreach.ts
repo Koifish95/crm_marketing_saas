@@ -1,8 +1,8 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { asc, eq } from 'drizzle-orm'
 import { DomainError } from '@crm/core/server/services/errors'
 import type { Database } from '../database'
-import { salesProspectMessages, salesProspects } from '../database/schema'
+import { salesProspectInbound, salesProspectMessages, salesProspects } from '../database/schema'
 import {
   classifyProspectReply,
   mailboxMissing,
@@ -22,8 +22,9 @@ import {
   type SendingHold,
 } from '../../shared/utils/prospect-desk'
 import { denverYmd, utcNowMs } from '../../shared/utils/time'
-import { readProspectDeskConfig, saveProspectDeskInternal } from './prospect-desk-settings'
-import { createSmtpImapMailbox, SmtpSendError, type InboundMail, type ProspectMailbox, type SendOutcome } from './prospect-mailbox'
+import { pauseProspectDeskUpdate, readProspectDeskConfig, saveProspectDeskInternal } from './prospect-desk-settings'
+import { createProspectAlerts, type ProspectAlertOptions, type ProspectAlerts } from './prospect-alerts'
+import { createSmtpImapMailbox, MailboxLoginError, SmtpSendError, type InboundMail, type ProspectMailbox, type SendOutcome } from './prospect-mailbox'
 import { markProspectDoNotContact, requalifyStoredProspects } from './prospects'
 
 type ProspectRow = typeof salesProspects.$inferSelect
@@ -114,28 +115,64 @@ export async function recordProspectOpen(db: Database, token: string) {
   return true
 }
 
+const LOGIN_FAILED_REASON = 'The mailbox login failed, so sending is paused. Check the mailbox password in Settings, then resume.'
+
 export async function runProspectTick(db: Database, options: {
   nowMs?: number
   mailbox?: ProspectMailbox
-} = {}) {
+} & ProspectAlertOptions = {}) {
   const nowMs = options.nowMs ?? utcNowMs()
+  const alerts = createProspectAlerts(db, nowMs, options)
+  try {
+    return await deskTick(db, nowMs, alerts, options.mailbox)
+  } finally {
+    // Also when the mailbox could not be read: the owner still hears about the batch or the pause.
+    await alerts.run()
+  }
+}
+
+async function pauseSending(db: Database, config: ProspectDeskConfig, reason: string, alerts: ProspectAlerts) {
+  const alert = await alerts.paused(reason)
+  const { next, update } = pauseProspectDeskUpdate(db, config, reason)
+  // One transaction: if the alert cannot be saved, neither is the pause. This tick then stops, and the next one tries both again.
+  await db.batch([update, ...alert])
+  return next
+}
+
+/** Pauses after the mail server refused the login in `tried`. One saved since then has not failed yet: the next tick tries it. */
+async function pauseForLogin(db: Database, tried: ProspectDeskConfig, alerts: ProspectAlerts) {
+  const latest = await readProspectDeskConfig(db)
+  const sameLogin = latest.mailboxUsername === tried.mailboxUsername && latest.mailboxPassword === tried.mailboxPassword
+  if (sameLogin && !latest.senderPaused) {
+    await pauseSending(db, latest, LOGIN_FAILED_REASON, alerts)
+  }
+}
+
+async function deskTick(db: Database, nowMs: number, alerts: ProspectAlerts, givenMailbox?: ProspectMailbox) {
   const config = await readProspectDeskConfig(db)
   if (!config.enabled) {
     return { sent: 0, polled: 0, blockReason: 'Prospects are turned off.' }
   }
-  const mailbox = options.mailbox ?? (mailboxReady(config) ? createSmtpImapMailbox(config) : null)
-  const polled = mailbox ? await applyInbound(db, await mailbox.poll(), nowMs) : 0
+  const mailbox = givenMailbox ?? (mailboxReady(config) ? createSmtpImapMailbox(config) : null)
+  let polled = 0
+  try {
+    await mailbox?.poll(async (item) => {
+      polled += await applyInbound(db, item, nowMs, alerts) ? 1 : 0
+    })
+  } catch (error) {
+    // Reading replies logs in before sending does, so a wrong password shows up here first.
+    if (error instanceof MailboxLoginError) {
+      await pauseForLogin(db, config, alerts)
+    }
+    throw error
+  }
   const refreshed = await readProspectDeskConfig(db)
   const messages = await db.select().from(salesProspectMessages)
   const sentToday = messages.filter(row => row.sentAt && denverYmd(row.sentAt.getTime()) === denverYmd(nowMs)).length
   const bouncedToday = messages.filter(row => row.bouncedAt && denverYmd(row.bouncedAt.getTime()) === denverYmd(nowMs)).length
   let activeConfig = refreshed
   if (!refreshed.senderPaused && bouncedToday >= refreshed.bouncePauseLine) {
-    activeConfig = await saveProspectDeskInternal(db, {
-      ...refreshed,
-      senderPaused: true,
-      senderPausedReason: `${bouncedToday} bounces today reached the pause line.`,
-    }, null)
+    activeConfig = await pauseSending(db, refreshed, `${bouncedToday} ${bouncedToday === 1 ? 'bounce' : 'bounces'} today reached the pause line.`, alerts)
   }
   const lastSentAtMs = messages.reduce((latest, row) => {
     const ms = row.sentAt?.getTime() ?? 0
@@ -152,7 +189,7 @@ export async function runProspectTick(db: Database, options: {
     return { sent: 0, polled, blockReason: null }
   }
   try {
-    await sendTouch(db, mailbox, activeConfig, prospect, nowMs)
+    await sendTouch(db, mailbox, activeConfig, prospect, nowMs, alerts)
   } catch (error) {
     return {
       sent: 0,
@@ -215,6 +252,7 @@ async function sendTouch(
   config: ProspectDeskConfig,
   target: { row: typeof salesProspects.$inferSelect, step: number },
   nowMs: number,
+  alerts: ProspectAlerts,
 ) {
   const template = config.templates[target.step - 1]
   if (!template || !target.row.email) {
@@ -270,11 +308,7 @@ async function sendTouch(
       await db.delete(salesProspectMessages).where(eq(salesProspectMessages.providerMessageId, providerMessageId))
       if (error instanceof SmtpSendError && error.stage === 'auth') {
         // Retrying a wrong password every tick can get the mailbox locked.
-        await saveProspectDeskInternal(db, {
-          ...config,
-          senderPaused: true,
-          senderPausedReason: 'The mailbox login failed, so sending is paused. Check the mailbox password in Settings, then resume.',
-        }, null)
+        await pauseForLogin(db, config, alerts)
       }
     } else {
       await db.update(salesProspectMessages).set({
@@ -311,59 +345,87 @@ function nextTouchFor(config: ProspectDeskConfig, sequenceStartedAtMs: number, s
   return null
 }
 
-async function applyInbound(db: Database, inbound: InboundMail[], nowMs: number) {
-  let applied = 0
+/**
+ * Saves one inbound mail. It can come again if the app stops before the mail is marked read, so each one is
+ * recorded with its changes and applied only once. False when it is not ours or was already applied.
+ */
+async function applyInbound(db: Database, item: InboundMail, nowMs: number, alerts: ProspectAlerts) {
   const messages = await db.select().from(salesProspectMessages)
-  for (const item of inbound) {
-    // A reply names our Message-ID in its headers; a bounce often only quotes it in the body.
-    const headerIds = `${item.inReplyTo ?? ''} ${item.subject}`
-    const quoted = new Set(item.outreachIds ?? [])
-    const named = (id: string) => quoted.has(id) || item.text.includes(id)
-    const match = messages.find(message => message.providerMessageId && headerIds.includes(message.providerMessageId))
-      ?? messages.find(message => message.providerMessageId && named(message.providerMessageId))
-    if (!match) {
-      continue
-    }
-    const kind = classifyProspectReply(item.subject, item.text)
-    const stamp = nowDate(nowMs)
-    if (kind === 'bounce') {
-      await db.update(salesProspectMessages).set({
+  // A reply names our Message-ID in its headers; a bounce often only quotes it in the body.
+  const headerIds = `${item.inReplyTo ?? ''} ${item.subject}`
+  const quoted = new Set(item.outreachIds ?? [])
+  const named = (id: string) => quoted.has(id) || item.text.includes(id)
+  const match = messages.find(message => message.providerMessageId && headerIds.includes(message.providerMessageId))
+    ?? messages.find(message => message.providerMessageId && named(message.providerMessageId))
+  if (!match) {
+    return false
+  }
+  // The mail's own id. Without one, its number in the mailbox tells two mails with the same words apart.
+  const identity = createHash('sha256').update(item.messageId || `${item.uid ?? ''}\n${item.subject}\n${item.text}`).digest('hex')
+  const inboundKey = `${match.id}:${identity}`
+  const [applied] = await db.select({ id: salesProspectInbound.id }).from(salesProspectInbound)
+    .where(eq(salesProspectInbound.inboundKey, inboundKey)).limit(1)
+  if (applied) {
+    return false
+  }
+  const kind = classifyProspectReply(item.subject, item.text)
+  const stamp = nowDate(nowMs)
+  // Saved in the same transaction as the changes. The unique key undoes the lot if an overlapping tick got there first.
+  const record = db.insert(salesProspectInbound).values({ inboundKey, createdAt: stamp })
+  if (kind === 'bounce') {
+    await db.batch([
+      record,
+      db.update(salesProspectMessages).set({
         delivery: 'bounced',
         bouncedAt: stamp,
         replyExcerpt: excerpt(item.text),
-      }).where(eq(salesProspectMessages.id, match.id))
-      await db.update(salesProspects).set({
+      }).where(eq(salesProspectMessages.id, match.id)),
+      db.update(salesProspects).set({
         outreachStatus: 'bounced',
         nextTouchAt: null,
         updatedAt: stamp,
-      }).where(eq(salesProspects.id, match.prospectId))
-    } else if (kind === 'unsubscribe') {
-      await db.update(salesProspectMessages).set({
-        replyExcerpt: excerpt(item.text),
-        replyAt: stamp,
-      }).where(eq(salesProspectMessages.id, match.id))
-      await markProspectDoNotContact(db, match.prospectId)
-    } else if (kind === 'out_of_office') {
-      const [prospect] = await db.select().from(salesProspects).where(eq(salesProspects.id, match.prospectId)).limit(1)
-      const base = prospect?.nextTouchAt?.getTime() ?? nowMs
-      await db.update(salesProspects).set({
+      }).where(eq(salesProspects.id, match.prospectId)),
+    ])
+  } else if (kind === 'unsubscribe') {
+    await db.update(salesProspectMessages).set({
+      replyExcerpt: excerpt(item.text),
+      replyAt: stamp,
+    }).where(eq(salesProspectMessages.id, match.id))
+    await markProspectDoNotContact(db, match.prospectId)
+    // Last: stopping before this only repeats the same opt-out.
+    await record
+  } else if (kind === 'out_of_office') {
+    const [prospect] = await db.select().from(salesProspects).where(eq(salesProspects.id, match.prospectId)).limit(1)
+    const base = prospect?.nextTouchAt?.getTime() ?? nowMs
+    await db.batch([
+      record,
+      db.update(salesProspects).set({
         nextTouchAt: new Date(base + 7 * 86_400_000),
         updatedAt: stamp,
-      }).where(eq(salesProspects.id, match.prospectId))
-    } else {
-      await db.update(salesProspectMessages).set({
+      }).where(eq(salesProspects.id, match.prospectId)),
+    ])
+  } else {
+    const alert = await alerts.reply({
+      prospectId: match.prospectId,
+      inboundKey,
+      excerpt: excerpt(item.text),
+    })
+    // One transaction: a reply is never stored without its alert.
+    await db.batch([
+      record,
+      db.update(salesProspectMessages).set({
         replyExcerpt: excerpt(item.text),
         replyAt: stamp,
-      }).where(eq(salesProspectMessages.id, match.id))
-      await db.update(salesProspects).set({
+      }).where(eq(salesProspectMessages.id, match.id)),
+      db.update(salesProspects).set({
         outreachStatus: 'needs_you',
         nextTouchAt: null,
         updatedAt: stamp,
-      }).where(eq(salesProspects.id, match.prospectId))
-    }
-    applied += 1
+      }).where(eq(salesProspects.id, match.prospectId)),
+      ...alert,
+    ])
   }
-  return applied
+  return true
 }
 
 export async function prospectDeskSummary(db: Database, nowMs = utcNowMs()) {

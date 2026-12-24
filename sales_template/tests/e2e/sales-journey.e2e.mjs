@@ -458,9 +458,11 @@ async function journey() {
     await goto('/leads')
     await click(WEBSITE_LEAD.name)
     await atPath('^/leads/\\d+$')
-    await seeText('From the website form.')
-    await seeText(WEBSITE_LEAD.address)
-    await seeText(WEBSITE_LEAD.message)
+    for (const asked of [WEBSITE_LEAD.message, WEBSITE_LEAD.service, WEBSITE_LEAD.address, WEBSITE_LEAD.timeline]) {
+      await seeText(asked, '[data-testid="lead-asked-for"]')
+    }
+    await seeText('Reached them', '[data-testid="lead-call-result"]')
+    await seeText('for a first response', '[data-testid="lead-contact-status"]')
     await seeText('not sent, because email notifications are not configured')
     await shot('lead')
   })

@@ -412,9 +412,7 @@ describe('mailbox failures found in the dry run', () => {
     async send(): Promise<{ providerMessageId: string }> {
       throw error
     },
-    async poll() {
-      return []
-    },
+    async poll() {},
   })
 
   async function oneApproved() {
