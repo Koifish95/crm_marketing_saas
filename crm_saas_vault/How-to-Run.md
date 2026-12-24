@@ -2,7 +2,7 @@
 type: runbook
 status: current
 area: operations
-updated: 2026-10-15
+updated: 2026-12-24
 aliases:
   - How to run
   - Run
@@ -184,6 +184,26 @@ pnpm build
 Root helper tests: `pnpm test:tools`.
 
 Laptop Docker labs and provisioned laptop environments: [[S3-Control-Plane-Runbook]], [[S4-Provision-Runbook]]. Martial Arts laptop Docker (`pnpm env:*` on :5000/:5010/:5020, `pnpm lab:docker` for `lab-acme-*`) is described in `martial_arts_template/AGENTS.md`.
+
+---
+
+## Outside check (another machine)
+
+The Control Plane and the customer sites share one VPS, so that host cannot email you when it is down. Run `tools/outside-check.mjs` on a different always-on machine. Node 22, no packages. It runs once and exits.
+
+Copy `tools/outside-check.example.json` to a path outside this repository and replace the made-up values:
+- Linux: `mkdir -p ~/.config/nuxxion && cp tools/outside-check.example.json ~/.config/nuxxion/outside-check.json && chmod 600 ~/.config/nuxxion/outside-check.json`
+- Windows: create `%USERPROFILE%\.nuxxion\`, copy the example to `outside-check.json`, then `icacls %USERPROFILE%\.nuxxion\outside-check.json /inheritance:r /grant:r %USERNAME%:(R,W)`.
+
+Use `"kind": "app"` for a customer app (`/api/health`, expects `ok`) and `"kind": "site"` for any other HTTPS address.
+
+Linux, every 5 minutes: `*/5 * * * * /usr/bin/node /path/to/crm_marketing_saas/tools/outside-check.mjs`
+
+Windows Task Scheduler: a task every 5 minutes that runs `node C:\path\to\crm_marketing_saas\tools\outside-check.mjs`
+
+Test with `node tools/outside-check.mjs --dry-run`, then `--test`. The sending key is never printed.
+
+Turn it off by removing the cron line or disabling the scheduled task.
 
 ---
 
