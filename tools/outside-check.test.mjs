@@ -6,48 +6,13 @@ import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { restrictSettingsFile, statePathFor, windowsSddlAllowsOthers } from './outside-check.mjs'
+import { makeCerts, opensslBin, resolveOpenssl } from './outside-check-certs.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = join(here, 'outside-check.mjs')
 const KEY = 're_test_key_never_print'
-
-function opensslBin() {
-  const candidates = [
-    'openssl',
-    'C:\\Program Files\\Git\\usr\\bin\\openssl.exe',
-    'C:\\Users\\Scoy9\\miniconda3\\Library\\bin\\openssl.exe',
-  ]
-  for (const bin of candidates) {
-    const result = spawnSync(bin, ['version'], { encoding: 'utf8' })
-    if (result.status === 0) return bin
-  }
-  throw new Error('openssl is required to make local HTTPS stand-ins.')
-}
-
-function runOpenssl(bin, args, cwd) {
-  const result = spawnSync(bin, args, { cwd, encoding: 'utf8' })
-  if (result.status !== 0) {
-    throw new Error(`openssl ${args[0]} failed: ${result.stderr || result.stdout}`)
-  }
-}
-
-function makeCerts(dir) {
-  const bin = opensslBin()
-  runOpenssl(bin, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '2', '-subj', '/CN=outside-check-ca'], dir)
-  runOpenssl(bin, ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key', '-out', 'server.csr', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], dir)
-  runOpenssl(bin, ['x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'server.pem', '-days', '2', '-copy_extensions', 'copy'], dir)
-  runOpenssl(bin, ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'expired.key', '-out', 'expired.csr', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], dir)
-  runOpenssl(bin, ['x509', '-req', '-in', 'expired.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'expired.pem', '-copy_extensions', 'copy', '-not_before', '20200101000000Z', '-not_after', '20200102000000Z'], dir)
-  return {
-    ca: readFileSync(join(dir, 'ca.pem')),
-    key: readFileSync(join(dir, 'server.key')),
-    cert: readFileSync(join(dir, 'server.pem')),
-    expiredKey: readFileSync(join(dir, 'expired.key')),
-    expiredCert: readFileSync(join(dir, 'expired.pem')),
-  }
-}
 
 function listen(server) {
   return new Promise((resolve, reject) => {
@@ -244,6 +209,67 @@ function combined(result) {
 function assertNoKey(result) {
   assert.equal(combined(result).includes(KEY), false)
 }
+
+test('makeCerts creates an expired stand-in without OpenSSL 3.2 x509 date flags', () => {
+  const real = resolveOpenssl(opensslBin())
+  const shimDir = mkdtempSync(join(tmpdir(), 'outside-check-openssl-shim-'))
+  if (process.platform === 'win32') {
+    writeFileSync(join(shimDir, 'openssl.cmd'), `@echo off
+for %%A in (%*) do (
+  if /I "%%~A"=="-not_before" (
+    echo x509: Use -help for summary. 1>&2
+    exit /b 1
+  )
+  if /I "%%~A"=="-not_after" (
+    echo x509: Use -help for summary. 1>&2
+    exit /b 1
+  )
+)
+"${real}" %*
+`)
+  } else {
+    const shim = join(shimDir, 'openssl')
+    writeFileSync(shim, `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "-not_before" ] || [ "$arg" = "-not_after" ]; then
+    echo "x509: Use -help for summary." >&2
+    exit 1
+  fi
+done
+exec "${real}" "$@"
+`)
+    chmodSync(shim, 0o755)
+  }
+
+  const shim = process.platform === 'win32' ? join(shimDir, 'openssl.cmd') : join(shimDir, 'openssl')
+  const child = join(shimDir, 'make-certs.mjs')
+  writeFileSync(child, `import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { X509Certificate } from 'node:crypto'
+import { makeCerts } from ${JSON.stringify(pathToFileURL(join(here, 'outside-check-certs.mjs')).href)}
+
+const dir = mkdtempSync(join(tmpdir(), 'outside-check-openssl30-'))
+const certs = makeCerts(dir)
+const expired = new X509Certificate(certs.expiredCert)
+const current = new X509Certificate(certs.cert)
+if (Date.parse(expired.validTo) >= Date.now()) {
+  throw new Error('expired stand-in is still valid: ' + expired.validTo)
+}
+if (Date.parse(current.validTo) <= Date.now()) {
+  throw new Error('current stand-in is already expired: ' + current.validTo)
+}
+`)
+
+  const env = { ...process.env, OUTSIDE_CHECK_TEST_OPENSSL: shim }
+  delete env.NODE_TEST_CONTEXT
+  const result = spawnSync(process.execPath, [child], {
+    encoding: 'utf8',
+    env,
+    timeout: 30_000,
+  })
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+})
 
 test('one failure does not send mail', async () => {
   await withStandins(async (ctx) => {
