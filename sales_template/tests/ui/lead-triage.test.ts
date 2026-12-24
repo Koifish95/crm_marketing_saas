@@ -8,6 +8,7 @@ import {
   leadFiltersToQuery,
   leadWaitingText,
   mailtoHref,
+  smsHref,
   telHref,
 } from '../../shared/utils/lead-triage'
 import { LEADS_LIST_DESCRIPTION } from '../../app/utils/leads-list-copy'
@@ -207,6 +208,10 @@ describe('lead triage helpers', () => {
   it('builds a dialable tel: link', () => {
     expect(telHref('(801) 555-0100 ext')).toBe('tel:8015550100')
     expect(telHref('+1 801 555 0100')).toBe('tel:+18015550100')
+  })
+
+  it('builds a text sms: link', () => {
+    expect(smsHref('(801) 555-0100 ext')).toBe('sms:8015550100')
   })
 })
 

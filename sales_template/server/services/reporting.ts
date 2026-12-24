@@ -10,7 +10,7 @@ import {
 import { activityQueueBucket } from '../../shared/utils/queue'
 import { inUtcRange, reportingRange, utcNowMs } from '../../shared/utils/time'
 import { listProposalSummaries, proposalDashboardCounts } from './proposals'
-import { listOpportunities } from './sales'
+import { listOpportunities, listWaitingNewLeads } from './sales'
 
 function ms(value: Date | number | null | undefined) {
   if (value == null) {
@@ -24,6 +24,8 @@ export async function salesDashboard(db: Database, input: {
   startYmd?: string
   endYmd?: string
   nowMs?: number
+  /** False for a Viewer: they can open the dashboard but not Leads. */
+  includeWaitingLeads?: boolean
 } = {}) {
   const nowMs = input.nowMs ?? utcNowMs()
   const preset = input.preset || 'this_month'
@@ -215,6 +217,9 @@ export async function salesDashboard(db: Database, input: {
         nextActivity: row.nextActivity,
       })),
     },
+    ...(input.includeWaitingLeads === false
+      ? {}
+      : { waitingLeads: await listWaitingNewLeads(db) }),
   }
 }
 
