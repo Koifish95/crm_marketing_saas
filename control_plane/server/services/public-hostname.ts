@@ -6,6 +6,7 @@ import { relaunchRegisteredEnvironment } from './docker-relaunch'
 import { environmentOriginUpdates, publicEnvSettings, patchProvisionedEnvFile } from './provision-env'
 import { generateProductionEdgeFilesFromRegistry } from './production-edge-sync'
 import { edgeRoot } from './production-edge'
+import { isMarketingSiteHostname, marketingSiteHostnameSet } from './marketing-site-edge'
 import { autoCertificateEnabled, type CertificateIssuer, type CertificateResult, ensureHostnameCertificate } from './edge-certificate'
 import { getRegisteredEnvironment, listRegisteredEnvironments } from './registry'
 
@@ -41,6 +42,16 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
   }
   if (!canHavePublicHostname(row.type)) {
     throw new HostnameError('Public hostnames are assigned to PROD and DEV environments only.', 409)
+  }
+  try {
+    if (isMarketingSiteHostname(hostname)) {
+      throw new HostnameError(`Hostname ${hostname} is reserved for the Nuxxion marketing site and cannot be assigned to an environment.`)
+    }
+  } catch (error) {
+    if (error instanceof HostnameError) {
+      throw error
+    }
+    throw new HostnameError(error instanceof Error ? error.message : 'Marketing site hostname settings are invalid.')
   }
   const [taken] = await db.select({ id: environments.id }).from(environments)
     .where(and(eq(environments.publicHostname, hostname), ne(environments.id, id)))
@@ -179,6 +190,13 @@ export async function autoAssignPublicHostname(db: Database, row: {
   const taken = new Set((await listRegisteredEnvironments(db))
     .map(item => item.publicHostname)
     .filter((value): value is string => Boolean(value)))
+  try {
+    for (const reserved of marketingSiteHostnameSet()) {
+      taken.add(reserved)
+    }
+  } catch (error) {
+    return { id: row.id, hostname: '', error: error instanceof Error ? error.message : 'Marketing site hostname settings are invalid.' }
+  }
   const hostname = defaultPublicHostname({
     customerSlug: row.customer.slug,
     productId: row.productInstance.productId,

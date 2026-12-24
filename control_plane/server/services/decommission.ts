@@ -1,6 +1,7 @@
 import type { Database } from '../database'
 import { decommissionRegisteredEnvironment } from './docker-relaunch'
 import { generateProductionEdgeFilesFromRegistry } from './production-edge-sync'
+import { readMarketingSiteEdge } from './marketing-site-edge'
 import { recordOperatorEvent } from './operator-events'
 import { setLifecycleStatus } from './provision-runtime'
 import { getRegisteredEnvironment, listRegisteredEnvironments } from './registry'
@@ -43,7 +44,7 @@ export async function decommissionEnvironment(db: Database, id: string, filesRoo
     environmentId: row.id,
   })
   const remaining = await listRegisteredEnvironments(db)
-  if (row.publicHostname || remaining.some(item => item.publicHostname) || process.env.EDGE_ROOT) {
+  if (row.publicHostname || remaining.some(item => item.publicHostname) || process.env.EDGE_ROOT || readMarketingSiteEdge()) {
     generateProductionEdgeFilesFromRegistry(remaining, {
       kind: row.node.kind === 'vps' ? 'vps' : 'laptop',
     })

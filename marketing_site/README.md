@@ -43,6 +43,6 @@ With the URL or key blank, forwarding is off: the form still validates and ackno
 
 `NUXT_PUBLIC_ANALYTICS_ENABLED` defaults to false. No analytics vendor is loaded.
 
-Do not deploy this app onto the customer VPS from this phase. The Dockerfile builds this app alone and is not wired into customer compose.
+The site is not live yet. The operator puts it on the hosting node with `pnpm vps site-deploy` after filling `/etc/sic/marketing-site.env` and the Control Plane `MARKETING_SITE_HOSTNAMES` setting. The Dockerfile builds this app alone and is not wired into customer compose. `GET /api/health` returns `{ ok, releaseId }` from the `RELEASE_ID` build argument.
 
 The site shows no product screenshots. The earlier Martial Arts screens showed counts, percentages, a dollar figure and seeded names, which the site may not publish; add screens back only once they show none of those.

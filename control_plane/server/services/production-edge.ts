@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { repoRoot } from './docker-relaunch'
 import { edgeProxyMode, type HostingNodeKind } from './hosting-node'
 import { assertPublicHostname, canHavePublicHostname } from '../../shared/utils/public-hostname'
+import { readMarketingSiteEdge, type MarketingSiteEdge } from './marketing-site-edge'
 
 export const CONTROL_PLANE_PORT = 52100
 export const EDGE_NGINX_CONTAINER = 'sic-production-edge'
@@ -21,6 +22,44 @@ export type EdgeGeneration = {
   composeDesktop: string
   routes: EdgeRoute[]
   proxyMode: 'host-network' | 'docker-desktop'
+}
+
+export type ProductionEdgeDocker = {
+  containerRunning: () => boolean
+  nginxTest: () => { ok: boolean, output: string }
+  nginxReload: () => { ok: boolean, output: string }
+}
+
+const defaultProductionEdgeDocker: ProductionEdgeDocker = {
+  containerRunning() {
+    const inspect = spawnSync('docker', ['inspect', '-f', '{{.State.Running}}', EDGE_NGINX_CONTAINER], { encoding: 'utf8' })
+    return inspect.status === 0 && inspect.stdout.trim() === 'true'
+  },
+  nginxTest() {
+    const test = spawnSync('docker', ['exec', EDGE_NGINX_CONTAINER, 'nginx', '-t'], { encoding: 'utf8' })
+    return { ok: test.status === 0, output: (test.stderr || test.stdout || 'nginx -t failed.').trim() }
+  },
+  nginxReload() {
+    const reload = spawnSync('docker', ['exec', EDGE_NGINX_CONTAINER, 'nginx', '-s', 'reload'], { encoding: 'utf8' })
+    return { ok: reload.status === 0, output: (reload.stderr || reload.stdout || 'nginx reload failed.').trim() }
+  },
+}
+
+let productionEdgeDocker: ProductionEdgeDocker = defaultProductionEdgeDocker
+
+export function setProductionEdgeDockerForTests(docker: ProductionEdgeDocker | null) {
+  productionEdgeDocker = docker || defaultProductionEdgeDocker
+}
+
+function talksToLiveEdge(edgeDir: string) {
+  if (productionEdgeDocker !== defaultProductionEdgeDocker) {
+    return true
+  }
+  return resolve(edgeDir) === resolve(edgeRoot())
+}
+
+function shouldValidateNginx(edgeDir: string) {
+  return talksToLiveEdge(edgeDir) && productionEdgeDocker.containerRunning()
 }
 
 export function edgeRoot(root = repoRoot()) {
@@ -106,12 +145,94 @@ function vhostHttps(route: EdgeRoute, upstream: string) {
   }`
 }
 
+function marketingHttp(hostname: string, canonical: string, isCanonical: boolean, hasCert: boolean) {
+  const redirect = hasCert
+    ? (isCanonical
+        ? `    location / {
+      return 301 https://$host$request_uri;
+    }`
+        : `    location / {
+      return 301 https://${canonical}$request_uri;
+    }`)
+    : `    location / {
+      add_header Content-Type text/plain;
+      return 503 "TLS certificate is not installed yet for this hostname.\\n";
+    }`
+  return `  server {
+    listen 80;
+    server_name ${escapeServerName(hostname)};
+
+    location /.well-known/acme-challenge/ {
+      root /var/www/acme;
+    }
+
+${redirect}
+  }`
+}
+
+function marketingCanonicalHttps(hostname: string, upstream: string) {
+  const name = escapeServerName(hostname)
+  return `  server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${name};
+
+    ssl_certificate /etc/nginx/certs/${name}/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/${name}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    location /.well-known/acme-challenge/ {
+      root /var/www/acme;
+    }
+
+    location / {
+      proxy_pass ${upstream};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+    }
+  }`
+}
+
+function marketingAliasHttps(hostname: string, canonical: string) {
+  const name = escapeServerName(hostname)
+  return `  server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${name};
+
+    ssl_certificate /etc/nginx/certs/${name}/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/${name}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    location / {
+      return 301 https://${canonical}$request_uri;
+    }
+  }`
+}
+
 export function renderNginxConf(input: {
   routes: readonly EdgeRoute[]
   proxyMode?: 'host-network' | 'docker-desktop'
   hasCertificate?: (hostname: string) => boolean
+  marketingSite?: MarketingSiteEdge | null
 }) {
   const mode = input.proxyMode || edgeProxyMode()
+  const marketingSite = input.marketingSite === undefined ? null : input.marketingSite
   const blocks = [
     `worker_processes auto;
 error_log /var/log/nginx/error.log warn;
@@ -161,6 +282,26 @@ http {
     blocks.push(vhostHttp(route, hasCert))
     if (hasCert) {
       blocks.push(vhostHttps(route, upstream))
+    }
+  }
+
+  if (marketingSite) {
+    const customerNames = new Set(input.routes.map(route => route.hostname))
+    for (const hostname of marketingSite.hostnames) {
+      if (customerNames.has(hostname)) {
+        throw new Error(`Hostname ${hostname} is configured as a marketing site name and is also assigned to an environment.`)
+      }
+    }
+    const upstream = proxyUpstream(marketingSite.port, mode)
+    for (const hostname of marketingSite.hostnames) {
+      const isCanonical = hostname === marketingSite.canonical
+      const hasCert = input.hasCertificate?.(hostname) ?? false
+      blocks.push(marketingHttp(hostname, marketingSite.canonical, isCanonical, hasCert))
+      if (hasCert) {
+        blocks.push(isCanonical
+          ? marketingCanonicalHttps(hostname, upstream)
+          : marketingAliasHttps(hostname, marketingSite.canonical))
+      }
     }
   }
 
@@ -226,17 +367,23 @@ export function routesFromEnvironments(rows: readonly {
     .sort((left, right) => left.hostname.localeCompare(right.hostname))
 }
 
+function resolveMarketingSite(input: { marketingSite?: MarketingSiteEdge | null }) {
+  return input.marketingSite === undefined ? readMarketingSiteEdge() : input.marketingSite
+}
+
 export function generateProductionEdge(input: {
   routes: readonly EdgeRoute[]
   kind?: HostingNodeKind
   edgeDir?: string
   hasCertificate?: (hostname: string) => boolean
+  marketingSite?: MarketingSiteEdge | null
 }): EdgeGeneration {
   const proxyMode = edgeProxyMode(input.kind)
   const edgeDir = input.edgeDir || edgeRoot()
   const hasCertificate = input.hasCertificate || ((hostname: string) => hostnameHasCertificate(hostname, edgeDir))
+  const marketingSite = resolveMarketingSite(input)
   return {
-    nginxConf: renderNginxConf({ routes: input.routes, proxyMode, hasCertificate }),
+    nginxConf: renderNginxConf({ routes: input.routes, proxyMode, hasCertificate, marketingSite }),
     composeLinux: renderEdgeCompose('host-network'),
     composeDesktop: renderEdgeCompose('docker-desktop'),
     routes: [...input.routes],
@@ -244,19 +391,39 @@ export function generateProductionEdge(input: {
   }
 }
 
+function restoreNginxConf(path: string, previous: string | null) {
+  if (previous === null) {
+    if (existsSync(path)) {
+      unlinkSync(path)
+    }
+    return
+  }
+  writeFileSync(path, previous, 'utf8')
+}
+
 export function writeProductionEdge(input: {
   routes: readonly EdgeRoute[]
   kind?: HostingNodeKind
   edgeDir?: string
   hasCertificate?: (hostname: string) => boolean
+  marketingSite?: MarketingSiteEdge | null
 }) {
   const edgeDir = input.edgeDir || edgeRoot()
   mkdirSync(join(edgeDir, 'certs'), { recursive: true })
   mkdirSync(join(edgeDir, 'acme'), { recursive: true })
   const generated = generateProductionEdge({ ...input, edgeDir })
-  writeFileSync(join(edgeDir, 'nginx.conf'), generated.nginxConf, 'utf8')
+  const nginxPath = join(edgeDir, 'nginx.conf')
+  const previous = existsSync(nginxPath) ? readFileSync(nginxPath, 'utf8') : null
+  writeFileSync(nginxPath, generated.nginxConf, 'utf8')
   writeFileSync(join(edgeDir, 'docker-compose.yml'), generated.composeLinux, 'utf8')
   writeFileSync(join(edgeDir, 'docker-compose.desktop.yml'), generated.composeDesktop, 'utf8')
+  if (shouldValidateNginx(edgeDir)) {
+    const test = productionEdgeDocker.nginxTest()
+    if (!test.ok) {
+      restoreNginxConf(nginxPath, previous)
+      throw new Error(test.output || 'nginx -t failed.')
+    }
+  }
   return { ...generated, edgeDir }
 }
 
@@ -290,17 +457,16 @@ export function generateSelfSignedCertificate(hostname: string, root = edgeRoot(
 }
 
 export function reloadProductionEdge(edgeDir = edgeRoot()) {
-  const inspect = spawnSync('docker', ['inspect', '-f', '{{.State.Running}}', EDGE_NGINX_CONTAINER], { encoding: 'utf8' })
-  if (inspect.status !== 0 || inspect.stdout.trim() !== 'true') {
+  if (!talksToLiveEdge(edgeDir) || !productionEdgeDocker.containerRunning()) {
     return { reloaded: false, reason: 'edge container is not running' as const }
   }
-  const test = spawnSync('docker', ['exec', EDGE_NGINX_CONTAINER, 'nginx', '-t'], { encoding: 'utf8' })
-  if (test.status !== 0) {
-    throw new Error(test.stderr || test.stdout || 'nginx -t failed.')
+  const test = productionEdgeDocker.nginxTest()
+  if (!test.ok) {
+    throw new Error(test.output || 'nginx -t failed.')
   }
-  const reload = spawnSync('docker', ['exec', EDGE_NGINX_CONTAINER, 'nginx', '-s', 'reload'], { encoding: 'utf8' })
-  if (reload.status !== 0) {
-    throw new Error(reload.stderr || reload.stdout || 'nginx reload failed.')
+  const reload = productionEdgeDocker.nginxReload()
+  if (!reload.ok) {
+    throw new Error(reload.output || 'nginx reload failed.')
   }
   void edgeDir
   return { reloaded: true as const }

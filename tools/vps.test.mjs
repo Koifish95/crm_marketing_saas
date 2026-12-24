@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
-import { forwardArgs, normalizeConfig, parseListenPorts, parseStatus, sshArgs, systemctlCommand } from './vps.mjs'
+import { COMMANDS, forwardArgs, normalizeConfig, parseListenPorts, parseStatus, sshArgs, systemctlCommand } from './vps.mjs'
 
 test('parseListenPorts keeps loopback customer ports only', () => {
   const text = [
@@ -52,6 +52,10 @@ test('parseStatus reports healthy only when active and HTTP 200', () => {
   assert.equal(parseStatus('active=active\nhttp=200\nhost=x').healthy, true)
   assert.equal(parseStatus('active=active\nhttp=000\n').healthy, false)
   assert.equal(parseStatus('active=inactive\nhttp=200\n').healthy, false)
+})
+
+test('COMMANDS include the marketing site deploy, status, and rollback', () => {
+  assert.deepEqual(COMMANDS.slice(-3), ['site-deploy', 'site-status', 'site-rollback'])
 })
 
 test('parseStatus picks the matching timestamp and normalizes http', () => {

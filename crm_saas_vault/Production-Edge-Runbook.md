@@ -100,3 +100,5 @@ sales-a.example.com   → Sales A PROD host port
 Each environment keeps its own sqlite volume, assets volume, secrets, and container. Routing is hostname → port, not a shared database.
 
 Decommission regenerates nginx without that hostname. Volumes stay. Never `down -v`.
+
+When `MARKETING_SITE_HOSTNAMES` is set, every regeneration also keeps the Nuxxion marketing-site server blocks. The first name is canonical and proxies to `MARKETING_SITE_PORT` (default 52050). Every other listed name redirects with 301 to `https://{canonical}` and keeps the path and query. The site's HTTPS block sends HSTS without `includeSubDomains`. A blank hostname list leaves the generated file identical to the customer-only file. `POST http://127.0.0.1:52100/api/production-edge/sync` regenerates the file, issues any missing certificate when `EDGE_AUTO_CERT` is on, reloads nginx, and relaunches no environment. The site itself is put live with `pnpm vps site-deploy` ([[How-to-Run#Put the Nuxxion site live]]). It is not live yet.

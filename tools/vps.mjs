@@ -1,12 +1,16 @@
 #!/usr/bin/env node
-// Nuxxion VPS helper: test SSH, check, start, stop, restart, tunnel, and deploy
-// the Control Plane (systemd `sic-control-plane`). No dependencies; uses the
-// system `ssh` and `git`. It never runs Docker and never touches customer environments.
+// Nuxxion VPS helper: test SSH, check, start, stop, restart, tunnel, deploy
+// the Control Plane (systemd `sic-control-plane`), and deploy / inspect / roll
+// back the Nuxxion marketing site. No dependencies; uses the system `ssh` and
+// `git`. It never runs Docker locally and never touches customer environments.
 //
 //   pnpm vps                 menu
 //   pnpm vps <command>       test | status | start | stop | restart | tunnel | deploy
+//                            | site-deploy | site-status | site-rollback
 //   pnpm vps deploy [ref]    deploy a pushed commit (default origin/working)
-//   --yes                    skip the confirmation on stop / restart / deploy
+//   pnpm vps site-deploy [ref]
+//   --yes                    skip the confirmation on stop / restart / deploy / site-deploy / site-rollback
+//   --without-intake         allow site-deploy when the lead intake URL or key is blank
 
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -18,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 
 export const SERVICE = 'sic-control-plane'
 export const REMOTE_PORT = 52100
-export const COMMANDS = ['test', 'status', 'start', 'stop', 'restart', 'tunnel', 'deploy']
+export const COMMANDS = ['test', 'status', 'start', 'stop', 'restart', 'tunnel', 'deploy', 'site-deploy', 'site-status', 'site-rollback']
 export const BRANCH = 'working'
 export const REMOTE_ROOT = '/opt/sic/crm_marketing_saas'
 // Customer environments publish on loopback in this range (the Control Plane allocates from 52200).
@@ -28,6 +32,7 @@ export const ENV_PORT_MAX = 52299
 const here = dirname(fileURLToPath(import.meta.url))
 const REPO = join(here, '..')
 const DEPLOY_SCRIPT = join(REPO, 'deploy', 'hosting-node', 'deploy-control-plane.sh')
+const SITE_SCRIPT = join(REPO, 'deploy', 'hosting-node', 'deploy-marketing-site.sh')
 const CONFIG_PATH = join(here, 'vps.config.json')
 const EXAMPLE_PATH = join(here, 'vps.config.example.json')
 
@@ -172,7 +177,33 @@ function portFree(port) {
   })
 }
 
-async function run(command, cfg, { yes, refArg }) {
+function streamRemoteScript(cfg, scriptPath, remoteArgs) {
+  const sudo = cfg.user === 'root' ? '' : 'sudo -n '
+  const child = spawn('ssh', [...sshArgs(cfg), `${sudo}bash -s -- ${remoteArgs}`], { stdio: ['pipe', 'inherit', 'inherit'] })
+  child.stdin.end(readFileSync(scriptPath, 'utf8').replace(/\r\n/g, '\n'))
+  return new Promise(resolve => child.on('exit', code => resolve(code ?? 1)))
+}
+
+async function resolveWorkingCommit(refArg) {
+  const ref = refArg || `origin/${BRANCH}`
+  const fetched = git(['fetch', '--quiet', 'origin', BRANCH])
+  if (!fetched.ok) {
+    console.log(`git fetch failed: ${fetched.err}`)
+    return null
+  }
+  const target = git(['rev-parse', '--verify', `${ref}^{commit}`])
+  if (!target.ok) {
+    console.log(`Unknown ref ${ref}.`)
+    return null
+  }
+  if (!git(['merge-base', '--is-ancestor', target.out, `origin/${BRANCH}`]).ok) {
+    console.log(`${target.out.slice(0, 12)} is not on origin/${BRANCH}. Push it first; the VPS only deploys from GitHub.`)
+    return null
+  }
+  return target.out
+}
+
+async function run(command, cfg, { yes, refArg, withoutIntake }) {
   switch (command) {
     case 'test': {
       const r = remote(cfg, 'echo ok; hostname; uptime -p')
@@ -238,43 +269,48 @@ async function run(command, cfg, { yes, refArg }) {
       }))
     }
     case 'deploy': {
-      const ref = refArg || `origin/${BRANCH}`
-      const fetched = git(['fetch', '--quiet', 'origin', BRANCH])
-      if (!fetched.ok) {
-        console.log(`git fetch failed: ${fetched.err}`)
-        return 1
-      }
-      const target = git(['rev-parse', '--verify', `${ref}^{commit}`])
-      if (!target.ok) {
-        console.log(`Unknown ref ${ref}.`)
-        return 1
-      }
-      if (!git(['merge-base', '--is-ancestor', target.out, `origin/${BRANCH}`]).ok) {
-        console.log(`${target.out.slice(0, 12)} is not on origin/${BRANCH}. Push it first; the VPS only deploys from GitHub.`)
-        return 1
-      }
+      const target = await resolveWorkingCommit(refArg)
+      if (!target) return 1
       const current = remote(cfg, `git -C ${REMOTE_ROOT} rev-parse HEAD`)
       if (current.code === 255 || current.code === -1) {
         console.log(`SSH failed: ${current.stderr}`)
         return 1
       }
       const from = current.stdout.trim()
-      if (from === target.out) {
+      if (from === target) {
         console.log(`The VPS is already on ${from.slice(0, 12)}. Deploying again rebuilds and restarts the Control Plane.`)
       } else {
-        console.log(`VPS: ${from.slice(0, 12) || 'unknown'} -> ${target.out.slice(0, 12)}`)
-        const log = git(['log', '--oneline', '--no-decorate', '-20', `${from}..${target.out}`])
+        console.log(`VPS: ${from.slice(0, 12) || 'unknown'} -> ${target.slice(0, 12)}`)
+        const log = git(['log', '--oneline', '--no-decorate', '-20', `${from}..${target}`])
         if (log.ok && log.out) console.log(log.out)
       }
-      if (!yes && !(await confirm(`Deploy ${target.out.slice(0, 12)} to ${cfg.host}? The Control Plane restarts (about a minute down). Customer apps keep running.`))) {
+      if (!yes && !(await confirm(`Deploy ${target.slice(0, 12)} to ${cfg.host}? The Control Plane restarts (about a minute down). Customer apps keep running.`))) {
         console.log('Cancelled.')
         return 0
       }
       // Stream the workstation's copy of the script, so a commit that adds or changes it deploys with it.
-      const sudo = cfg.user === 'root' ? '' : 'sudo -n '
-      const child = spawn('ssh', [...sshArgs(cfg), `${sudo}bash -s -- ${target.out}`], { stdio: ['pipe', 'inherit', 'inherit'] })
-      child.stdin.end(readFileSync(DEPLOY_SCRIPT, 'utf8').replace(/\r\n/g, '\n'))
-      return await new Promise(resolve => child.on('exit', code => resolve(code ?? 1)))
+      return await streamRemoteScript(cfg, DEPLOY_SCRIPT, target)
+    }
+    case 'site-deploy': {
+      const target = await resolveWorkingCommit(refArg)
+      if (!target) return 1
+      console.log(`Marketing site: deploy ${target.slice(0, 12)} to ${cfg.host}. Customer apps keep running.`)
+      if (!yes && !(await confirm(`Deploy the Nuxxion site ${target.slice(0, 12)} to ${cfg.host}?`))) {
+        console.log('Cancelled.')
+        return 0
+      }
+      const extra = withoutIntake ? ' --without-intake' : ''
+      return await streamRemoteScript(cfg, SITE_SCRIPT, `deploy ${target}${extra}`)
+    }
+    case 'site-status': {
+      return await streamRemoteScript(cfg, SITE_SCRIPT, 'status')
+    }
+    case 'site-rollback': {
+      if (!yes && !(await confirm(`Roll the Nuxxion site on ${cfg.host} back to the previous image?`))) {
+        console.log('Cancelled.')
+        return 0
+      }
+      return await streamRemoteScript(cfg, SITE_SCRIPT, 'rollback')
     }
     default:
       console.log(`Unknown command "${command}". Use: ${COMMANDS.join(' | ')}`)
@@ -291,6 +327,9 @@ async function menu(cfg) {
     ['restart', 'Restart Control Plane'],
     ['tunnel', `Open tunnel (browse http://localhost:${cfg.localPort} and environments)`],
     ['deploy', `Deploy origin/${BRANCH} to the VPS`],
+    ['site-deploy', `Deploy the Nuxxion site from origin/${BRANCH}`],
+    ['site-status', 'Show the live Nuxxion site commit and whether it answers'],
+    ['site-rollback', 'Return the Nuxxion site to the previous image'],
   ]
   for (;;) {
     console.log(`\nNuxxion VPS ${cfg.user}@${cfg.host}`)
@@ -314,13 +353,14 @@ async function menu(cfg) {
 async function main() {
   const args = process.argv.slice(2)
   const yes = args.includes('--yes') || args.includes('-y')
+  const withoutIntake = args.includes('--without-intake')
   const [command, refArg] = args.filter(a => !a.startsWith('-'))
   if (args.includes('--help') || args.includes('-h')) {
-    console.log(`Usage: pnpm vps [${COMMANDS.join('|')}] [ref] [--yes]   (no command = menu)`)
+    console.log(`Usage: pnpm vps [${COMMANDS.join('|')}] [ref] [--yes] [--without-intake]   (no command = menu)`)
     return 0
   }
   const cfg = loadConfig()
-  return command ? run(command, cfg, { yes, refArg }) : menu(cfg)
+  return command ? run(command, cfg, { yes, refArg, withoutIntake }) : menu(cfg)
 }
 
 const isEntry = process.argv[1]

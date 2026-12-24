@@ -11,6 +11,7 @@ import {
   stopRegisteredEnvironment,
 } from './docker-relaunch'
 import { generateProductionEdgeFilesFromRegistry } from './production-edge-sync'
+import { readMarketingSiteEdge } from './marketing-site-edge'
 import { recordOperatorEvent } from './operator-events'
 import { getRegisteredEnvironment, listRegisteredEnvironments } from './registry'
 import { probeRegisteredHealth } from './health'
@@ -185,7 +186,7 @@ export async function archiveAndDeleteEnvironment(db: Database, id: string, inpu
   }).where(eq(environments.id, row.id))
 
   const remaining = await listRegisteredEnvironments(db)
-  if (row.publicHostname || remaining.some(item => item.publicHostname) || process.env.EDGE_ROOT) {
+  if (row.publicHostname || remaining.some(item => item.publicHostname) || process.env.EDGE_ROOT || readMarketingSiteEdge()) {
     generateProductionEdgeFilesFromRegistry(remaining, {
       kind: row.node.kind === 'vps' ? 'vps' : 'laptop',
     })
