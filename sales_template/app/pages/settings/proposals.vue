@@ -112,7 +112,7 @@ async function submit() {
       draft.value = toDraft(letterhead.value)
     }
     savedLabel.value = savedAtLabel(new Date())
-    notice.value = 'Saved. These seller details now print on Proposals from this app.'
+    notice.value = 'Saved. Proposals you issue from now on use these details.'
   } catch (caught: unknown) {
     formError.value = apiErrorMessage(caught, 'Could not save letterhead.')
   } finally {
@@ -138,7 +138,7 @@ async function uploadLogo(event: Event) {
     await $fetch('/api/settings/proposals/logo', { method: 'POST', body })
     await refresh()
     logoVersion.value += 1
-    notice.value = 'Logo saved. Leave it empty for a text-only Proposal.'
+    notice.value = 'Logo saved.'
   } catch (caught: unknown) {
     logoError.value = apiErrorMessage(caught, 'Could not upload logo.')
   } finally {
@@ -154,7 +154,7 @@ async function removeLogo() {
     await $fetch('/api/settings/proposals/logo', { method: 'DELETE' })
     await refresh()
     confirmingRemove.value = false
-    notice.value = 'Logo removed. Text-only letterhead remains valid.'
+    notice.value = 'Logo removed. New proposals print without one.'
   } catch (caught: unknown) {
     logoError.value = apiErrorMessage(caught, 'Could not remove logo.')
   } finally {
@@ -172,7 +172,7 @@ function invalid(key: string) {
     <AppPageHeader
       eyebrow="Settings · Send proposals"
       title="Proposal letterhead"
-      description="The seller details this app prints on Sales Proposals. Use your own business, not a customer."
+      description="The business details printed on your proposals. Use your own business, not a customer’s."
     >
       <template #actions>
         <NuxtLink
@@ -230,7 +230,7 @@ function invalid(key: string) {
               v-else
               class="text-sm text-muted"
             >
-              No logo. Text-only Proposals are valid.
+              No logo. Your proposals print without one.
             </p>
           </div>
           <AppField
@@ -367,7 +367,7 @@ function invalid(key: string) {
 
         <AppPanel
           title="Terms on new drafts"
-          description="Copied onto new Drafts. Staff may override per Proposal."
+          description="Added to every new draft. You can change it on each proposal."
         >
           <AppField
             label="Default terms / legal footer"

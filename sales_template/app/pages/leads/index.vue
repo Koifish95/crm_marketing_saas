@@ -342,7 +342,7 @@ async function create() {
     <AppEmpty
       v-else-if="!leads?.length"
       title="No leads yet"
-      description="Website and public-intake leads appear here. You can also add one by hand."
+      description="People who contact you through your website or inquiry form appear here. You can also add one by hand."
     >
       <AppButton @click="openCreate">
         New lead
@@ -428,19 +428,19 @@ async function create() {
             <span
               v-if="!lead.email && !lead.phone"
               class="text-muted [overflow-wrap:anywhere]"
-            >{{ lead.reachabilityNote || 'Reachability on file' }}</span>
+            >{{ lead.reachabilityNote || 'No email or phone' }}</span>
           </div>
         </div>
       </li>
     </SalesRowGroup>
     <p class="text-xs text-muted">
-      Stages {{ LEAD_STAGES.map(leadStageLabel).join(' → ') }}. Convert is an explicit action, not a stage button.
+      Leads move through these stages: {{ LEAD_STAGES.map(leadStageLabel).join(' → ') }}.
     </p>
 
     <SalesDrawer
       v-model:open="creating"
       title="New lead"
-      description="For inbound interest. Outbound work starts from a Company."
+      description="For someone who contacted you. If you are reaching out first, start with a company."
     >
       <form
         class="grid gap-4"

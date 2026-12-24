@@ -109,7 +109,7 @@ async function create() {
     <div class="sm:col-span-2">
       <AppField
         label="Amount (USD)"
-        hint="Optional one-time line. Prefer commercial lines for MRR + setup."
+        hint="Optional one-time price. You can add monthly and setup prices on the full record."
         :error="errors.amount"
       >
         <input

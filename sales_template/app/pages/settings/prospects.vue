@@ -140,7 +140,7 @@ function errorClass(key: string) {
     <AppPageHeader
       eyebrow="Settings · Find and contact businesses"
       title="Prospect desk"
-      description="Who to look for, one mailbox, three messages, and a hard daily cap. Nothing is sent to a business until you approve it."
+      description="Choose who to look for, the mailbox to send from, the three messages, and the most emails to send in a day. Nothing is sent to a business until you approve it."
     >
       <template #actions>
         <NuxtLink
@@ -370,7 +370,7 @@ function errorClass(key: string) {
 
       <AppPanel
         title="Messages"
-        description="Three touches per approved business. An open never sends the next touch."
+        description="Each business you approve gets up to three emails."
       >
         <div class="space-y-6">
           <div class="sales-form">
@@ -410,7 +410,7 @@ function errorClass(key: string) {
             </AppField>
           </div>
           <p class="text-sm text-muted">
-            Placeholders: &#123;&#123;business&#125;&#125;, &#123;&#123;city&#125;&#125;, &#123;&#123;address&#125;&#125;, &#123;&#123;unsubscribe&#125;&#125;. An open never sends the next touch.
+            Placeholders: &#123;&#123;business&#125;&#125;, &#123;&#123;city&#125;&#125;, &#123;&#123;address&#125;&#125;, &#123;&#123;unsubscribe&#125;&#125;.
           </p>
           <fieldset
             v-for="(template, index) in draft.form.templates"

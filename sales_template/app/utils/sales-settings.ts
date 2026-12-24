@@ -79,7 +79,7 @@ const TASKS: Array<Omit<SettingsTaskGroup, 'sections'> & { ids: string[] }> = [
   { key: 'leads', title: 'Take in leads', description: 'What the public form asks, and who hears about each new lead.', ids: ['intake', 'screening'] },
   { key: 'prospects', title: 'Find and contact businesses', description: 'Who the prospect desk looks for, the mailbox, and how fast it sends.', ids: ['prospects'] },
   { key: 'proposals', title: 'Send proposals', description: 'The business details printed on every Proposal.', ids: ['proposals'] },
-  { key: 'access', title: 'Decide who can do what', description: 'Access Rights that Sales checks on every page and action.', ids: ['access'] },
+  { key: 'access', title: 'Decide who can do what', description: 'What each person can see and change.', ids: ['access'] },
 ]
 
 function sectionKey(section: SettingsSectionLike) {
@@ -101,7 +101,7 @@ export function groupSettingsByTask(sections: SettingsSectionLike[]): SettingsTa
     }
   }
   if (other.length) {
-    groups.push({ key: 'other', title: 'Other settings', description: 'Sections registered by other parts of the app.', sections: other })
+    groups.push({ key: 'other', title: 'Other settings', description: 'Everything else you can set up.', sections: other })
   }
   return groups.filter(group => group.sections.length)
 }

@@ -101,10 +101,10 @@ const deliveryNote = computed(() => {
     return ''
   }
   if (!delivery.emailConfigured) {
-    return 'Email sending is not set up for this environment, so no lead emails go out.'
+    return 'Email sending is not set up, so no lead emails go out.'
   }
   if (delivery.source === 'none') {
-    return 'No lead emails go out from this environment until an address is added here.'
+    return 'No lead emails go out until you add an address here.'
   }
   const who = delivery.to.join(', ')
   return delivery.source === 'settings'

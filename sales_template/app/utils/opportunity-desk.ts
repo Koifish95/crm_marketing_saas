@@ -126,7 +126,7 @@ export function opportunityOneTimeLabel(cents: number | null | undefined) {
 }
 
 export function opportunityRecurringLabel(cents: number | null | undefined) {
-  return cents == null ? 'No recurring amount' : `${formatUsdGrouped(cents)}/mo recurring`
+  return cents == null ? 'No monthly amount' : `${formatUsdGrouped(cents)} per month`
 }
 
 export function opportunityDueLabel(dueAt: string | Date | null | undefined) {

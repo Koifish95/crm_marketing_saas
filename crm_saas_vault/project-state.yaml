@@ -173,6 +173,8 @@ notes:
   sales_lead_call_results_date: 2026-12-24
   sales_lead_delete_restore: code_shipped
   sales_lead_delete_restore_date: 2026-12-24
+  sales_plain_words: code_shipped
+  sales_plain_words_date: 2026-12-24
   sales_lead_retention_note: Sales-Lead-Retention.md
   sales_prospect_owner_alerts: code_shipped
   sales_prospect_owner_alerts_date: 2026-12-24

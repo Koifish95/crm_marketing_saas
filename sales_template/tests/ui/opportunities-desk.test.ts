@@ -250,9 +250,9 @@ describe('opportunities desk: search', () => {
 describe('opportunities desk: rows', () => {
   it('shows one-time and recurring separately and never invents $0 for missing amounts', () => {
     expect(opportunityOneTimeLabel(null)).toBe('No one-time amount')
-    expect(opportunityRecurringLabel(undefined)).toBe('No recurring amount')
+    expect(opportunityRecurringLabel(undefined)).toBe('No monthly amount')
     expect(opportunityOneTimeLabel(150000)).toBe('$1,500.00 one-time')
-    expect(opportunityRecurringLabel(0)).toBe('$0.00/mo recurring')
+    expect(opportunityRecurringLabel(0)).toBe('$0.00 per month')
   })
 
   it('labels the next action and flags overdue / due today', () => {

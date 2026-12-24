@@ -19,12 +19,12 @@ const groups = groupSettingsByTask(listSettingsSections())
     <AppPageHeader
       eyebrow="Administration"
       title="Settings"
-      description="Grouped by the job you are doing. Each page saves on its own and asks before you leave with unsaved changes."
+      description="Choose what you want to set up. Each page has its own save button."
     />
     <AppEmpty
       v-if="!groups.length"
       title="No settings sections"
-      description="Nothing has registered a settings page for this app."
+      description="There is nothing to set up here yet."
     />
     <div
       v-else

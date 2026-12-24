@@ -121,7 +121,7 @@ function invalid(key: string) {
     <AppPageHeader
       eyebrow="Settings · Take in leads"
       title="Public intake"
-      description="Configuration-driven inquiry form. Closed field catalog. Not a customer-facing form builder."
+      description="The inquiry form people fill in to contact you. Choose its words and what it asks."
     >
       <template #actions>
         <NuxtLink
@@ -177,7 +177,7 @@ function invalid(key: string) {
           <span>
             <span class="font-medium text-ink">Accept public submissions on the /inquire page</span>
             <span class="mt-1 block text-muted">
-              This switch controls only the public /inquire page. Your own website's lead form uses its own secret key and keeps working when this is off.
+              This switch controls only the public /inquire page. Your own website's lead form keeps working when this is off.
             </span>
           </span>
         </label>
@@ -185,7 +185,7 @@ function invalid(key: string) {
 
       <AppPanel
         title="What people read"
-        description="Words around the form, the button, and the messages after sending or when intake is off."
+        description="The words around the form, on the button, after sending, and when the form is off."
       >
         <div class="sales-form">
           <AppField
@@ -258,7 +258,7 @@ function invalid(key: string) {
 
       <AppPanel
         title="Form fields"
-        description="Rename, reorder, hide, or require fields from the closed catalog. Lower order numbers come first."
+        description="Rename, reorder, hide, or require fields. Lower order numbers come first."
         :padded="false"
       >
         <ul class="divide-y divide-line">

@@ -5,6 +5,7 @@ import { seedDatabase } from '../../drizzle/seed'
 import { createDb } from '../../server/database'
 import { migrateDatabase } from '../../server/database/migrate'
 import { salesOpportunities, users } from '../../server/database/schema'
+import { addOpportunityLine } from '../../server/services/commercial'
 import { createDraftProposal, issueProposal } from '../../server/services/proposals'
 import { writeProspectDeskConfig } from '../../server/services/prospect-desk-settings'
 import { createManualProspect } from '../../server/services/prospects'
@@ -34,6 +35,7 @@ for (const prospect of PROSPECTS) {
   await createManualProspect(db, { ...prospect, emailEvidence: 'manual', externalId: `screens:${prospect.name}` })
 }
 
+await addOpportunityLine(db, { opportunityId: opportunity.id, description: 'Seasonal care plan', quantity: 1, pricingType: 'monthly', unitPriceCents: 24900 })
 const draft = await createDraftProposal(db, opportunity.id, admin.id)
 await issueProposal(db, draft.proposal.id, admin.id)
 client.close()

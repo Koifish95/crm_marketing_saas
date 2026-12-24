@@ -246,7 +246,7 @@ function printDocument() {
         >
           <section class="proposal-review-card">
             <h2 class="proposal-review-card-title">
-              Snapshot
+              Totals and dates
             </h2>
             <dl class="proposal-review-facts">
               <div>
@@ -254,7 +254,7 @@ function printDocument() {
                 <dd>{{ formatUsdFromCents(document.amountCents) }}</dd>
               </div>
               <div>
-                <dt>Monthly (MRR)</dt>
+                <dt>Per month</dt>
                 <dd>{{ formatUsdFromCents(document.mrrCents) }}</dd>
               </div>
               <div v-if="document.validThrough">

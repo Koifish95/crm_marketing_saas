@@ -113,7 +113,7 @@ export async function renderProposalPdf(document: ProposalDocument): Promise<Buf
   pdf.font('Helvetica').fontSize(9)
   for (const item of document.lines) {
     const priceLabel = item.pricingType === 'monthly'
-      ? `${formatUsdFromCents(item.mrrCents)} MRR`
+      ? `${formatUsdFromCents(item.mrrCents)} per month`
       : formatUsdFromCents(item.oneTimeCents)
     const offer = item.offerName ? ` (${item.offerName})` : ''
     pdf.text(
@@ -127,7 +127,9 @@ export async function renderProposalPdf(document: ProposalDocument): Promise<Buf
   pdf.moveDown()
   pdf.fontSize(11).font('Helvetica-Bold')
   pdf.text(`One-time total  ${formatUsdFromCents(document.amountCents)}`)
-  pdf.text(`Monthly recurring (MRR)  ${formatUsdFromCents(document.mrrCents)}`)
+  if (document.mrrCents) {
+    pdf.text(`Total per month  ${formatUsdFromCents(document.mrrCents)}`)
+  }
   pdf.moveDown()
   pdf.fontSize(10).font('Helvetica')
 

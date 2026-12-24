@@ -122,7 +122,7 @@ defineProps<{
           <span v-if="line.offerName"> ({{ line.offerName }})</span>
           · {{ offerPricingTypeLabel(line.pricingType) }}
           · {{ formatUsdFromCents(line.unitPriceCents) }} each
-          · {{ line.pricingType === 'monthly' ? `${formatUsdFromCents(line.mrrCents)} MRR` : formatUsdFromCents(line.oneTimeCents) }}
+          · {{ line.pricingType === 'monthly' ? `${formatUsdFromCents(line.mrrCents)} per month` : formatUsdFromCents(line.oneTimeCents) }}
         </li>
       </ul>
       <p
@@ -134,8 +134,11 @@ defineProps<{
       <p class="mt-3 font-semibold">
         One-time total {{ formatUsdFromCents(document.amountCents) }}
       </p>
-      <p class="font-semibold">
-        Monthly recurring (MRR) {{ formatUsdFromCents(document.mrrCents) }}
+      <p
+        v-if="document.mrrCents"
+        class="font-semibold"
+      >
+        Total per month {{ formatUsdFromCents(document.mrrCents) }}
       </p>
     </section>
     <section v-if="document.terms">

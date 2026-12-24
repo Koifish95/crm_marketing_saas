@@ -221,14 +221,10 @@ async function noOverflow() {
   throw new Error(`The page is ${found} px wide, so it scrolls sideways at ${width} px: ${await run(() => location.href)}`)
 }
 
-// A line the app itself shows after Won (server/services/sales.ts, opportunityServeHandoff).
-// Only this exact line is let through, and never in a picture.
-const KNOWN_HANDOFF_LINE = 'Add a Martial Arts product instance'
-
 /** What must hold on every page of the journey. */
-async function checkPage(allowed = '') {
+async function checkPage() {
   await noOverflow()
-  const wording = await run(allowed => `${document.title}\n${document.body.innerText}`.replace(allowed, '').match(/martial|academy|dojo|karate|jiu.?jitsu|\bgym\b/i)?.[0], allowed)
+  const wording = await run(() => `${document.title}\n${document.body.innerText}`.match(/martial|academy|dojo|karate|jiu.?jitsu|\bgym\b/i)?.[0])
   if (wording) {
     throw new Error(`Martial Arts wording on a Sales page: "${wording}"`)
   }
@@ -361,7 +357,7 @@ async function step(name, screens, body) {
   const started = Date.now()
   try {
     await body()
-    await checkPage(KNOWN_HANDOFF_LINE)
+    await checkPage()
     results.push({ step: name, ok: true, ms: Date.now() - started })
     console.log(`ok   ${name}`)
   } catch (error) {
@@ -521,6 +517,7 @@ async function journey() {
     await seeText(BUSINESS, '.proposal-review-paper')
     await seeText('Northwind Advisors', '.proposal-review-paper')
     await seeText('$12000.00', '.proposal-review-paper')
+    await seeText('Total per month $249.00', '.proposal-review-paper')
     await shot('proposal')
   })
 
@@ -713,7 +710,6 @@ async function journey() {
     await waitFor('the handoff section', () => Boolean(document.querySelector('#handoff')))
     await seeText(LINE, '#handoff')
     await noOverflow()
-    // No picture here: the handoff list names Martial Arts (KNOWN_HANDOFF_LINE).
   })
 
   await step('lead stays converted and links to its records, with no Convert', [], async () => {
