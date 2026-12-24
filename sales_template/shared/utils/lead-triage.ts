@@ -57,6 +57,10 @@ export function telHref(phone: string) {
   return `tel:${phone.replace(/[^\d+]/g, '')}`
 }
 
+export function smsHref(phone: string) {
+  return `sms:${phone.replace(/[^\d+]/g, '')}`
+}
+
 /** Short "waiting" text, for example "3 h" or "2 d". */
 export function leadWaitingText(since: string | Date | null | undefined, nowMs: number) {
   if (!since) {

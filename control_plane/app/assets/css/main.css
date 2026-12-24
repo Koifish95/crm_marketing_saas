@@ -349,11 +349,16 @@ button.danger,
 .attention-list {
   margin: 0;
   padding-left: 1.1rem;
+  overflow-wrap: anywhere;
 }
 
 .attention-list a {
   color: #1f3a5f;
   font-weight: 650;
+}
+
+.attention-list .critical {
+  color: #842029;
 }
 
 .page {

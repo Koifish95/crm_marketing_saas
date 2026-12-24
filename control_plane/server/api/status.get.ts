@@ -1,4 +1,5 @@
 import { useDb } from '../database'
+import { certificateAlerts } from '../services/certificate-alerts'
 import { observeRegisteredEnvironments } from '../services/observe'
 import { listCustomers, listHostingNodes, listProductInstances } from '../services/registry'
 import { operatorAlerts } from '../../shared/utils/fleet'
@@ -58,7 +59,7 @@ export default defineEventHandler(async () => {
       kind: row.kind,
       driver: row.driver,
     })),
-    alerts: operatorAlerts(environments, diskWarning),
+    alerts: operatorAlerts(environments, diskWarning, certificateAlerts(environments)),
     diskWarning,
   }
 })

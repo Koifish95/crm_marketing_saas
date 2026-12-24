@@ -2,7 +2,7 @@
 type: runbook
 status: current
 area: operations
-updated: 2026-10-14
+updated: 2026-12-24
 aliases:
   - Production edge
   - ACME
@@ -77,7 +77,41 @@ sudo EDGE_ROOT=/opt/sic/crm_marketing_saas/deploy/edge \
   /opt/sic/crm_marketing_saas/deploy/edge/issue-cert.sh ma-test.example.com ops@example.com
 ```
 
-Renewal cron: `/usr/local/sbin/sic-renew-certs` (03:20 UTC) copies PEMs and reloads nginx.
+Renewal cron: `/usr/local/sbin/sic-renew-certs` (03:20 UTC) renews, copies the valid PEMs, and reloads nginx if `nginx -t` passes. When a step fails it still does the rest, then exits 1. Every run writes `deploy/edge/renew-status.txt`: time, `result=ok` or `result=failed`, and the last lines of output, with keys and email addresses removed. The updated script reaches the VPS with the next `pnpm vps deploy`.
+
+### Test a renewal safely
+
+The dry run uses the Let's Encrypt staging service. It installs nothing, does not touch nginx or the status file, and does not count against the production rate limits. The edge container must be up, because it answers the challenge on :80.
+
+```bash
+EDGE=/opt/sic/crm_marketing_saas/deploy/edge
+sudo docker run --rm \
+  -v "$EDGE/acme:/var/www/acme" \
+  -v "$EDGE/letsencrypt:/etc/letsencrypt" \
+  certbot/certbot renew --dry-run --webroot -w /var/www/acme --non-interactive
+```
+
+When the dry run passes, run the real job and read its result:
+
+```bash
+sudo EDGE_ROOT=$EDGE /usr/local/sbin/sic-renew-certs; cat $EDGE/renew-status.txt
+```
+
+### Certificate alerts
+
+The Control Plane dashboard lists these under Needs attention. It reads `deploy/edge/certs/{hostname}/fullchain.pem` and the status file on the host. It makes no network call and reads no private key. Only a machine with a public edge (`HOSTING_NODE_KIND=vps`, or `EDGE_ROOT` set) raises them. Archived and decommissioned environments never do.
+
+| Alert | Meaning | Do |
+|---|---|---|
+| `{hostname} certificate expires on {date}` | 21 days or less left. Certbot renews at 30 days, so renewal has been failing for over a week | Read the status file, then do the dry run |
+| urgent: `certificate expired on {date}` | Browsers already warn visitors | Fix the cause the dry run shows, then run the real job |
+| urgent: `certificate file is missing` | No certificate is installed, so the site has no HTTPS | Save hostname again, or run `issue-cert.sh` and then Save hostname |
+| urgent: `certificate file is unreadable` | `fullchain.pem` is damaged or cannot be opened | Run the real job, which copies it again from `letsencrypt/live/` |
+| `Certificate renewal failed on {date}` | The last nightly run had an error. Sites keep the certificates they have | Read the status file. For a hostname that is retired for good, remove its renewal with `certbot delete --cert-name {hostname}`, using the same two mounts |
+| `Certificate renewal last ran on {date}` | No run for more than 3 days | Check `/etc/cron.d/sic-hosting-node`, `systemctl status cron`, and free disk |
+| `Certificate renewal status is unreadable` | The status file is damaged | Run the real job, which writes it again |
+
+A machine that has never run the updated script has no status file and raises no renewal alert.
 
 Lab-only self-signed:
 

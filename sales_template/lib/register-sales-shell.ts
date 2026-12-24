@@ -54,7 +54,7 @@ registerNavItems([
     to: '/leads',
     label: 'Leads',
     match: '/leads',
-    order: 32,
+    order: 10.5,
     visible: salesVisible,
   },
   {
