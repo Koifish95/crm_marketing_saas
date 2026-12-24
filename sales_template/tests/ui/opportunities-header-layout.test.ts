@@ -12,8 +12,12 @@ if (!styleMatch) {
 }
 const pageCss = styleMatch[1]!
 
-const DESCRIPTION
-  = 'Pipeline: Working → Proposal / Quote → Decision → Won or Lost. Create after the Company and Contacts exist.'
+// The page's own description, so the layout is always measured with the text people see.
+const descriptionMatch = pageSource.match(/<p class="opp-desk-lead[^"]*">([^<{]+)<\/p>/)
+if (!descriptionMatch) {
+  throw new Error('Opportunities page is missing its plain-text header description.')
+}
+const DESCRIPTION = descriptionMatch[1]!.trim()
 
 const FIXTURE = `<!doctype html>
 <html>
