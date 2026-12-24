@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PublicProspectDeskConfig } from '#shared/utils/prospect-desk'
+import type { PublicProspectDeskConfig, SendingHold } from '#shared/utils/prospect-desk'
 import { PROSPECT_CATEGORIES } from '#shared/utils/prospect-categories'
 import {
   apiErrorMessage,
@@ -25,6 +25,7 @@ useHead({
 })
 
 const { data: config, error, pending, refresh } = await useFetch<PublicProspectDeskConfig>('/api/settings/prospects')
+const { data: hold, refresh: refreshHold } = await useFetch<SendingHold>('/api/prospects/sending')
 
 function toDraft(value: PublicProspectDeskConfig): ProspectDraft {
   return {
@@ -104,15 +105,25 @@ async function save() {
       body: prospectSettingsPayload(draft.value, password.value),
     })
     password.value = ''
-    await refresh()
+    await Promise.all([refresh(), refreshHold()])
     confirming.value = false
     savedLabel.value = savedAtLabel(new Date())
     notice.value = 'Prospect desk saved.'
+    if (hold.value?.held) {
+      // The save bar is at the bottom; bring the separate Start sending step into view.
+      await nextTick()
+      document.querySelector<HTMLElement>('[data-testid="prospect-start-sending"]')?.focus()
+    }
   } catch (caught: unknown) {
     formError.value = apiErrorMessage(caught, 'Could not save the prospect desk.')
   } finally {
     saving.value = false
   }
+}
+
+async function sendingStarted() {
+  notice.value = 'Sending started. Approved businesses are emailed inside the send window, up to the daily cap.'
+  await refreshHold()
 }
 
 function invalid(key: string) {
@@ -149,6 +160,11 @@ function errorClass(key: string) {
     >
       {{ notice }}
     </AppAlert>
+    <ProspectStartSending
+      v-if="hold?.held"
+      :hold="hold"
+      @started="sendingStarted"
+    />
     <SalesLoading
       v-if="pending && !config"
       label="Loading prospect settings"

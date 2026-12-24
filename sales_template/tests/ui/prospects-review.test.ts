@@ -1,16 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
 import {
   PROSPECT_APPROVE_CONFIRM_SELECTOR,
   PROSPECT_IMPORT_FILE_TOO_LARGE,
   focusProspectApproveConfirm,
-  prospectDeskApprove,
-  prospectDetailApprove,
+  prospectApproveConfirm,
   prospectImportFileIsTooLarge,
   prospectImportListDisabled,
+  selectedProspectIds,
+  touchPlanLabel,
 } from '../../app/utils/prospects-review'
+import { sendingReadyMessage } from '../../shared/utils/prospect-desk'
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8').replace(/\r\n/g, '\n')
 const desk = read('app/pages/prospects/index.vue')
@@ -57,11 +59,15 @@ describe('prospect desk UI: discovery, review, and outreach stay distinct', () =
     expect(desk).toContain('Resume sending')
   })
 
-  it('shows first-email review context and requires a second confirm click', () => {
-    expect(desk).toContain('First email:')
-    expect(desk).toContain('Approval covers all three touches')
-    expect(desk).toContain('beginApprove(item.id)')
-    expect(desk).toContain('Yes, approve all three touches')
+  it('shows all three touches for review and requires a second confirm click', () => {
+    expect(desk).toContain('v-for="touch in item.review.touches"')
+    expect(desk).toContain('{{ touch.body }}')
+    expect(desk).toContain('item.review.to')
+    expect(desk).toContain('item.emailSourceUrl')
+    expect(desk).toContain('data.config.fromName')
+    expect(desk).toContain('data.config.mailboxUsername')
+    expect(desk).toContain('Approve selected ({{ selectedIds.length }})')
+    expect(desk).toContain('Yes, approve {{ selectedIds.length }}')
     expect(desk).toContain('data-testid="prospect-approve-confirm"')
     expect(detail).toContain('First email:')
     expect(detail).toContain('Approval covers all three touches')
@@ -110,46 +116,54 @@ describe('prospect desk UI: discovery, review, and outreach stay distinct', () =
     expect(prospectImportListDisabled('')).toBe(true)
   })
 
-  it('desk Approve: the page\'s first click shows the confirm, focuses it after render, and Cancel hides it', async () => {
-    // The page binds exactly these handlers to its own refs and buttons.
-    expect(desk).toContain('} = prospectDeskApprove({ confirmingId, confirmingBulk }, { afterRender: nextTick, focusConfirm: () => focusProspectApproveConfirm() })')
-    expect(desk).toContain('@click="beginApprove(item.id)"')
-    expect(desk).toContain('@click="beginBulkApprove"')
+  it('selects every business that can be approved, and never a blocked one', () => {
+    const items = [
+      { id: 1, review: { blockedReason: null } },
+      { id: 2, review: { blockedReason: 'No email address is saved.' } },
+      { id: 3, review: { blockedReason: null } },
+    ]
+    expect(selectedProspectIds(items, new Set())).toEqual([1, 3])
+    expect(selectedProspectIds(items, new Set([1]))).toEqual([3])
+    expect(selectedProspectIds(items, new Set([1, 3]))).toEqual([])
+    expect(selectedProspectIds([{ id: 4, review: null }], new Set())).toEqual([])
+    // A blocked row shows its reason in place of the checkbox.
+    const blocked = desk.indexOf('v-if="item.review.blockedReason"')
+    expect(blocked).toBeGreaterThan(-1)
+    expect(desk.slice(blocked, desk.indexOf('data-testid="prospect-select"'))).toContain('v-else')
+  })
+
+  it('names the planned day of each touch', () => {
+    expect(touchPlanLabel({ step: 1, daysAfterFirst: 0 })).toBe('Touch 1 · next open send window')
+    expect(touchPlanLabel({ step: 2, daysAfterFirst: 4 })).toBe('Touch 2 · day 4 (4 days after touch 1)')
+    expect(touchPlanLabel({ step: 3, daysAfterFirst: 1 })).toBe('Touch 3 · day 1 (1 day after touch 1)')
+  })
+
+  it('desk Approve: confirms once for the selected ids, and asks again if they change', () => {
+    expect(desk).toContain('} = prospectApproveConfirm(confirmingApprove, { afterRender: nextTick, focusConfirm: () => focusProspectApproveConfirm() })')
+    expect(desk).toContain('watch(() => selectedIds.value.join(\',\'), cancelApprove)')
+    expect(desk).toContain('@click="beginApprove"')
     expect(desk).toContain('@click="cancelApprove"')
-    expect(desk).toContain('@click="approve([item.id])"')
-    expect(desk.match(/data-testid="prospect-approve-confirm"/g)?.length).toBe(2)
+    expect(desk).toContain('@click="approve(selectedIds)"')
+    expect(desk.match(/data-testid="prospect-approve-confirm"/g)?.length).toBe(1)
+  })
 
-    const confirmingId = ref<number | null>(null)
-    const confirmingBulk = ref(false)
-    const events: string[] = []
-    const flow = prospectDeskApprove({ confirmingId, confirmingBulk }, {
-      afterRender: async () => {
-        await nextTick()
-        events.push(`render:${confirmingId.value}:${confirmingBulk.value}`)
-      },
-      focusConfirm: () => events.push('focus'),
-    })
-
-    await flow.begin(12)
-    expect(confirmingId.value).toBe(12)
-    expect(confirmingBulk.value).toBe(false)
-    expect(events).toEqual(['render:12:false', 'focus'])
-
-    flow.cancel()
-    expect(confirmingId.value).toBeNull()
-    expect(confirmingBulk.value).toBe(false)
-
-    await flow.begin(12)
-    await flow.beginBulk()
-    expect(confirmingId.value).toBeNull()
-    expect(confirmingBulk.value).toBe(true)
-    expect(events.slice(-2)).toEqual(['render:null:true', 'focus'])
-    flow.cancel()
-    expect(confirmingBulk.value).toBe(false)
+  it('shows the start-sending step on the desk and after a settings save', () => {
+    const settings = read('app/pages/settings/prospects.vue')
+    const start = read('app/components/ProspectStartSending.vue')
+    expect(desk).toContain('v-else-if="data?.sending.held"')
+    expect(settings).toContain('v-if="hold?.held"')
+    expect(settings).toContain('await Promise.all([refresh(), refreshHold()])')
+    expect(start).toContain('sendingReadyMessage(hold)')
+    expect(start).toContain('\'/api/prospects/start\'')
+    expect(start).toContain('Start sending')
+    expect(sendingReadyMessage({ held: true, approved: 3, inSequence: 0 }))
+      .toBe('Sending is ready: 3 approved businesses will start receiving email in the next send window.')
+    expect(sendingReadyMessage({ held: true, approved: 1, inSequence: 2 }))
+      .toBe('Sending is ready: 1 approved business will start receiving email in the next send window. 2 already in the sequence will get their next follow-up when it is due.')
   })
 
   it('detail Approve: the page\'s first click shows the confirm and focuses it; Cancel hides it', async () => {
-    expect(detail).toContain('prospectDetailApprove(confirmingApprove, {')
+    expect(detail).toContain('prospectApproveConfirm(confirmingApprove, {')
     expect(detail).toContain('focusConfirm: () => focusProspectApproveConfirm(),')
     expect(detail).toContain('@click="beginApprove"')
     expect(detail).toContain('@click="cancelApprove"')
@@ -157,7 +171,7 @@ describe('prospect desk UI: discovery, review, and outreach stay distinct', () =
 
     const confirming = ref(false)
     const events: string[] = []
-    const flow = prospectDetailApprove(confirming, {
+    const flow = prospectApproveConfirm(confirming, {
       afterRender: async () => {
         events.push(`render:${confirming.value}`)
       },

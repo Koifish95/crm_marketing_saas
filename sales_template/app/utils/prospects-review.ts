@@ -1,6 +1,6 @@
 /**
  * Local rules for the Sales prospects pages: import file size, when Import
- * stays disabled, and the two-step Approve confirmation. No fetch.
+ * stays disabled, the batch selection, and the two-step Approve confirmation. No fetch.
  */
 import { parseProspectImport } from '#shared/utils/prospect-import'
 
@@ -20,6 +20,23 @@ export function prospectImportListDisabled(pasted: string) {
   return parseProspectImport(text).rows.length === 0
 }
 
+type ReviewItem = { id: number, review: { blockedReason: string | null } | null }
+
+/** Everything that can be approved is selected unless the owner unselected it. Blocked rows never are. */
+export function selectedProspectIds(items: ReviewItem[], unselected: ReadonlySet<number>) {
+  return items
+    .filter(item => item.review && !item.review.blockedReason && !unselected.has(item.id))
+    .map(item => item.id)
+}
+
+/** When a touch goes out, counted from touch 1. */
+export function touchPlanLabel(touch: { step: number, daysAfterFirst: number }) {
+  if (touch.step === 1) {
+    return 'Touch 1 · next open send window'
+  }
+  return `Touch ${touch.step} · day ${touch.daysAfterFirst} (${touch.daysAfterFirst} ${touch.daysAfterFirst === 1 ? 'day' : 'days'} after touch 1)`
+}
+
 /** A Vue ref, or anything with a writable `value`. */
 type Box<T> = { value: T }
 
@@ -37,38 +54,10 @@ export function focusProspectApproveConfirm(root: { querySelector: (selector: st
 }
 
 /**
- * The desk's two-step Approve. The page binds these handlers to its own refs
- * and buttons. The first click and Cancel only change what is shown; sending
- * happens solely from the page's "Yes, approve" handler.
+ * The two-step Approve, on the page's own ref. The first click and Cancel only
+ * change what is shown; approving happens solely from the page's "Yes" handler.
  */
-export function prospectDeskApprove(
-  ui: { confirmingId: Box<number | null>, confirmingBulk: Box<boolean> },
-  focus: ProspectConfirmFocus,
-) {
-  async function showConfirm() {
-    await focus.afterRender()
-    focus.focusConfirm()
-  }
-  return {
-    async begin(id: number) {
-      ui.confirmingBulk.value = false
-      ui.confirmingId.value = id
-      await showConfirm()
-    },
-    async beginBulk() {
-      ui.confirmingId.value = null
-      ui.confirmingBulk.value = true
-      await showConfirm()
-    },
-    cancel() {
-      ui.confirmingId.value = null
-      ui.confirmingBulk.value = false
-    },
-  }
-}
-
-/** The prospect record's two-step Approve, on the page's own ref. */
-export function prospectDetailApprove(confirming: Box<boolean>, focus: ProspectConfirmFocus) {
+export function prospectApproveConfirm(confirming: Box<boolean>, focus: ProspectConfirmFocus) {
   return {
     async begin() {
       confirming.value = true

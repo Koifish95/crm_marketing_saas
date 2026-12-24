@@ -166,6 +166,9 @@ notes:
   sales_prospect_outreach_desk_date: 2026-10-02
   sales_prospect_outreach_desk_work_order: WO-2026-10-02-sales-prospect-outreach-desk
   sales_prospect_daily_cap: 5
+  sales_prospect_batch_review: code_shipped
+  sales_prospect_start_sending_hold: code_shipped
+  sales_prospect_batch_review_date: 2026-12-24
   sales_local_sqlite_backup: code_shipped
   sales_local_sqlite_backup_date: 2026-09-27
   sales_local_sqlite_backup_retention_days: 14

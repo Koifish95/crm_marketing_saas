@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { salesProspectMessages, salesProspects, users } from '../../server/database/schema'
 import { writeProspectDeskConfig } from '../../server/services/prospect-desk-settings'
 import { createFixtureMailbox } from '../../server/services/prospect-mailbox'
-import { listDeskProspects, runProspectTick } from '../../server/services/prospect-outreach'
+import { listDeskProspects, runProspectTick, startProspectSending } from '../../server/services/prospect-outreach'
 import { startProspectImport } from '../../server/services/prospect-runs'
 import { markProspectDoNotContact, promoteProspect, skipProspect } from '../../server/services/prospects'
 import { parseProspectImport } from '../../shared/utils/prospect-import'
@@ -37,7 +37,7 @@ async function ownerId() {
 }
 
 async function enableDesk() {
-  return writeProspectDeskConfig(dbHandle!.db, {
+  await writeProspectDeskConfig(dbHandle!.db, {
     enabled: true,
     postalAddress: '1 Main St, Columbus, OH 43085',
     unsubscribeLine: 'Reply stop and I will not email you again.',
@@ -49,6 +49,7 @@ async function enableDesk() {
     dailyCap: 5,
     minutesBetweenSends: 15,
   }, null)
+  await startProspectSending(dbHandle!.db, null)
 }
 
 function mockNetwork(pages: Record<string, string> = {}) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { prospectLaneLabel, prospectPriorityLabel, prospectStatusLabel } from '#shared/utils/prospect'
-import { focusProspectApproveConfirm, prospectDetailApprove } from '~/utils/prospects-review'
+import { focusProspectApproveConfirm, prospectApproveConfirm } from '~/utils/prospects-review'
 
 definePageMeta({
   layout: 'internal',
@@ -97,7 +97,7 @@ function outreachLabel(value: string) {
 }
 
 // First click and Cancel only show or hide the confirm step; "Yes, approve" sends.
-const { begin: beginApprove, cancel: cancelApprove } = prospectDetailApprove(confirmingApprove, {
+const { begin: beginApprove, cancel: cancelApprove } = prospectApproveConfirm(confirmingApprove, {
   afterRender: nextTick,
   focusConfirm: () => focusProspectApproveConfirm(),
 })
