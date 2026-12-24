@@ -1,6 +1,7 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import type { Database } from '../database'
 import { environments } from '../database/schema'
+import type { FleetEnvironment } from '../../shared/utils/fleet'
 import { stopRegisteredEnvironment } from './docker-relaunch'
 import { trackEnvironmentOperation } from './environment-operations'
 
@@ -20,4 +21,28 @@ export function stopByOperator(db: Database, row: { id: string } & Parameters<ty
 export async function clearOperatorStop(db: Database, id: string, seen?: string) {
   await db.update(environments).set({ operatorStoppedAt: null })
     .where(and(eq(environments.id, id), seen ? eq(environments.operatorStoppedAt, seen) : undefined))
+}
+
+/**
+ * Bulk Stop and Stop all left no record before stops were stored (`since`), so for those Docker is asked.
+ * A later stop without a mark did not come from the Control Plane and stays an outage.
+ */
+export async function adoptEarlierStops(
+  db: Database,
+  rows: readonly FleetEnvironment[],
+  since: string | null | undefined,
+  requestedStop: (env: FleetEnvironment) => string | null,
+) {
+  const adopted: FleetEnvironment[] = []
+  for (const env of rows) {
+    const stoppedAt = since && env.status === 'stopped' && !env.operatorStoppedAt ? requestedStop(env) : null
+    if (!since || !stoppedAt || Date.parse(stoppedAt) >= Date.parse(since)) {
+      adopted.push(env)
+      continue
+    }
+    await db.update(environments).set({ operatorStoppedAt: stoppedAt })
+      .where(and(eq(environments.id, env.id), isNull(environments.operatorStoppedAt)))
+    adopted.push({ ...env, operatorStoppedAt: stoppedAt })
+  }
+  return adopted
 }

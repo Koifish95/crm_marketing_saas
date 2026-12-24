@@ -112,6 +112,7 @@ function deps(): AlertCheckDeps {
   return {
     now: () => clock,
     observe: async () => environments,
+    requestedStop: () => null,
     probePublic: async () => publicProbe,
     certificates: () => certificates,
     nightlyOffhost: (rows, now) => nightlyOffhostAlert(rows, { statusDir: statusDir(), now, nightlyJob: true }),

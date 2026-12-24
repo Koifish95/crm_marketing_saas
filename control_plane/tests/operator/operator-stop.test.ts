@@ -6,11 +6,11 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDb } from '../../server/database'
 import { migrateDatabase, migrationsFolder } from '../../server/database/migrate'
-import { environmentBackups, environments, operatorEvents } from '../../server/database/schema'
+import { environmentBackups, environments, operatorAlertProblems, operatorEvents } from '../../server/database/schema'
 import { seedRegistry } from '../../server/database/seed'
 import { deactivateProductInstance } from '../../server/services/account-lifecycle'
 import { backupRegisteredEnvironment } from '../../server/services/fleet-backup'
-import { runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
+import { alertState, runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
 import { clearOperatorStop, stopByOperator } from '../../server/services/operator-stop'
 import { listRegisteredEnvironments } from '../../server/services/registry'
 
@@ -75,6 +75,7 @@ describe('operator stop', () => {
     const deps = (runtime: string) => ({
       now: () => Date.parse(at),
       observe: async () => [{ ...await read(), runtime, status: runtime === 'running' ? 'healthy' : 'stopped' }],
+      requestedStop: () => null,
       probePublic: null,
       certificates: () => [],
       nightlyOffhost: () => null,
@@ -87,6 +88,44 @@ describe('operator stop', () => {
     expect((await read()).operatorStoppedAt).toBe(at)
     await runAlertCheck(connection.db, deps('running'))
     expect((await read()).operatorStoppedAt).toBeNull()
+  })
+
+  it('is taken from Docker for a bulk stop made before stops were stored, and only for that', async () => {
+    const prod = (await listRegisteredEnvironments(connection.db)).find(item => item.type === 'PROD')!
+    const since = Date.parse((await alertState(connection.db))!.operatorStopsSince!)
+    expect(Math.abs(Date.now() - since)).toBeLessThan(60_000)
+    const stored = async () => (await listRegisteredEnvironments(connection.db)).find(item => item.id === prod.id)!
+    const sent = vi.fn(async () => ({ sent: true }))
+    const twoChecks = async (stoppedAt: string | null) => {
+      for (const minutes of [5, 10]) {
+        await runAlertCheck(connection.db, {
+          now: () => since + minutes * 60_000,
+          observe: async () => [{ ...await stored(), lifecycleStatus: 'provisioned', headline: 'x', runtime: 'stopped', status: 'stopped' }],
+          requestedStop: () => stoppedAt,
+          probePublic: null,
+          certificates: () => [],
+          nightlyOffhost: () => null,
+          disk: async () => ({ warning: null, low: false }),
+          inOperation: () => new Set<string>(),
+          env: { OPERATOR_ALERT_EMAIL: 'ops@example.com', RESEND_API_KEY: 'x' },
+          send: sent,
+        } as unknown as AlertCheckDeps)
+      }
+    }
+    const before = new Date(since - 86_400_000).toISOString()
+    await twoChecks(before)
+    expect((await stored()).operatorStoppedAt).toBe(before)
+    expect(sent).not.toHaveBeenCalled()
+
+    // Stopped on the host after the migration, and a stop Docker cannot explain: both are outages.
+    for (const stoppedAt of [new Date(since + 60_000).toISOString(), null]) {
+      await clearOperatorStop(connection.db, prod.id)
+      await connection.db.delete(operatorAlertProblems)
+      sent.mockClear()
+      await twoChecks(stoppedAt)
+      expect((await stored()).operatorStoppedAt).toBeNull()
+      expect(sent).toHaveBeenCalledOnce()
+    }
   })
 
   it('is taken from the event log for stops made before the migration', async () => {

@@ -7,6 +7,7 @@ import {
 } from '../../shared/utils/fleet'
 import { startRegisteredEnvironment } from './docker-relaunch'
 import { observeRegisteredEnvironments } from './observe'
+import { recordOperatorEvent } from './operator-events'
 import { clearOperatorStop, stopByOperator } from './operator-stop'
 import { listRegisteredEnvironments } from './registry'
 
@@ -56,11 +57,18 @@ export async function runBulkLifecycle(
       if (action === 'start') {
         startRegisteredEnvironment(row)
         await clearOperatorStop(db, row.id)
-        results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: 'Started.' })
       } else {
         await stopByOperator(db, row)
-        results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: 'Stopped.' })
       }
+      const message = action === 'start' ? 'Started' : 'Stopped'
+      await recordOperatorEvent(db, {
+        action: `environment.${action}`,
+        summary: `${message} ${row.slug} (bulk).`,
+        customerId: row.customer.id,
+        productInstanceId: row.productInstance.id,
+        environmentId: row.id,
+      })
+      results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: `${message}.` })
     } catch (error) {
       results.push({
         id: row.id,

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FleetEnvironment } from '../../shared/utils/fleet'
 import { startCommand, stopCommand } from '../../server/services/docker-relaunch'
 
-const { startOrder, startRegisteredEnvironment, stopRegisteredEnvironment, observe, list } = vi.hoisted(() => {
+const { startOrder, startRegisteredEnvironment, stopRegisteredEnvironment, observe, list, record } = vi.hoisted(() => {
   const startOrder: string[] = []
   return {
     startOrder,
@@ -19,6 +19,7 @@ const { startOrder, startRegisteredEnvironment, stopRegisteredEnvironment, obser
     }),
     observe: vi.fn(),
     list: vi.fn(),
+    record: vi.fn(),
   }
 })
 
@@ -35,6 +36,8 @@ vi.mock('../../server/services/operator-stop', () => ({
   stopByOperator: async (_db: unknown, row: { slug: string }) => stopRegisteredEnvironment(row),
   clearOperatorStop: async () => undefined,
 }))
+
+vi.mock('../../server/services/operator-events', () => ({ recordOperatorEvent: record }))
 
 vi.mock('../../server/services/observe', () => ({
   observeRegisteredEnvironments: (...args: unknown[]) => observe(...args),
@@ -67,6 +70,7 @@ function env(partial: Partial<FleetEnvironment> & Pick<FleetEnvironment, 'id' | 
       timezone: 'America/Denver',
       adminEmail: 'admin@acme.local',
     },
+    productInstance: { id: 'pi', productId: 'martial-arts', displayName: 'Martial Arts', slug: 'martial-arts' },
     node: {
       id: 'node-1',
       name: 'laptop',
@@ -108,6 +112,7 @@ describe('runBulkLifecycle', () => {
     stopRegisteredEnvironment.mockClear()
     observe.mockReset()
     list.mockReset()
+    record.mockReset()
   })
 
   it('runs eligible starts sequentially, keeps going after a failure, and observes after the loop', async () => {
@@ -143,6 +148,10 @@ describe('runBulkLifecycle', () => {
     ])
     expect(result.results.find(row => row.id === 'b')?.message).toMatch(/boom/)
     expect(observe).toHaveBeenCalledTimes(2)
+    expect(record.mock.calls.map(([, event]) => [event.action, event.environmentId])).toEqual([
+      ['environment.start', 'a'],
+      ['environment.start', 'c'],
+    ])
     expect(result.environments.find(row => row.id === 'a')?.status).toBe('healthy')
   })
 
@@ -170,5 +179,17 @@ describe('runBulkLifecycle', () => {
     expect(startOrder).toEqual(['start:acme-a'])
     expect(result.results.map(row => row.id)).toEqual(['a'])
     expect(stopRegisteredEnvironment).not.toHaveBeenCalled()
+  })
+
+  it('records every bulk stop in the event log', async () => {
+    const rows = [env({ id: 'd', status: 'healthy', type: 'PROD', slug: 'acme-prod' })]
+    list.mockResolvedValue(rows)
+    observe.mockResolvedValue(rows)
+    const { runBulkLifecycle } = await import('../../server/services/fleet-lifecycle')
+    const result = await runBulkLifecycle({} as never, 'stop', { scope: 'all' })
+    expect(result.results.map(row => row.outcome)).toEqual(['ok'])
+    expect(record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: 'environment.stop', environmentId: 'd', customerId: 'cust-1', productInstanceId: 'pi',
+    }))
   })
 })

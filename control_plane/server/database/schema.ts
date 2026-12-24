@@ -331,4 +331,6 @@ export const operatorAlertState = sqliteTable('operator_alert_state', {
   lastCheckAt: text('last_check_at'),
   lastEmailAt: text('last_email_at'),
   lastSendError: text('last_send_error'),
+  /** Since when every stop from the Control Plane is stored on its environment. Bulk stops before it left no record. */
+  operatorStopsSince: text('operator_stops_since'),
 })

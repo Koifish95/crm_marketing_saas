@@ -5,12 +5,13 @@ import { operatorAlerts, type FleetEnvironment, type OperatorAlert } from '../..
 import { createStableId } from '../../shared/utils/ids'
 import { ALERT_CHECK_STALE_MS, isWatchedProduction, type OperatorAlertingStatus } from '../../shared/utils/operator-alerts'
 import { certificateAlerts, hasPublicEdge } from './certificate-alerts'
+import { inspectRequestedStop } from './docker-runtime'
 import { environmentsInOperation } from './environment-operations'
 import { controlPlaneDisk } from './host-disk'
 import { observeRegisteredEnvironments } from './observe'
 import { nightlyOffhostAlert } from './offhost-status'
 import { operatorEmailConfig, sendOperatorEmail, type OperatorEmail, type OperatorEmailConfig, type SendOperatorEmail } from './operator-email'
-import { clearOperatorStop } from './operator-stop'
+import { adoptEarlierStops, clearOperatorStop } from './operator-stop'
 import { probePublicAddress, type PublicAddressProbe } from './public-address'
 
 export const REMINDER_MS = 24 * 60 * 60 * 1000
@@ -34,6 +35,8 @@ const LOOK_FIRST: Record<ProblemKind, string> = {
 export type AlertCheckDeps = {
   now: () => number
   observe: () => Promise<FleetEnvironment[]>
+  /** When Docker shows that a stopped container was stopped on purpose, else null. */
+  requestedStop: (env: FleetEnvironment) => string | null
   /** Null when this machine serves no public addresses. */
   probePublic: ((hostname: string) => Promise<PublicAddressProbe>) | null
   certificates: (environments: readonly FleetEnvironment[], now: number) => OperatorAlert[]
@@ -48,6 +51,7 @@ export function liveAlertCheckDeps(db: Database): AlertCheckDeps {
   return {
     now: Date.now,
     observe: () => observeRegisteredEnvironments(db),
+    requestedStop: env => inspectRequestedStop(env.containerName, [env.containerName]),
     probePublic: hasPublicEdge() ? probePublicAddress : null,
     certificates: (environments, now) => certificateAlerts(environments, { now }),
     nightlyOffhost: (environments, now) => nightlyOffhostAlert(environments, { now }),
@@ -238,7 +242,8 @@ async function deleteRow(db: Database, id: string) {
 /** One check: look, store what changed, then send one email for everything that is due. */
 export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAlertCheckDeps(db)) {
   const busyBefore = deps.inOperation()
-  const all = await deps.observe()
+  const state = await alertState(db)
+  const all = await adoptEarlierStops(db, await deps.observe(), state?.operatorStopsSince, deps.requestedStop)
   const watched = all.filter(isWatchedProduction)
   const found = await findProblems(watched, deps, deps.now())
   // Read again: an operation may have started, or finished, while the checks were running.
@@ -258,7 +263,7 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
   const watchedIds = new Set(watched.map(env => env.id))
   const now = deps.now()
 
-  const previousCheckAt = Date.parse((await alertState(db))?.lastCheckAt || '')
+  const previousCheckAt = Date.parse(state?.lastCheckAt || '')
   const inARow = now - previousCheckAt <= ALERT_CHECK_STALE_MS
   const open = (await db.select().from(operatorAlertProblems)).filter(row => !row.endedAt)
   for (const row of open) {
