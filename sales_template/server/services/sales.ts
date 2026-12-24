@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm'
 import { DomainError } from '@crm/core/server/services/errors'
 import type { Database } from '../database'
 import {
@@ -347,6 +347,23 @@ async function writeAttributionHistory(
   })
 }
 
+export const DELETED_LEAD_FILTERS = ['hide', 'only', 'include'] as const
+export type DeletedLeadFilter = typeof DELETED_LEAD_FILTERS[number]
+
+export const DELETED_LEAD_MESSAGE = 'This lead is deleted. Restore it before changing it.'
+
+export function leadIsDeleted(lead: { deletedAt?: Date | number | null }) {
+  return lead.deletedAt != null
+}
+
+export async function assertLeadNotDeleted(db: Database, id: number) {
+  const lead = await getLead(db, id)
+  if (leadIsDeleted(lead)) {
+    throw new DomainError(DELETED_LEAD_MESSAGE)
+  }
+  return lead
+}
+
 export async function listLeads(db: Database, filters: {
   search?: string
   stage?: string
@@ -354,8 +371,18 @@ export async function listLeads(db: Database, filters: {
   mine?: number
   /** A tier, 'visible' (everything except spam), or omitted / 'all' for every lead. */
   screening?: string
+  /** hide (default), only deleted, or include both. Applied in the database query. */
+  deleted?: DeletedLeadFilter
 } = {}) {
-  const rows = await db.select().from(salesLeads).orderBy(desc(salesLeads.updatedAt))
+  const deleted = filters.deleted ?? 'hide'
+  const deletedWhere = deleted === 'only'
+    ? isNotNull(salesLeads.deletedAt)
+    : deleted === 'include'
+      ? undefined
+      : isNull(salesLeads.deletedAt)
+  const rows = deletedWhere
+    ? await db.select().from(salesLeads).where(deletedWhere).orderBy(desc(salesLeads.updatedAt))
+    : await db.select().from(salesLeads).orderBy(desc(salesLeads.updatedAt))
   return rows.filter((row) => {
     if (filters.stage && row.stage !== filters.stage) {
       return false
@@ -417,7 +444,7 @@ export function leadAskedAbout(lead: { jobService?: string | null }, notes: Arra
  */
 export async function listWaitingNewLeads(db: Database, limit = WAITING_NEW_LEADS_LIMIT) {
   const rows = (await db.select().from(salesLeads))
-    .filter(row => row.stage === 'new' && row.screening === 'real')
+    .filter(row => row.stage === 'new' && row.screening === 'real' && !leadIsDeleted(row))
     .sort((left, right) => createdAtMs(left.createdAt) - createdAtMs(right.createdAt) || left.id - right.id)
   const shown = rows.slice(0, limit)
   const notes = shown.length ? await db.select().from(salesNotes) : []
@@ -444,6 +471,19 @@ export async function getLead(db: Database, id: number) {
     throw new DomainError('Lead not found.', 404)
   }
   return row
+}
+
+/** Lead plus the name of the person who deleted it, for the lead page. */
+export async function getLeadDetail(db: Database, id: number) {
+  const lead = await getLead(db, id)
+  let deletedByName: string | null = null
+  if (lead.deletedByUserId) {
+    const [user] = await db.select({ displayName: users.displayName }).from(users)
+      .where(eq(users.id, lead.deletedByUserId))
+      .limit(1)
+    deletedByName = user?.displayName ?? null
+  }
+  return { ...lead, deletedByName }
 }
 
 export async function createLead(db: Database, input: {
@@ -526,6 +566,9 @@ export async function updateLead(db: Database, id: number, input: {
   intakeCompanyName?: string | null
 }, actorUserId?: number) {
   const current = await getLead(db, id)
+  if (leadIsDeleted(current)) {
+    throw new DomainError(DELETED_LEAD_MESSAGE)
+  }
   if (current.stage === 'converted' && input.stage) {
     throw new DomainError('Converted Leads stay Converted. They remain visible as history.')
   }
@@ -604,6 +647,9 @@ export async function updateLead(db: Database, id: number, input: {
 
 export async function convertLead(db: Database, id: number, actorUserId: number) {
   const lead = await getLead(db, id)
+  if (leadIsDeleted(lead)) {
+    throw new DomainError(DELETED_LEAD_MESSAGE)
+  }
   if (lead.stage === 'converted') {
     throw new DomainError('This Lead is already converted.')
   }
@@ -657,6 +703,76 @@ export async function convertLead(db: Database, id: number, actorUserId: number)
     contact,
     opportunity,
   }
+}
+
+async function actorDisplayName(db: Database, userId: number) {
+  const user = await requireOwner(db, userId)
+  return user.displayName
+}
+
+async function writeLeadHistory(db: Database, leadId: number, body: string, authorUserId: number, at: Date) {
+  await db.insert(salesNotes).values({
+    recordKind: 'lead',
+    recordId: leadId,
+    body,
+    authorUserId,
+    createdAt: at,
+  })
+}
+
+/**
+ * Marks a lead deleted. The row, its notes and its activities stay.
+ * A second delete changes nothing. A converted lead cannot be deleted.
+ */
+export async function deleteLead(db: Database, id: number, actorUserId: number) {
+  const lead = await getLead(db, id)
+  if (lead.stage === 'converted') {
+    throw new DomainError('This lead became an opportunity and cannot be deleted.')
+  }
+  if (leadIsDeleted(lead)) {
+    return getLeadDetail(db, id)
+  }
+  const actorName = await actorDisplayName(db, actorUserId)
+  const at = now()
+  await db.update(salesLeads).set({
+    deletedAt: at,
+    deletedByUserId: actorUserId,
+    updatedAt: at,
+  }).where(eq(salesLeads.id, id))
+  await writeLeadHistory(db, id, `Deleted by ${actorName}.`, actorUserId, at)
+  return getLeadDetail(db, id)
+}
+
+/** Clears the deleted marker. A second restore changes nothing. Stage and screening stay as they were. */
+export async function restoreLead(db: Database, id: number, actorUserId: number) {
+  const lead = await getLead(db, id)
+  if (!leadIsDeleted(lead)) {
+    return getLeadDetail(db, id)
+  }
+  const actorName = await actorDisplayName(db, actorUserId)
+  const at = now()
+  await db.update(salesLeads).set({
+    deletedAt: null,
+    deletedByUserId: null,
+    updatedAt: at,
+  }).where(eq(salesLeads.id, id))
+  await writeLeadHistory(db, id, `Restored by ${actorName}.`, actorUserId, at)
+  return getLeadDetail(db, id)
+}
+
+export function activityHiddenByDeletedLead(
+  activity: { status: string, leadId: number | null, opportunityId: number | null },
+  deletedLeadIds: Set<number>,
+) {
+  return activity.status === 'open'
+    && activity.leadId != null
+    && deletedLeadIds.has(activity.leadId)
+    && activity.opportunityId == null
+}
+
+export async function deletedLeadIds(db: Database) {
+  const rows = await db.select({ id: salesLeads.id }).from(salesLeads).where(isNotNull(salesLeads.deletedAt))
+  return new Set(rows.map(row => row.id))
 }
 
 export async function listOpportunities(db: Database, filters: {
@@ -1038,6 +1154,9 @@ export async function listActivities(db: Database, filters: {
 } = {}) {
   const rows = await db.select().from(salesActivities).orderBy(desc(salesActivities.createdAt))
   const nowMs = filters.nowMs ?? utcNowMs()
+  // The lead page still lists its own activities. Queues hide open work that belongs only to a deleted lead.
+  const hideDeletedLeadWork = filters.leadId == null
+  const hiddenLeadIds = hideDeletedLeadWork ? await deletedLeadIds(db) : new Set<number>()
   return rows.filter((row) => {
     if (filters.accountId != null && row.accountId !== filters.accountId) {
       return false
@@ -1052,6 +1171,9 @@ export async function listActivities(db: Database, filters: {
       return false
     }
     if (filters.ownerUserId != null && row.ownerUserId !== filters.ownerUserId) {
+      return false
+    }
+    if (hideDeletedLeadWork && activityHiddenByDeletedLead(row, hiddenLeadIds)) {
       return false
     }
     if (filters.openOnly && row.status !== 'open') {
@@ -1108,7 +1230,7 @@ export async function createActivity(db: Database, input: {
     accountId = accountId ?? contact.accountId
   }
   if (input.leadId) {
-    await getLead(db, input.leadId)
+    await assertLeadNotDeleted(db, input.leadId)
   }
   if (accountId) {
     await requireAccount(db, accountId)
@@ -1164,7 +1286,7 @@ export async function updateActivity(db: Database, id: number, input: {
     await requireOwner(db, input.ownerUserId)
   }
   if (input.leadId) {
-    await getLead(db, input.leadId)
+    await assertLeadNotDeleted(db, input.leadId)
   }
   if (input.opportunityId) {
     await getOpportunity(db, input.opportunityId)
@@ -1260,7 +1382,7 @@ export async function recordLeadCall(db: Database, leadId: number, outcome: stri
   }
   return db.transaction(async (tx) => {
     const writer = tx as unknown as Database
-    const lead = await getLead(writer, leadId)
+    const lead = await assertLeadNotDeleted(writer, leadId)
     const created = await createActivity(writer, {
       leadId,
       ownerUserId: actorUserId,
@@ -1314,6 +1436,9 @@ export async function createNote(db: Database, input: {
   }
   await requireOwner(db, input.authorUserId)
   await assertNoteRecord(db, input.recordKind, input.recordId)
+  if (input.recordKind === 'lead') {
+    await assertLeadNotDeleted(db, input.recordId)
+  }
   const body = input.body.trim()
   if (!body) {
     throw new DomainError('History notes cannot be empty.')

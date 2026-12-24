@@ -52,6 +52,9 @@ type Lead = {
   jobTimeline: string | null
   createdAt: string | null
   websiteMessage: string | null
+  deletedAt: string | Date | null
+  deletedByUserId: number | null
+  deletedByName: string | null
 }
 type LeadActivity = { id: number, type: string, status: string, outcome: string | null, completedAt: string | null }
 type Company = { id: number, name: string }
@@ -108,6 +111,10 @@ watch(lead, (value) => {
 }, { immediate: true })
 
 const converted = computed(() => lead.value?.stage === 'converted')
+const deleted = computed(() => Boolean(lead.value?.deletedAt))
+const deleting = ref(false)
+const restoring = ref(false)
+const canUndoDelete = ref(false)
 
 const dirty = computed(() => {
   const value = lead.value
@@ -196,6 +203,43 @@ async function convert() {
     formError.value = err.data?.message || 'Could not convert this lead.'
   } finally {
     converting.value = false
+  }
+}
+
+async function deleteThisLead() {
+  formError.value = ''
+  notice.value = ''
+  canUndoDelete.value = false
+  deleting.value = true
+  try {
+    await $fetch(`/api/leads/${id.value}/delete`, { method: 'POST' })
+    await refresh()
+    await history.value?.refresh()
+    notice.value = 'Lead deleted.'
+    canUndoDelete.value = true
+  } catch (caught: unknown) {
+    const err = caught as { data?: { message?: string } }
+    formError.value = err.data?.message || 'Could not delete this lead.'
+  } finally {
+    deleting.value = false
+  }
+}
+
+async function restoreThisLead() {
+  formError.value = ''
+  notice.value = ''
+  canUndoDelete.value = false
+  restoring.value = true
+  try {
+    await $fetch(`/api/leads/${id.value}/restore`, { method: 'POST' })
+    await refresh()
+    await history.value?.refresh()
+    notice.value = 'Lead restored.'
+  } catch (caught: unknown) {
+    const err = caught as { data?: { message?: string } }
+    formError.value = err.data?.message || 'Could not restore this lead.'
+  } finally {
+    restoring.value = false
   }
 }
 
@@ -295,6 +339,16 @@ const receivedText = computed(() => {
   const date = nowMs.value === null ? '' : leadDateText(lead.value?.createdAt)
   return date ? `Received ${date}` : ''
 })
+const deletedWhen = computed(() => {
+  if (nowMs.value === null || !lead.value?.deletedAt) {
+    return ''
+  }
+  const when = new Date(lead.value.deletedAt)
+  if (Number.isNaN(when.getTime())) {
+    return ''
+  }
+  return ` on ${when.toLocaleString()}`
+})
 const contactText = computed(() => lead.value && nowMs.value !== null
   ? leadContactStatusText(lead.value, activities.value, nowMs.value)
   : '')
@@ -348,7 +402,23 @@ function companyName(accountId: number | null) {
         >
           Possible duplicate
         </AppBadge>
+        <AppBadge
+          v-if="deleted"
+          tone="danger"
+        >
+          Deleted
+        </AppBadge>
       </div>
+      <p
+        v-if="lead && deleted"
+        class="mt-2 text-sm text-ink"
+        data-testid="lead-deleted-status"
+      >
+        Deleted
+        <span v-if="deletedWhen">{{ deletedWhen }}</span>
+        <span v-if="lead.deletedByName"> by {{ lead.deletedByName }}</span>
+        .
+      </p>
       <p class="record-meta mt-2 text-sm text-muted [overflow-wrap:anywhere]">
         {{ companyName(lead?.accountId ?? null) }}
         <template v-if="lead">
@@ -440,63 +510,96 @@ function companyName(accountId: number | null) {
             {{ lead.reachabilityNote }}
           </p>
         </div>
-        <div
-          v-if="canManage"
-          role="group"
-          aria-labelledby="lead-call-result"
-          data-testid="lead-call-result"
-        >
-          <p
-            id="lead-call-result"
-            class="text-sm text-muted"
+        <div v-if="!deleted">
+          <div
+            v-if="canManage"
+            role="group"
+            aria-labelledby="lead-call-result"
+            data-testid="lead-call-result"
           >
-            After a call, record how it went{{ lead.stage === 'new' ? '. This also moves the lead to Contacted.' : '.' }}
-          </p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <AppButton
-              v-for="result in LEAD_CALL_RESULTS"
-              :key="result.outcome"
-              variant="secondary"
-              :loading="callSaving === result.outcome"
-              :disabled="Boolean(callSaving) || saving"
-              @click="recordCall(result.outcome)"
+            <p
+              id="lead-call-result"
+              class="text-sm text-muted"
             >
-              {{ result.label }}
-            </AppButton>
+              After a call, record how it went{{ lead.stage === 'new' ? '. This also moves the lead to Contacted.' : '.' }}
+            </p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <AppButton
+                v-for="result in LEAD_CALL_RESULTS"
+                :key="result.outcome"
+                variant="secondary"
+                :loading="callSaving === result.outcome"
+                :disabled="Boolean(callSaving) || saving"
+                @click="recordCall(result.outcome)"
+              >
+                {{ result.label }}
+              </AppButton>
+            </div>
+            <AppAlert
+              v-if="callError"
+              class="mt-3"
+            >
+              {{ callError }}
+            </AppAlert>
+            <AppAlert
+              v-else-if="callNotice"
+              class="mt-3"
+              tone="success"
+            >
+              {{ callNotice }}
+            </AppAlert>
           </div>
-          <AppAlert
-            v-if="callError"
-            class="mt-3"
-          >
-            {{ callError }}
-          </AppAlert>
-          <AppAlert
-            v-else-if="callNotice"
-            class="mt-3"
-            tone="success"
-          >
-            {{ callNotice }}
-          </AppAlert>
         </div>
       </div>
     </template>
     <template #actions>
       <AppButton
-        v-if="lead && !converted"
+        v-if="lead && !converted && !deleted && canManage"
         :loading="converting"
         @click="convert"
       >
         Convert Lead
       </AppButton>
+      <AppButton
+        v-if="lead && deleted && canManage"
+        :loading="restoring"
+        @click="restoreThisLead"
+      >
+        Restore
+      </AppButton>
+      <AppButton
+        v-if="lead && !converted && !deleted && canManage"
+        variant="secondary"
+        :loading="deleting"
+        @click="deleteThisLead"
+      >
+        Delete
+      </AppButton>
     </template>
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load this lead.' }}
+      <NuxtLink
+        v-if="converted && lead?.convertedOpportunityId && formError.includes('became an opportunity')"
+        :to="`/opportunities/${lead.convertedOpportunityId}`"
+        class="ml-1 font-medium underline"
+      >
+        Open the opportunity
+      </NuxtLink>
     </AppAlert>
     <AppAlert
       v-if="notice"
       tone="success"
     >
       {{ notice }}
+      <AppButton
+        v-if="canUndoDelete"
+        variant="subtle"
+        class="ml-2"
+        :loading="restoring"
+        @click="restoreThisLead"
+      >
+        Undo
+      </AppButton>
     </AppAlert>
     <AppPanel
       v-if="lead && converted"
@@ -557,14 +660,14 @@ function companyName(accountId: number | null) {
               type="button"
               variant="secondary"
               :aria-pressed="lead.stage === stage"
-              :disabled="converted || lead.stage === stage || saving || dirty"
+              :disabled="converted || deleted || lead.stage === stage || saving || dirty"
               @click="setStage(stage)"
             >
               {{ leadStageLabel(stage) }}
             </AppButton>
           </div>
           <p
-            v-if="dirty && !converted"
+            v-if="dirty && !converted && !deleted"
             class="mt-3 text-sm text-muted"
           >
             Save changes before changing stage.
@@ -574,6 +677,12 @@ function companyName(accountId: number | null) {
             class="mt-3 text-sm text-muted"
           >
             Converted leads stay Converted.
+          </p>
+          <p
+            v-else-if="deleted"
+            class="mt-3 text-sm text-muted"
+          >
+            Restore this lead before changing it.
           </p>
           <p
             v-else
@@ -610,7 +719,7 @@ function companyName(accountId: number | null) {
                 :key="tier"
                 type="button"
                 variant="secondary"
-                :disabled="lead.screening === tier || screeningSaving"
+                :disabled="lead.screening === tier || screeningSaving || deleted"
                 @click="moveScreening(tier)"
               >
                 Move to {{ leadScreeningLabel(tier) }}
@@ -660,6 +769,7 @@ function companyName(accountId: number | null) {
               <select
                 v-model="ownerUserId"
                 class="control"
+                :disabled="converted || deleted"
               >
                 <option
                   value=""
@@ -690,21 +800,21 @@ function companyName(accountId: number | null) {
                 v-model="displayName"
                 class="control"
                 required
-                :disabled="converted"
+                :disabled="converted || deleted"
               >
             </AppField>
             <AppField label="Email">
               <input
                 v-model="email"
                 class="control"
-                :disabled="converted"
+                :disabled="converted || deleted"
               >
             </AppField>
             <AppField label="Phone">
               <input
                 v-model="phone"
                 class="control"
-                :disabled="converted"
+                :disabled="converted || deleted"
               >
             </AppField>
             <AppField label="Reachability note">
@@ -712,19 +822,21 @@ function companyName(accountId: number | null) {
                 v-model="reachabilityNote"
                 class="control"
                 rows="2"
-                :disabled="converted"
+                :disabled="converted || deleted"
               />
             </AppField>
             <AppField label="Submitted company name">
               <input
                 v-model="intakeCompanyName"
                 class="control"
+                :disabled="converted || deleted"
               >
             </AppField>
             <AppField label="Current source">
               <select
                 v-model="sourceId"
                 class="control"
+                :disabled="converted || deleted"
               >
                 <option value="">
                   None
@@ -742,6 +854,7 @@ function companyName(accountId: number | null) {
               <select
                 v-model="campaignId"
                 class="control"
+                :disabled="converted || deleted"
               >
                 <option value="">
                   None
@@ -762,6 +875,7 @@ function companyName(accountId: number | null) {
               <input
                 v-model="sourceDetail"
                 class="control"
+                :disabled="converted || deleted"
               >
             </AppField>
             <p
@@ -777,6 +891,7 @@ function companyName(accountId: number | null) {
             </p>
           </div>
           <SettingsSaveBar
+            v-if="!deleted"
             :class="{ 'max-lg:hidden': !detailsOpen && !dirty }"
             :dirty="dirty"
             :saving="saving"

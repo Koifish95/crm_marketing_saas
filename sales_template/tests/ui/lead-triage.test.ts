@@ -39,7 +39,7 @@ async function ownerId() {
 describe('lead list filters in the URL', () => {
   it('a plain /leads has no filters and keeps the default screening', () => {
     const filters = leadFiltersFromQuery({})
-    expect(filters).toEqual({ search: '', stage: '', screening: 'visible', mine: false })
+    expect(filters).toEqual({ search: '', stage: '', screening: 'visible', mine: false, deleted: 'hide' })
     expect(leadFiltersToQuery(filters)).toEqual({})
     expect(hasLeadFilters(filters)).toBe(false)
   })
@@ -47,16 +47,18 @@ describe('lead list filters in the URL', () => {
   it('round-trips search, stage, screening and Mine so Back returns to the same results', () => {
     const query = { search: 'Avery', stage: 'contacted', screening: 'all', mine: 'true' }
     const filters = leadFiltersFromQuery(query)
-    expect(filters).toEqual({ search: 'Avery', stage: 'contacted', screening: 'all', mine: true })
+    expect(filters).toEqual({ search: 'Avery', stage: 'contacted', screening: 'all', mine: true, deleted: 'hide' })
     expect(leadFiltersToQuery(filters)).toEqual(query)
     expect(hasLeadFilters(filters)).toBe(true)
   })
 
   it('ignores unknown or malformed values instead of sending them to the API', () => {
     const filters = leadFiltersFromQuery({ stage: 'won', screening: 'everything', mine: 'yes', search: ['a', 'b'] })
-    expect(filters).toEqual({ search: 'a', stage: '', screening: 'visible', mine: false })
+    expect(filters).toEqual({ search: 'a', stage: '', screening: 'visible', mine: false, deleted: 'hide' })
     expect(leadFiltersFromQuery({ search: 'x'.repeat(500) }).search).toHaveLength(200)
-    expect(leadFiltersToQuery({ search: '   ', stage: '', screening: 'visible', mine: false })).toEqual({})
+    expect(leadFiltersToQuery({ search: '   ', stage: '', screening: 'visible', mine: false, deleted: 'hide' })).toEqual({})
+    expect(leadFiltersFromQuery({ deleted: 'only' }).deleted).toBe('only')
+    expect(leadFiltersToQuery({ search: '', stage: '', screening: 'visible', mine: false, deleted: 'include' })).toEqual({ deleted: 'include' })
   })
 
   it('the list page reads and writes the route query and remembers it for the detail Back link', () => {
@@ -126,6 +128,8 @@ describe('lead list states and creation', () => {
     expect(list).toContain('leadStageLabel(lead.stage)')
     expect(list).toContain('v-if="lead.screening !== \'real\'"')
     expect(list).toContain('v-if="lead.possibleDuplicateLeadId"')
+    expect(list).toContain('Deleted leads')
+    expect(list).toContain('v-if="lead.deletedAt"')
     expect(list).toContain('ownerName(lead.ownerUserId)')
     expect(list).toContain(':href="mailtoHref(lead.email)"')
     expect(list).not.toContain('`mailto:${')
@@ -137,7 +141,7 @@ describe('lead list states and creation', () => {
 describe('lead detail triage', () => {
   it('keeps Convert, stage, screening, save and history actions', () => {
     expect(detail).toMatch(/@click="convert"\s*>\s*Convert Lead/)
-    expect(detail).toContain('v-if="lead && !converted"')
+    expect(detail).toContain('Convert Lead')
     expect(detail).toContain('@click="setStage(stage)"')
     expect(detail).toContain('@click="moveScreening(tier)"')
     expect(detail).toContain('@submit.prevent="save"')

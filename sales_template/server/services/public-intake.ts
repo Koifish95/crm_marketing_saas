@@ -495,6 +495,7 @@ async function submitKeyedLeadUnserialized(db: Database, input: {
     }
   }
   const organic = await websiteOrganicSource(db)
+  const duplicate = await findPossibleDuplicate(db, normalizeEmail(input.email), normalizePhone(input.phone))
   const lead = await createLead(db, {
     displayName: input.name ?? '',
     email: input.email ?? undefined,
@@ -506,6 +507,12 @@ async function submitKeyedLeadUnserialized(db: Database, input: {
   if (job) {
     await db.update(salesLeads).set(job).where(eq(salesLeads.id, lead.id))
   }
+  if (duplicate) {
+    await db.update(salesLeads).set({
+      possibleDuplicateLeadId: duplicate.id,
+      updatedAt: now(),
+    }).where(eq(salesLeads.id, lead.id))
+  }
   const message = blankToNull(input.message)
   await db.insert(salesNotes).values({
     recordKind: 'lead',
@@ -514,6 +521,22 @@ async function submitKeyedLeadUnserialized(db: Database, input: {
     authorUserId: null,
     createdAt: now(),
   })
+  if (duplicate) {
+    await db.insert(salesNotes).values({
+      recordKind: 'lead',
+      recordId: lead.id,
+      body: `Possible duplicate of Lead #${duplicate.id} (${duplicate.displayName}).`,
+      authorUserId: null,
+      createdAt: now(),
+    })
+    await db.insert(salesNotes).values({
+      recordKind: 'lead',
+      recordId: duplicate.id,
+      body: `Possible duplicate website inquiry created Lead #${lead.id} (${lead.displayName}).`,
+      authorUserId: null,
+      createdAt: now(),
+    })
+  }
   if (storedKey) {
     await db.insert(salesPublicSubmissions).values({ idempotencyKey: storedKey, leadId: lead.id, createdAt: now() })
   }

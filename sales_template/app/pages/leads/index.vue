@@ -10,6 +10,7 @@ import {
   leadWaitingText,
   mailtoHref,
   telHref,
+  type LeadDeletedFilter,
   type LeadListFilters,
   type LeadScreeningFilter,
 } from '#shared/utils/lead-triage'
@@ -36,6 +37,7 @@ type Lead = {
   jobService: string | null
   intakeCompanyName: string | null
   createdAt: string | null
+  deletedAt: string | null
 }
 type Assignee = { id: number, displayName: string }
 
@@ -51,12 +53,14 @@ const stage = ref<LeadStage | ''>(initial.stage)
 // Spam is kept but hidden unless picked here.
 const screening = ref<LeadScreeningFilter>(initial.screening)
 const mine = ref(initial.mine)
+const deleted = ref<LeadDeletedFilter>(initial.deleted)
 
 const filters = computed<LeadListFilters>(() => ({
   search: searchTerm.value,
   stage: stage.value,
   screening: screening.value,
   mine: mine.value,
+  deleted: deleted.value,
 }))
 const filtered = computed(() => hasLeadFilters(filters.value))
 const creating = ref(false)
@@ -99,6 +103,7 @@ watch(() => route.query, (query) => {
   stage.value = next.stage
   screening.value = next.screening
   mine.value = next.mine
+  deleted.value = next.deleted
 })
 
 watch(() => route.fullPath, (path) => {
@@ -112,6 +117,7 @@ const query = computed(() => ({
   stage: stage.value || undefined,
   mine: mine.value ? 'true' : undefined,
   screening: screening.value,
+  deleted: deleted.value,
 }))
 const { data: leads, error, pending, refresh } = await useFetch<Lead[]>('/api/leads', { query })
 const { data: assignees } = await useFetch<Assignee[]>('/api/assignees')
@@ -128,6 +134,7 @@ function clearFilters() {
   stage.value = ''
   screening.value = 'visible'
   mine.value = false
+  deleted.value = 'hide'
 }
 
 function ownerName(ownerUserId: number | null) {
@@ -229,7 +236,7 @@ async function create() {
       role="search"
       aria-label="Filter leads"
     >
-      <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_auto] sm:items-end">
+      <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_minmax(0,12rem)_auto] sm:items-end">
         <AppField label="Search">
           <input
             v-model="search"
@@ -258,6 +265,22 @@ async function create() {
             </option>
             <option value="all">
               All, including spam
+            </option>
+          </select>
+        </AppField>
+        <AppField label="Deleted leads">
+          <select
+            v-model="deleted"
+            class="control"
+          >
+            <option value="hide">
+              Hide
+            </option>
+            <option value="only">
+              Show only
+            </option>
+            <option value="include">
+              Include
             </option>
           </select>
         </AppField>
@@ -371,6 +394,12 @@ async function create() {
               tone="warning"
             >
               Possible duplicate
+            </AppBadge>
+            <AppBadge
+              v-if="lead.deletedAt"
+              tone="danger"
+            >
+              Deleted
             </AppBadge>
           </div>
           <p class="sales-row-meta [overflow-wrap:anywhere]">

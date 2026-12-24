@@ -42,6 +42,7 @@ type Dashboard = {
     wonMrrCents: number
     winRate: number | null
     leadToOpportunity: number | null
+    deletedLeadsCounted?: boolean
   }
   sources: Array<{ id: number | null, name: string, leads: number, opportunities: number, wonCount: number, lostCount: number, wonOneTimeCents: number, wonMrrCents: number }>
   campaigns: Array<{ id: number, name: string, clicks: number, leads: number, clickToLead: number | null, opportunities: number, wonCount: number, wonOneTimeCents: number, wonMrrCents: number, budgetCents: number | null }>
@@ -194,7 +195,9 @@ const metricGroups = computed(() => {
         { label: 'Won one-time', value: usd(d.period.wonOneTimeCents) },
         ...(showMonthly.value ? [{ label: 'Won per month', value: usd(d.period.wonMrrCents) }] : []),
       ],
-      note: `Lead to job ${pct(d.period.leadToOpportunity)}`,
+      note: d.period.deletedLeadsCounted
+        ? `Lead to job ${pct(d.period.leadToOpportunity)}. Deleted leads in this period are still counted. An inquiry that never answered was still an inquiry.`
+        : `Lead to job ${pct(d.period.leadToOpportunity)}`,
     },
     {
       title: 'Proposals now',
@@ -639,6 +642,12 @@ const presetLabel: Record<string, string> = {
             </tbody>
           </table>
         </div>
+        <p
+          v-if="data.period.deletedLeadsCounted"
+          class="mt-3 text-xs text-muted"
+        >
+          Deleted leads in this period are still counted. An inquiry that never answered was still an inquiry.
+        </p>
       </AppPanel>
       <AppPanel title="Campaign performance">
         <AppEmpty
@@ -701,6 +710,12 @@ const presetLabel: Record<string, string> = {
             </tbody>
           </table>
         </div>
+        <p
+          v-if="data.period.deletedLeadsCounted"
+          class="mt-3 text-xs text-muted"
+        >
+          Deleted leads in this period are still counted. An inquiry that never answered was still an inquiry.
+        </p>
       </AppPanel>
       <AppPanel title="Tracking link clicks">
         <AppEmpty

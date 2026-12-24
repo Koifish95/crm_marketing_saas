@@ -4,11 +4,15 @@ import { activityOutcomeLabel, activityTypeLabel, LEAD_STAGES, type LeadStage } 
 export const LEAD_SCREENING_FILTERS = ['visible', 'real', 'suspicious', 'spam', 'all'] as const
 export type LeadScreeningFilter = typeof LEAD_SCREENING_FILTERS[number]
 
+export const LEAD_DELETED_FILTERS = ['hide', 'only', 'include'] as const
+export type LeadDeletedFilter = typeof LEAD_DELETED_FILTERS[number]
+
 export type LeadListFilters = {
   search: string
   stage: LeadStage | ''
   screening: LeadScreeningFilter
   mine: boolean
+  deleted: LeadDeletedFilter
 }
 
 function first(value: unknown): string {
@@ -22,11 +26,13 @@ function first(value: unknown): string {
 export function leadFiltersFromQuery(query: Record<string, unknown>): LeadListFilters {
   const stage = first(query.stage)
   const screening = first(query.screening)
+  const deleted = first(query.deleted)
   return {
     search: first(query.search).slice(0, 200),
     stage: (LEAD_STAGES as readonly string[]).includes(stage) ? stage as LeadStage : '',
     screening: (LEAD_SCREENING_FILTERS as readonly string[]).includes(screening) ? screening as LeadScreeningFilter : 'visible',
     mine: first(query.mine) === 'true',
+    deleted: (LEAD_DELETED_FILTERS as readonly string[]).includes(deleted) ? deleted as LeadDeletedFilter : 'hide',
   }
 }
 
@@ -45,6 +51,9 @@ export function leadFiltersToQuery(filters: LeadListFilters): Record<string, str
   }
   if (filters.mine) {
     query.mine = 'true'
+  }
+  if (filters.deleted !== 'hide') {
+    query.deleted = filters.deleted
   }
   return query
 }
