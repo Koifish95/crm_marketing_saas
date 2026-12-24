@@ -2,8 +2,11 @@ import { localHostingNodeSpec, type HostingNodeKind } from './hosting-node'
 import {
   edgeRoot,
   generateProductionEdge,
+  NginxConfigTestError,
   reloadProductionEdge,
+  restoreNginxConf,
   routesFromEnvironments,
+  snapshotNginxConf,
   writeProductionEdge,
 } from './production-edge'
 import { readMarketingSiteEdge } from './marketing-site-edge'
@@ -24,6 +27,8 @@ export function generateProductionEdgeFilesFromRegistry(
   } = {},
 ) {
   const routes = routesFromEnvironments(rows)
+  const edgeDir = input.edgeDir || edgeRoot()
+  const previous = snapshotNginxConf(edgeDir)
   let reloaded = false
   let reason: string | undefined
   try {
@@ -47,6 +52,18 @@ export function generateProductionEdgeFilesFromRegistry(
     reason = 'reason' in reload ? reload.reason : undefined
   } catch (error) {
     reason = error instanceof Error ? error.message : 'nginx reload failed'
+    // writeProductionEdge already passed nginx -t. reloadProductionEdge tests again
+    // before signalling nginx. A failure there must put the previous file back so a
+    // later edge-container restart cannot load the replacement config.
+    if (error instanceof NginxConfigTestError) {
+      restoreNginxConf(edgeDir, previous)
+      return {
+        ...generateProductionEdge({ routes, kind: input.kind, edgeDir: input.edgeDir }),
+        written: false,
+        reloaded: false,
+        reason,
+      }
+    }
   }
   return {
     ...generateProductionEdge({ routes, kind: input.kind, edgeDir: input.edgeDir }),

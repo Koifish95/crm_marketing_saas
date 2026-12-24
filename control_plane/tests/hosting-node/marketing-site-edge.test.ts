@@ -186,6 +186,62 @@ describe('nginx.conf restore', () => {
     expect(result.reason).toMatch(/configuration file test failed/)
     expect(readFileSync(join(edgeDir, 'nginx.conf'), 'utf8')).toBe('previous-good-config\n')
   })
+
+  it('puts the previous nginx.conf back when reload-time nginx -t fails', () => {
+    const edgeDir = join(tmpRoot(), 'edge')
+    mkdirSync(edgeDir, { recursive: true })
+    writeFileSync(join(edgeDir, 'nginx.conf'), 'previous-good-config\n', 'utf8')
+    let tests = 0
+    let reloads = 0
+    setProductionEdgeDockerForTests({
+      containerRunning: () => true,
+      nginxTest: () => {
+        tests += 1
+        return tests === 1
+          ? { ok: true, output: '' }
+          : { ok: false, output: 'nginx: reload validation failed' }
+      },
+      nginxReload: () => {
+        reloads += 1
+        return { ok: true, output: '' }
+      },
+    })
+    const result = generateProductionEdgeFilesFromRegistry([
+      { type: 'PROD', hostPort: 52200, publicHostname: 'academy-a.example.com', lifecycleStatus: 'ready' },
+    ], { edgeDir, kind: 'vps' })
+    expect(tests).toBe(2)
+    expect(reloads).toBe(0)
+    expect(result.written).toBe(false)
+    expect(result.reloaded).toBe(false)
+    expect(result.reason).toMatch(/reload validation failed/)
+    expect(readFileSync(join(edgeDir, 'nginx.conf'), 'utf8')).toBe('previous-good-config\n')
+  })
+
+  it('puts the previous nginx.conf back when applyProductionEdge hits a reload-time nginx -t failure', () => {
+    const edgeDir = join(tmpRoot(), 'edge')
+    mkdirSync(edgeDir, { recursive: true })
+    writeFileSync(join(edgeDir, 'nginx.conf'), 'previous-good-config\n', 'utf8')
+    let tests = 0
+    setProductionEdgeDockerForTests({
+      containerRunning: () => true,
+      nginxTest: () => {
+        tests += 1
+        return tests === 1
+          ? { ok: true, output: '' }
+          : { ok: false, output: 'nginx: reload validation failed' }
+      },
+      nginxReload: () => ({ ok: true, output: '' }),
+    })
+    const result = applyProductionEdge([
+      { type: 'PROD', hostPort: 52200, publicHostname: 'academy-a.example.com', lifecycleStatus: 'ready' },
+    ], { edgeDir, kind: 'vps', certificate: false })
+    expect(tests).toBe(2)
+    expect(result.written).toBe(false)
+    expect(result.reloaded).toBe(false)
+    expect(result.relaunched).toBe(false)
+    expect(result.hostnames).toEqual([])
+    expect(readFileSync(join(edgeDir, 'nginx.conf'), 'utf8')).toBe('previous-good-config\n')
+  })
 })
 
 describe('marketing hostname assignment', () => {

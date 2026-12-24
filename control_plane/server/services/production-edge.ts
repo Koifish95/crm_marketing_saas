@@ -391,7 +391,24 @@ export function generateProductionEdge(input: {
   }
 }
 
-function restoreNginxConf(path: string, previous: string | null) {
+export class NginxConfigTestError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NginxConfigTestError'
+  }
+}
+
+function nginxConfPath(edgeDir: string) {
+  return join(edgeDir, 'nginx.conf')
+}
+
+export function snapshotNginxConf(edgeDir: string) {
+  const path = nginxConfPath(edgeDir)
+  return existsSync(path) ? readFileSync(path, 'utf8') : null
+}
+
+export function restoreNginxConf(edgeDir: string, previous: string | null) {
+  const path = nginxConfPath(edgeDir)
   if (previous === null) {
     if (existsSync(path)) {
       unlinkSync(path)
@@ -412,16 +429,16 @@ export function writeProductionEdge(input: {
   mkdirSync(join(edgeDir, 'certs'), { recursive: true })
   mkdirSync(join(edgeDir, 'acme'), { recursive: true })
   const generated = generateProductionEdge({ ...input, edgeDir })
-  const nginxPath = join(edgeDir, 'nginx.conf')
-  const previous = existsSync(nginxPath) ? readFileSync(nginxPath, 'utf8') : null
+  const nginxPath = nginxConfPath(edgeDir)
+  const previous = snapshotNginxConf(edgeDir)
   writeFileSync(nginxPath, generated.nginxConf, 'utf8')
   writeFileSync(join(edgeDir, 'docker-compose.yml'), generated.composeLinux, 'utf8')
   writeFileSync(join(edgeDir, 'docker-compose.desktop.yml'), generated.composeDesktop, 'utf8')
   if (shouldValidateNginx(edgeDir)) {
     const test = productionEdgeDocker.nginxTest()
     if (!test.ok) {
-      restoreNginxConf(nginxPath, previous)
-      throw new Error(test.output || 'nginx -t failed.')
+      restoreNginxConf(edgeDir, previous)
+      throw new NginxConfigTestError(test.output || 'nginx -t failed.')
     }
   }
   return { ...generated, edgeDir }
@@ -462,7 +479,7 @@ export function reloadProductionEdge(edgeDir = edgeRoot()) {
   }
   const test = productionEdgeDocker.nginxTest()
   if (!test.ok) {
-    throw new Error(test.output || 'nginx -t failed.')
+    throw new NginxConfigTestError(test.output || 'nginx -t failed.')
   }
   const reload = productionEdgeDocker.nginxReload()
   if (!reload.ok) {
