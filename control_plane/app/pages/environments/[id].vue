@@ -56,6 +56,11 @@ const archived = computed(() => env.value?.lifecycleStatus === 'archived')
 const retired = computed(() => decommissioned.value || archived.value)
 const retryable = computed(() => isRetryableLifecycle(env.value?.lifecycleStatus))
 const provisioning = computed(() => env.value?.lifecycleStatus === 'provisioning')
+const firstSignInAvailable = computed(() => env.value?.lifecycleStatus === 'ready')
+const firstSignInReopened = ref(false)
+const firstSignInVisible = computed(() => (
+  firstSignInAvailable.value && (firstSignInReopened.value || !env.value?.firstSignInHandedOverAt)
+))
 const operatorStatus = computed(() => env.value ? operatorEnvironmentStatus(env.value) : 'unknown')
 const canStop = computed(() => Boolean(env.value && isStoppableEnvironment(env.value)))
 const canStart = computed(() => Boolean(env.value && isStartableEnvironment(env.value)))
@@ -121,6 +126,7 @@ async function loadRestorableBackups() {
 }
 
 watch(environmentId, () => {
+  firstSignInReopened.value = false
   sourceEnvironmentId.value = ''
   selectedBackupId.value = ''
   confirmRestore.value = false
@@ -528,6 +534,16 @@ const { data: history, refresh: refreshHistory } = await useFetch<{ events: { id
   () => `/api/events?environmentId=${environmentId.value}&limit=40`,
 )
 
+function openFirstSignIn(event: Event) {
+  firstSignInReopened.value = true
+  ;(event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open')
+}
+
+async function closeFirstSignIn() {
+  firstSignInReopened.value = false
+  await refreshWorkspace()
+}
+
 async function refreshWorkspace() {
   await Promise.all([refreshStatus(), refreshHistory()])
 }
@@ -582,6 +598,23 @@ async function refreshWorkspace() {
         >
           {{ relaunching ? 'Relaunching…' : 'Relaunch' }}
         </button>
+        <details
+          v-if="firstSignInAvailable"
+          class="menu"
+        >
+          <summary class="button">
+            More
+          </summary>
+          <div class="menu-items">
+            <button
+              type="button"
+              class="secondary"
+              @click="openFirstSignIn"
+            >
+              First sign-in
+            </button>
+          </div>
+        </details>
       </template>
       Last checked {{ checkedAt || '—' }}.
       <template v-if="provisioning">
@@ -612,6 +645,12 @@ async function refreshWorkspace() {
       :error="error || (!pending && !env)"
       error-message="Environment not found in the current registry."
     >
+      <AppFirstSignIn
+        v-if="env && firstSignInVisible"
+        :key="env.id"
+        :env="env"
+        @done="closeFirstSignIn"
+      />
       <AppWorkspaceTabs
         v-model="tab"
         :tabs="[...ENVIRONMENT_TABS]"

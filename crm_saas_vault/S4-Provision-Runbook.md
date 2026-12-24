@@ -34,7 +34,7 @@ Open http://127.0.0.1:52100 → **Customers → New customer**. Fill display nam
 
 One customer account, then (per Add product instance) one product instance with one PROD and one DEV. Named volumes, isolated compose projects, gitignored env files under `control_plane/data/provisioned/`. Host ports from 52200–52999. New names are `{customer}-{productId}-{type}`. Backfilled rows keep historical `{customer}-{type}` names.
 
-Staff unwrap login: `admin` / `setup`, with `mustChangePassword` so the first login opens `/account/password`. The env file stores that bootstrap password. The Control Plane does not store the password they choose afterward.
+First staff login: `admin` with a random password made for that environment, with `mustChangePassword` so the first login opens `/account/password`. The env file stores that first password; read it in the Control Plane under **First sign-in → Show**. The Control Plane does not know the password they choose afterward.
 
 ## Retry
 

@@ -1,3 +1,5 @@
+export const INITIAL_ACCESS_USERNAME = 'admin'
+
 export type ProvisionForm = {
   displayName: string
   slug: string

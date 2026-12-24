@@ -102,7 +102,7 @@ Proof words: [[customers/_index#Proof labels]]. Every Top Tier gate below is **n
 | 1 | Sales PROD is healthy (container and `/api/health`) | Lab-proven for provisioned Sales environments | Healthy on the VPS 2026-10-16, schema `0006` |
 | 2 | Sales DEV is healthy | Lab-proven | Healthy on the VPS 2026-10-16, schema `0006` |
 | 3 | PROD and DEV are isolated | Lab-proven (separate volumes and databases) | Not created |
-| 4 | Customer administrator can sign in and change the initial password | Implemented. New environments unwrap `admin` / `setup` and must change it ([[SaaS-Decisions#2026-09-24 — Provisioned environments unwrap with admin / setup]]) | Not exercised |
+| 4 | Customer administrator can sign in and change the initial password | Implemented. New environments start as `admin` with their own first password and must change it ([[SaaS-Decisions#2026-12-24 — Each new environment gets its own first password]]); environments made before 2026-12-24 started with the shared one | Not exercised |
 | 5 | Public production hostname works over valid HTTPS | Not owner-accepted. See hosting evidence below | Not assigned |
 | 6 | Production backup succeeds | Lab-proven (S6). Not accepted on the VPS for this customer | Not run |
 | 7 | Backup artifact is verified | Lab-proven (S6 integrity check). Live-proven on Acme: nightly off-host job records the path only after `rclone check` (last OK `nuxxion-dr:20261015_023001`) | Not run |

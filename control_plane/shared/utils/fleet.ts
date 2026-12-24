@@ -37,6 +37,9 @@ export type FleetEnvironment = {
   finalExpectedImage?: string | null
   formerPublicHostname?: string | null
   dataRemovedAt?: string | null
+  /** 'generated' or 'shared'. Never the password itself. */
+  firstSignIn?: string
+  firstSignInHandedOverAt?: string | null
   provisionError?: string | null
   expectedImage: string
   sqliteVolume: string

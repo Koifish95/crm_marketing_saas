@@ -9,11 +9,14 @@ import { seedDatabase } from '../../drizzle/seed'
 export const TEST_ADMIN_USERNAME = 'admin'
 export const TEST_ADMIN_EMAIL = 'admin@local'
 export const TEST_ADMIN_PASSWORD = 'setup'
+/** Production seeding refuses the shared development password. */
+export const TEST_PRODUCTION_ADMIN_PASSWORD = 'UniquePass1!'
 
 export async function openTestDatabase(options: { appEnv?: 'dev' | 'stage' | 'production' } = {}) {
   process.env.NUXT_AUTH_USERNAME = TEST_ADMIN_USERNAME
   process.env.NUXT_AUTH_EMAIL = TEST_ADMIN_EMAIL
-  process.env.NUXT_AUTH_PASSWORD = TEST_ADMIN_PASSWORD
+  const password = options.appEnv === 'production' ? TEST_PRODUCTION_ADMIN_PASSWORD : TEST_ADMIN_PASSWORD
+  process.env.NUXT_AUTH_PASSWORD = password
   process.env.NUXT_AUTH_RESET_PASSWORD = 'false'
 
   const file = join(tmpdir(), `sales-test-${randomUUID()}.sqlite`)
@@ -23,7 +26,7 @@ export async function openTestDatabase(options: { appEnv?: 'dev' | 'stage' | 'pr
     ...process.env,
     NUXT_AUTH_USERNAME: TEST_ADMIN_USERNAME,
     NUXT_AUTH_EMAIL: TEST_ADMIN_EMAIL,
-    NUXT_AUTH_PASSWORD: TEST_ADMIN_PASSWORD,
+    NUXT_AUTH_PASSWORD: password,
     NUXT_AUTH_RESET_PASSWORD: 'false',
     APP_ENV: options.appEnv ?? 'dev',
   })
