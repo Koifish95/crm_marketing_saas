@@ -34,8 +34,8 @@ export const REMINDER_MS = 24 * 60 * 60 * 1000
 export const LOCK_STALE_MS = 2 * 60 * 1000
 export const DEFAULT_MAIL_URL = 'https://api.resend.com/emails'
 export const DEFAULT_INTERNET_CHECKS = [
-  'https://example.com',
-  'https://www.cloudflare.com',
+  'https://www.google.com',
+  'https://www.apple.com',
 ]
 
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/
@@ -285,7 +285,13 @@ export function releaseLock(lockPath) {
   try { unlinkSync(lockPath) } catch { /* already gone */ }
 }
 
-function requestOnce(url, { timeoutMs, method = 'GET' } = {}) {
+function requestOnce(url, {
+  timeoutMs,
+  method = 'GET',
+  headers,
+  body,
+  acceptIncompleteOk = false,
+} = {}) {
   return new Promise((resolve, reject) => {
     let parsed
     try {
@@ -295,7 +301,20 @@ function requestOnce(url, { timeoutMs, method = 'GET' } = {}) {
       return
     }
     const lib = parsed.protocol === 'http:' ? http : https
-    const req = lib.request({
+    let settled = false
+    let req
+    const settle = (error, value) => {
+      if (settled) return
+      settled = true
+      clearTimeout(deadline)
+      if (error) reject(error)
+      else resolve(value)
+    }
+    const deadline = setTimeout(() => {
+      if (req) req.destroy()
+      settle(new Error('timeout'))
+    }, timeoutMs)
+    req = lib.request({
       protocol: parsed.protocol,
       hostname: parsed.hostname,
       port: parsed.port || (parsed.protocol === 'http:' ? 80 : 443),
@@ -303,29 +322,44 @@ function requestOnce(url, { timeoutMs, method = 'GET' } = {}) {
       method,
       timeout: timeoutMs,
       rejectUnauthorized: true,
+      ...(headers ? { headers } : {}),
       ...(parsed.protocol === 'https:' && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(parsed.hostname)
         ? { servername: parsed.hostname }
         : {}),
     }, (res) => {
       const chunks = []
       let size = 0
+      const finish = () => {
+        settle(null, {
+          status: res.statusCode || 0,
+          body: Buffer.concat(chunks).toString('utf8'),
+        })
+      }
+      const finishIncomplete = () => {
+        const status = res.statusCode || 0
+        if (acceptIncompleteOk && status >= 200 && status < 300) {
+          finish()
+          return
+        }
+        settle(new Error('incomplete'))
+      }
       res.on('data', (chunk) => {
         size += chunk.length
         if (size <= 65_536) chunks.push(chunk)
       })
-      res.on('end', () => {
-        resolve({
-          status: res.statusCode || 0,
-          body: Buffer.concat(chunks).toString('utf8'),
-        })
+      res.on('end', finish)
+      res.on('error', (error) => settle(error))
+      res.on('aborted', finishIncomplete)
+      res.on('close', () => {
+        if (!res.complete) finishIncomplete()
       })
     })
     req.on('timeout', () => {
       req.destroy()
-      reject(new Error('timeout'))
+      settle(new Error('timeout'))
     })
-    req.on('error', reject)
-    req.end()
+    req.on('error', (error) => settle(error))
+    req.end(body)
   })
 }
 
@@ -516,47 +550,27 @@ export async function sendMail(payload, settings, { mailUrl = DEFAULT_MAIL_URL, 
     subject: payload.subject,
     text: payload.text,
   })
-  const url = new URL(mailUrl)
-  const lib = url.protocol === 'http:' ? http : https
-  return await new Promise((resolve) => {
-    const req = lib.request({
-      protocol: url.protocol,
-      hostname: url.hostname,
-      port: url.port || (url.protocol === 'http:' ? 80 : 443),
-      path: `${url.pathname}${url.search}`,
+  try {
+    const result = await requestOnce(mailUrl, {
+      timeoutMs,
       method: 'POST',
-      timeout: timeoutMs,
-      rejectUnauthorized: true,
-      ...(url.protocol === 'https:' && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(url.hostname)
-        ? { servername: url.hostname }
-        : {}),
+      body,
+      acceptIncompleteOk: true,
       headers: {
         authorization: `Bearer ${settings.apiKey}`,
         'content-type': 'application/json',
         'content-length': Buffer.byteLength(body),
       },
-    }, (res) => {
-      const chunks = []
-      res.on('data', chunk => chunks.push(chunk))
-      res.on('end', () => {
-        const status = res.statusCode || 0
-        if (status >= 200 && status < 300) {
-          resolve({ accepted: true, status })
-          return
-        }
-        const detail = redact(Buffer.concat(chunks).toString('utf8').slice(0, 300), settings.apiKey)
-        resolve({ accepted: false, status, detail })
-      })
     })
-    req.on('timeout', () => {
-      req.destroy()
-      resolve({ accepted: false, status: 0, detail: 'timeout' })
-    })
-    req.on('error', (error) => {
-      resolve({ accepted: false, status: 0, detail: redact(error.message, settings.apiKey) })
-    })
-    req.end(body)
-  })
+    const status = result.status || 0
+    if (status >= 200 && status < 300) return { accepted: true, status }
+    return { accepted: false, status, detail: redact(String(result.body || '').slice(0, 300), settings.apiKey) }
+  } catch (error) {
+    const detail = error && error.message === 'timeout'
+      ? 'timeout'
+      : redact(error && error.message ? error.message : 'send failed', settings.apiKey)
+    return { accepted: false, status: 0, detail }
+  }
 }
 
 function printEmail(email) {

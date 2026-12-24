@@ -75,9 +75,10 @@ after(() => {
 async function withStandins(fn) {
   const mail = []
   let mailStatus = 200
+  let mailTruncate = false
   const sites = {
-    a: { up: true, delayMs: 0 },
-    b: { up: true, delayMs: 0 },
+    a: { up: true, delayMs: 0, truncate: false, dripMs: 0 },
+    b: { up: true, delayMs: 0, truncate: false, dripMs: 0 },
   }
   let internetUp = true
 
@@ -86,6 +87,21 @@ async function withStandins(fn) {
       if (!sites[name].up) {
         res.writeHead(503, { 'content-type': 'text/plain' })
         res.end('down')
+        return
+      }
+      if (sites[name].truncate) {
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': '40' })
+        res.write('{"ok":')
+        setTimeout(() => req.socket.destroy(), 20)
+        return
+      }
+      if (sites[name].dripMs) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        const timer = setInterval(() => res.write(' '), 1500)
+        setTimeout(() => {
+          clearInterval(timer)
+          res.end(JSON.stringify({ ok: true, app: name }))
+        }, sites[name].dripMs)
         return
       }
       if (req.url === '/api/health') {
@@ -131,8 +147,14 @@ async function withStandins(fn) {
         headers: req.headers,
         body: Buffer.concat(chunks).toString('utf8'),
       })
-      res.writeHead(mailStatus, { 'content-type': 'application/json' })
-      res.end(mailStatus < 300 ? '{"id":"test"}' : '{"error":"no"}')
+      const payload = mailStatus < 300 ? '{"id":"test"}' : '{"error":"no"}'
+      res.writeHead(mailStatus, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) })
+      if (mailTruncate) {
+        res.write('{"id":')
+        setTimeout(() => req.socket.destroy(), 20)
+        return
+      }
+      res.end(payload)
     })
   })
 
@@ -180,7 +202,7 @@ async function withStandins(fn) {
       const timer = setTimeout(() => {
         child.kill()
         reject(new Error(`outside-check timed out\n${stdout}\n${stderr}`))
-      }, 20_000)
+      }, 25_000)
       child.stdout.on('data', chunk => { stdout += chunk })
       child.stderr.on('data', chunk => { stderr += chunk })
       child.on('error', (error) => {
@@ -204,6 +226,7 @@ async function withStandins(fn) {
       writeSettings,
       run,
       setMailStatus(status) { mailStatus = status },
+      setMailTruncate(cut) { mailTruncate = cut },
       setInternet(up) { internetUp = up },
       parsedMail() {
         return mail.map(item => JSON.parse(item.body))
@@ -456,6 +479,53 @@ test('Windows settings BUILTIN Users can read are refused', async (t) => {
     assert.match(combined(result), /other users/)
     assert.equal(ctx.mail.length, 0)
     assertNoKey(result)
+  })
+})
+
+test('a truncated HTTPS body counts as a failure and does not hang', async () => {
+  await withStandins(async (ctx) => {
+    ctx.writeSettings([{ url: `https://127.0.0.1:${ctx.ports.a}`, kind: 'app' }])
+    ctx.sites.a.truncate = true
+    const first = await ctx.run()
+    assert.equal(first.status, 0, combined(first))
+    assert.match(combined(first), /down/)
+    assert.equal(ctx.mail.length, 0)
+    const second = await ctx.run()
+    assert.equal(second.status, 0, combined(second))
+    assert.equal(ctx.mail.length, 1)
+    assert.match(ctx.parsedMail()[0].text, /does not answer/)
+  })
+})
+
+test('an answer that takes longer than 10 seconds fails even if the socket stays busy', async () => {
+  await withStandins(async (ctx) => {
+    ctx.writeSettings([{ url: `https://127.0.0.1:${ctx.ports.a}`, kind: 'app' }])
+    ctx.sites.a.dripMs = 12_000
+    const started = Date.now()
+    const first = await ctx.run()
+    assert.ok(Date.now() - started < 16_000, combined(first))
+    assert.equal(first.status, 0, combined(first))
+    assert.match(combined(first), /down/)
+    const second = await ctx.run()
+    assert.equal(second.status, 0, combined(second))
+    assert.equal(ctx.mail.length, 1)
+  })
+})
+
+test('a truncated mail reply after acceptance still records the alert', async () => {
+  await withStandins(async (ctx) => {
+    ctx.writeSettings([{ url: `https://127.0.0.1:${ctx.ports.a}`, kind: 'app' }])
+    ctx.sites.a.up = false
+    await ctx.run()
+    ctx.setMailTruncate(true)
+    const second = await ctx.run()
+    assert.equal(second.status, 0, combined(second))
+    assert.equal(ctx.mail.length, 1)
+    ctx.setMailTruncate(false)
+    const third = await ctx.run()
+    assert.equal(third.status, 0, combined(third))
+    assert.equal(ctx.mail.length, 1)
+    assertNoKey(second)
   })
 })
 
