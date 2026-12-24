@@ -139,7 +139,7 @@ The public site is **not live yet**. These commands put `marketing_site/` on the
 2. Copy `deploy/hosting-node/env.marketing-site.example` to `/etc/sic/marketing-site.env`, fill every setting (including the Strategic Insights Sales intake URL and key), and `chmod 0600` the file.
 3. `pnpm vps deploy` so the VPS has this Control Plane and helper, then `pnpm vps site-deploy`.
 
-**Normal release:** push the commit to `origin/working`, then `pnpm vps site-deploy` (or `site-deploy <sha>`). The helper asks first unless `--yes`. The host pulls `ghcr.io/koifish95/nuxxion-marketing:<12-char commit>` when that image exists, otherwise it builds the image on the host. It checks the new image on a spare loopback port, then swaps the `nuxxion-marketing` container bound to `127.0.0.1` only. If the lead intake URL or key is blank, it stops unless you pass `--without-intake`. It never prints the key.
+**Normal release:** push the commit to `origin/working`, then `pnpm vps site-deploy` (or `site-deploy <sha>`). The helper asks first unless `--yes`. The host pulls `ghcr.io/koifish95/nuxxion-marketing:<12-char commit>` when that image exists, otherwise it builds the image on the host. It checks the new image on a spare loopback port, then swaps the `nuxxion-marketing` container bound to `127.0.0.1` only. If the lead intake URL or key is blank, it stops unless you pass `--without-intake`. It never prints the key. After the swap it regenerates the edge through the loopback-only Control Plane action; a blank hostname list, a failed nginx reload, or a failed certificate makes the command fail.
 
 **What is live:** `pnpm vps site-status` prints the running commit and whether `GET /api/health` answers.
 

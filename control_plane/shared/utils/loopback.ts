@@ -61,6 +61,23 @@ export function isLoopbackConnection(input: {
     || isLoopbackAddress(input.realIp)
 }
 
+/** True only for a loopback peer (or Nitro in-process). Remote tokens do not count. */
+export function isLoopbackOnlyRequest(input: {
+  socket?: object | null
+  remoteAddress?: string | null
+  forwardedFor?: string | null
+  realIp?: string | null
+}): boolean {
+  if (isNitroInProcessSocket(input.socket)) {
+    return true
+  }
+  return isLoopbackConnection({
+    remoteAddress: input.remoteAddress,
+    forwardedFor: input.forwardedFor,
+    realIp: input.realIp,
+  })
+}
+
 /**
  * Nitro SSR calls same-origin routes through `node-mock-http`, which builds an
  * unenv socket with an empty remoteAddress. A real TCP peer is always `node:net.Socket`.

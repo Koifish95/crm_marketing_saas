@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -82,11 +83,10 @@ describe('marketing site edge settings', () => {
 
 describe('marketing site nginx generation', () => {
   it('leaves the generated file identical when MARKETING_SITE_HOSTNAMES is blank', () => {
-    const today = renderNginxConf({
-      routes: customerRoutes,
-      proxyMode: 'host-network',
-      hasCertificate: hostname => hostname === 'academy-a.example.com',
-    })
+    const previous = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'nginx-customer-only.conf'),
+      'utf8',
+    )
     process.env.MARKETING_SITE_HOSTNAMES = ''
     process.env.MARKETING_SITE_PORT = '52050'
     const blank = renderNginxConf({
@@ -95,10 +95,10 @@ describe('marketing site nginx generation', () => {
       hasCertificate: hostname => hostname === 'academy-a.example.com',
       marketingSite: readMarketingSiteEdge(),
     })
-    expect(blank).toBe(today)
-    expect(today).toContain('includeSubDomains')
-    expect(today).not.toContain('server_name nuxxion.com')
-    expect(today).not.toContain('proxy_pass http://127.0.0.1:52050')
+    expect(blank.replaceAll('\r\n', '\n')).toBe(previous.replaceAll('\r\n', '\n'))
+    expect(blank).toContain('includeSubDomains')
+    expect(blank).not.toContain('server_name nuxxion.com')
+    expect(blank).not.toContain('proxy_pass http://127.0.0.1:52050')
   })
 
   it('proxies the canonical name and redirects every other listed name, keeping path and query', () => {
@@ -181,6 +181,7 @@ describe('nginx.conf restore', () => {
     const result = generateProductionEdgeFilesFromRegistry([
       { type: 'PROD', hostPort: 52200, publicHostname: 'academy-a.example.com', lifecycleStatus: 'ready' },
     ], { edgeDir, kind: 'vps' })
+    expect(result.written).toBe(false)
     expect(result.reloaded).toBe(false)
     expect(result.reason).toMatch(/configuration file test failed/)
     expect(readFileSync(join(edgeDir, 'nginx.conf'), 'utf8')).toBe('previous-good-config\n')
@@ -290,9 +291,16 @@ describe('production edge apply', () => {
     process.env.MARKETING_SITE_HOSTNAMES = 'nuxxion.com,www.nuxxion.com'
     const edgeDir = join(tmpRoot(), 'edge')
     mkdirSync(edgeDir, { recursive: true })
+    setProductionEdgeDockerForTests({
+      containerRunning: () => true,
+      nginxTest: () => ({ ok: true, output: '' }),
+      nginxReload: () => ({ ok: true, output: '' }),
+    })
     const result = applyProductionEdge([
       { type: 'PROD', hostPort: 52200, publicHostname: 'academy-a.example.com', lifecycleStatus: 'ready' },
     ], { edgeDir, kind: 'vps', certificate: true, issuer: fakeIssuer })
+    expect(result.written).toBe(true)
+    expect(result.reloaded).toBe(true)
     expect(result.relaunched).toBe(false)
     expect(result.hostnames.map(item => item.hostname)).toEqual([
       'academy-a.example.com',

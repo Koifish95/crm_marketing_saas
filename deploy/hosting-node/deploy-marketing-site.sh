@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Deploy, inspect, or roll back the Nuxxion marketing site on this hosting node.
-# Touches only the nuxxion-marketing container and its probe. Never custome
+# Touches only the nuxxion-marketing container and its probe. Never customer
 # containers, volumes, networks, or images. Never prune or compose down.
 #
 # Usage (as root, normally through `pnpm vps site-deploy` from the workstation):
@@ -23,8 +23,10 @@ REGISTRY=ghcr.io/koifish95/nuxxion-marketing
 LOCAL_IMAGE=nuxxion-marketing
 CONTAINER_PORT=5050
 CONTROL_PLANE_PORT=52100
+HEALTH_TRIES=${HEALTH_TRIES:-30}
+HEALTH_SLEEP=${HEALTH_SLEEP:-2}
 
-if [[ ${EUID} -ne 0 ]]; then
+if [[ ${MARKETING_SITE_TEST:-} != 1 && ${EUID} -ne 0 ]]; then
   echo "Run as root." >&2
   exit 1
 fi
@@ -101,6 +103,10 @@ intake_ready() {
   [[ -n ${url//[[:space:]]/} && -n ${key//[[:space:]]/} ]]
 }
 
+marketing_hostnames() {
+  env_value "$CP_ENV" MARKETING_SITE_HOSTNAMES
+}
+
 health_ok() {
   local port=$1
   local body code
@@ -118,11 +124,11 @@ health_ok() {
 wait_health() {
   local port=$1
   local _
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 "$HEALTH_TRIES"); do
     if health_ok "$port" >/dev/null; then
       return 0
     fi
-    sleep 2
+    sleep "$HEALTH_SLEEP"
   done
   return 1
 }
@@ -150,6 +156,14 @@ image_release_id() {
     | awk -F= '/^RELEASE_ID=/{print substr($0, 12); exit}'
 }
 
+cleanup_worktree() {
+  local work=${MARKETING_BUILD_WORK:-}
+  [[ -n $work ]] || return 0
+  git -C "$SIC_ROOT" worktree remove --force "$work" >/dev/null 2>&1 || true
+  rm -rf "$work"
+  MARKETING_BUILD_WORK=
+}
+
 resolve_image() {
   local sha=$1
   local short=${sha:0:12}
@@ -167,21 +181,18 @@ resolve_image() {
     echo "No CI image for ${short}, or the registry refused the pull. Building on this host." >&2
   fi
 
-  local work
-  work=$(mktemp -d /tmp/nuxxion-marketing-build.XXXXXX)
-  rmdir "$work"
-  cleanup_worktree() {
-    git -C "$SIC_ROOT" worktree remove --force "$work" >/dev/null 2>&1 || true
-    rm -rf "$work"
-  }
+  MARKETING_BUILD_WORK=$(mktemp -d "${TMPDIR:-/tmp}/nuxxion-marketing-build.XXXXXX")
+  rmdir "$MARKETING_BUILD_WORK"
   trap cleanup_worktree EXIT
-  git -C "$SIC_ROOT" worktree add --detach "$work" "$sha" >/dev/null
-  if ! docker build -t "${LOCAL_IMAGE}:${short}" -f "$work/marketing_site/Dockerfile" --build-arg "RELEASE_ID=${short}" "$work" >&2; then
+  git -C "$SIC_ROOT" worktree add --detach "$MARKETING_BUILD_WORK" "$sha" >/dev/null
+  if ! docker build -t "${LOCAL_IMAGE}:${short}" -f "$MARKETING_BUILD_WORK/marketing_site/Dockerfile" --build-arg "RELEASE_ID=${short}" "$MARKETING_BUILD_WORK" >&2; then
     cleanup_worktree
+    trap - EXIT
     echo "Host build of ${LOCAL_IMAGE}:${short} failed." >&2
     exit 1
   fi
   cleanup_worktree
+  trap - EXIT
   printf '%s' "${LOCAL_IMAGE}:${short}"
 }
 
@@ -198,16 +209,64 @@ save_previous() {
   chmod 0600 "$PREVIOUS_FILE"
 }
 
-sync_edge() {
-  local code
-  code=$(curl -s -o /tmp/nuxxion-marketing-edge.json -m 180 -w '%{http_code}' \
-    -X POST "http://127.0.0.1:${CONTROL_PLANE_PORT}/api/production-edge/sync" || true)
-  if [[ $code == 200 ]]; then
-    echo "Production edge regenerated."
+restore_site() {
+  local image=$1 port=$2
+  remove_named "$CONTAINER"
+  if [[ -z $image ]]; then
+    echo "No previous image is available to restore." >&2
+    return 1
+  fi
+  if ! run_site "$CONTAINER" "$image" "$port"; then
+    echo "Could not start the previous image." >&2
+    return 1
+  fi
+  if wait_health "$port"; then
+    echo "Restored the previous image." >&2
     return 0
   fi
-  echo "Site container is up, but the Control Plane edge sync returned HTTP ${code:-none}." >&2
-  echo "Set MARKETING_SITE_HOSTNAMES in ${CP_ENV}, restart sic-control-plane, then POST http://127.0.0.1:${CONTROL_PLANE_PORT}/api/production-edge/sync" >&2
+  echo "Previous image also failed to answer. Check: docker logs ${CONTAINER}" >&2
+  return 1
+}
+
+sync_edge() {
+  local hostnames body code
+  hostnames=$(marketing_hostnames)
+  if [[ -z ${hostnames//[[:space:],]/} ]]; then
+    echo "MARKETING_SITE_HOSTNAMES is blank in ${CP_ENV}. The site is not on the public edge." >&2
+    return 1
+  fi
+
+  body=$(mktemp)
+  code=$(curl -s -o "$body" -m 180 -w '%{http_code}' \
+    -X POST "http://127.0.0.1:${CONTROL_PLANE_PORT}/api/production-edge/sync" || true)
+  if [[ $code != 200 ]]; then
+    echo "Site container is up, but the Control Plane edge sync returned HTTP ${code:-none}." >&2
+    echo "Set MARKETING_SITE_HOSTNAMES in ${CP_ENV}, restart sic-control-plane, then POST http://127.0.0.1:${CONTROL_PLANE_PORT}/api/production-edge/sync" >&2
+    rm -f "$body"
+    return 1
+  fi
+  if ! grep -Eq '"reloaded"[[:space:]]*:[[:space:]]*true' "$body"; then
+    echo "Production edge did not reload nginx." >&2
+    cat "$body" >&2
+    rm -f "$body"
+    return 1
+  fi
+  if grep -Eq '"status"[[:space:]]*:[[:space:]]*"failed"' "$body"; then
+    echo "Production edge certificate setup failed." >&2
+    cat "$body" >&2
+    rm -f "$body"
+    return 1
+  fi
+  local canonical=${hostnames%%,*}
+  canonical=${canonical//[[:space:]]/}
+  if [[ -n $canonical ]] && ! grep -Fq "$canonical" "$body"; then
+    echo "Production edge sync did not report the marketing hostname ${canonical}." >&2
+    cat "$body" >&2
+    rm -f "$body"
+    return 1
+  fi
+  rm -f "$body"
+  echo "Production edge regenerated."
   return 0
 }
 
@@ -275,12 +334,15 @@ cmd_deploy() {
 
   step "Check the new image on 127.0.0.1:${spare}"
   remove_named "$CANDIDATE"
-  docker run -d \
+  if ! docker run -d \
     --name "$CANDIDATE" \
     --restart no \
     -p "127.0.0.1:${spare}:${CONTAINER_PORT}" \
     --env-file "$ENV_FILE" \
-    "$image" >/dev/null
+    "$image" >/dev/null; then
+    echo "The new image did not start on the spare port. Leaving the running site unchanged." >&2
+    exit 1
+  fi
   if ! wait_health "$spare"; then
     remove_named "$CANDIDATE"
     echo "The new image did not answer 200 on /api/health. Leaving the running site unchanged." >&2
@@ -289,28 +351,19 @@ cmd_deploy() {
   remove_named "$CANDIDATE"
 
   step "Swap ${CONTAINER} onto 127.0.0.1:${port}"
-  remove_named "$CONTAINER"
-  run_site "$CONTAINER" "$image" "$port"
-  if wait_health "$port"; then
-    if [[ -n $previous ]]; then
-      save_previous "$previous"
-    fi
-    echo "nuxxion-marketing is answering on 127.0.0.1:${port} from ${target:0:12}."
-    sync_edge
-    return 0
-  fi
-
-  echo "The swapped container did not answer 200. Returning to the previous image." >&2
-  remove_named "$CONTAINER"
   if [[ -n $previous ]]; then
-    run_site "$CONTAINER" "$previous" "$port"
-    if wait_health "$port"; then
-      echo "Restored the previous image." >&2
-    else
-      echo "Previous image also failed to answer. Check: docker logs ${CONTAINER}" >&2
-    fi
+    save_previous "$previous"
   fi
-  exit 1
+  remove_named "$CONTAINER"
+  if ! run_site "$CONTAINER" "$image" "$port" || ! wait_health "$port"; then
+    echo "The swapped container did not answer 200. Returning to the previous image." >&2
+    restore_site "$previous" "$port" || true
+    exit 1
+  fi
+  echo "nuxxion-marketing is answering on 127.0.0.1:${port} from ${target:0:12}."
+  if ! sync_edge; then
+    exit 1
+  fi
 }
 
 cmd_rollback() {
@@ -332,12 +385,15 @@ cmd_rollback() {
 
   step "Check the previous image on 127.0.0.1:${spare}"
   remove_named "$CANDIDATE"
-  docker run -d \
+  if ! docker run -d \
     --name "$CANDIDATE" \
     --restart no \
     -p "127.0.0.1:${spare}:${CONTAINER_PORT}" \
     --env-file "$ENV_FILE" \
-    "$previous" >/dev/null
+    "$previous" >/dev/null; then
+    echo "The previous image did not start on the spare port. Leaving the running site unchanged." >&2
+    exit 1
+  fi
   if ! wait_health "$spare"; then
     remove_named "$CANDIDATE"
     echo "The previous image did not answer 200. Leaving the running site unchanged." >&2
@@ -347,13 +403,9 @@ cmd_rollback() {
 
   step "Return ${CONTAINER} to the previous image"
   remove_named "$CONTAINER"
-  run_site "$CONTAINER" "$previous" "$port"
-  if ! wait_health "$port"; then
+  if ! run_site "$CONTAINER" "$previous" "$port" || ! wait_health "$port"; then
     echo "Rollback container did not answer 200." >&2
-    if [[ -n $current ]]; then
-      remove_named "$CONTAINER"
-      run_site "$CONTAINER" "$current" "$port" || true
-    fi
+    restore_site "$current" "$port" || true
     exit 1
   fi
   if [[ -n $current ]]; then

@@ -36,6 +36,7 @@ export function generateProductionEdgeFilesFromRegistry(
     reason = error instanceof Error ? error.message : 'nginx -t failed'
     return {
       ...generateProductionEdge({ routes, kind: input.kind, edgeDir: input.edgeDir }),
+      written: false,
       reloaded,
       reason,
     }
@@ -49,6 +50,7 @@ export function generateProductionEdgeFilesFromRegistry(
   }
   return {
     ...generateProductionEdge({ routes, kind: input.kind, edgeDir: input.edgeDir }),
+    written: true,
     reloaded,
     reason,
   }
@@ -85,6 +87,15 @@ export function applyProductionEdge(
   const marketing = readMarketingSiteEdge()
   const routes = routesFromEnvironments(rows)
   let edge = generateProductionEdgeFilesFromRegistry(rows, { kind, edgeDir })
+  if (!edge.written) {
+    return {
+      written: false,
+      reloaded: false,
+      reason: edge.reason,
+      relaunched: false,
+      hostnames: [],
+    }
+  }
 
   const wanted: { hostname: string, role: EdgeHostnameResult['role'] }[] = [
     ...routes.map(route => ({ hostname: route.hostname, role: 'environment' as const })),
@@ -114,7 +125,7 @@ export function applyProductionEdge(
   }
 
   return {
-    written: true,
+    written: edge.written,
     reloaded: edge.reloaded,
     reason: edge.reason,
     relaunched: false,

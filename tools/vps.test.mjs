@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
 import { COMMANDS, forwardArgs, normalizeConfig, parseListenPorts, parseStatus, sshArgs, systemctlCommand } from './vps.mjs'
+import './marketing-site-deploy.test.mjs'
 
 test('parseListenPorts keeps loopback customer ports only', () => {
   const text = [
