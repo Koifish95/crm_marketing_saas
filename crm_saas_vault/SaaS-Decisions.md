@@ -2,7 +2,7 @@
 type: decision
 status: current
 area: process
-updated: 2026-12-18
+updated: 2026-12-24
 tags:
   - adr
   - saas
@@ -22,6 +22,21 @@ Status: accepted | working decision | superseded
 Context: one or two sentences
 Decision: what we chose
 ```
+
+---
+
+## 2026-12-24 — Prospect sending starts only from its own confirm
+
+Status: accepted (GitHub issue #68)
+
+Context: adding the first postal address in Settings started emailing every approved business at once, with no warning.
+
+Decision:
+
+- A settings save, or resuming after a pause, leaves the desk held. The owner presses **Start sending** after seeing how many approved businesses will be emailed.
+- Turning the desk off, a pause, or losing the mailbox or address clears the start, so it is asked for again.
+- Environments that could already send when this ships keep sending.
+- An empty postal address blocks approval, because the owner could not see the email as it would be sent.
 
 ---
 

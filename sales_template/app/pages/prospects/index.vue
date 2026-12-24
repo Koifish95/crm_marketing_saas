@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { prospectCategoryLabel } from '#shared/utils/prospect-categories'
 import { prospectStatusLabel } from '#shared/utils/prospect'
-import { focusProspectApproveConfirm, prospectDeskApprove } from '~/utils/prospects-review'
+import type { ReviewTouch, SendingHold } from '#shared/utils/prospect-desk'
+import { focusProspectApproveConfirm, prospectApproveConfirm, selectedProspectIds, touchPlanLabel } from '~/utils/prospects-review'
 
 definePageMeta({
   layout: 'internal',
@@ -24,7 +25,7 @@ type DeskItem = {
   why: string | null
   step: number | null
   subject: string | null
-  firstEmail: { subject: string, body: string } | null
+  review: { to: string | null, touches: ReviewTouch[], blockedReason: string | null } | null
   emailSourceUrl: string | null
   rejectionReason: string | null
 }
@@ -57,12 +58,15 @@ type Desk = {
   mailboxMissing?: string[]
   capReached: boolean
   blockReason: string | null
+  sending: SendingHold
   view: string
   items: DeskItem[]
   run: Run | null
   config: {
     practiceStates: string[]
     targetCategories: string[]
+    fromName: string
+    mailboxUsername: string
   }
 }
 
@@ -221,7 +225,7 @@ const queueHeading = computed(() => {
 
 const queueDescription = computed(() => {
   if (view.value === 'awaiting_approval') {
-    return 'Read the first email, then approve, skip, or mark do not contact. Approval is deliberate and covers all three touches.'
+    return 'Read all three emails for each business. Unselect any you do not want, then approve the rest in one step. Approval covers all three touches.'
   }
   if (view.value === 'needs_you') {
     return 'Replies, bounces, and the sender pause land here. Nothing is answered automatically.'
@@ -319,8 +323,23 @@ async function discover() {
 }
 
 const acting = ref(false)
-const confirmingBulk = ref(false)
-const confirmingId = ref<number | null>(null)
+const confirmingApprove = ref(false)
+// Rows the owner unselected. Everything else that can be approved is selected.
+const unselected = ref(new Set<number>())
+const selectedIds = computed(() => view.value === 'awaiting_approval' ? selectedProspectIds(data.value?.items ?? [], unselected.value) : [])
+const blockedCount = computed(() => data.value?.items.filter(item => item.review?.blockedReason).length ?? 0)
+
+function toggleSelected(id: number) {
+  const next = new Set(unselected.value)
+  if (!next.delete(id)) {
+    next.add(id)
+  }
+  unselected.value = next
+}
+
+function businesses(count: number) {
+  return `${count} ${count === 1 ? 'business' : 'businesses'}`
+}
 
 function errorMessage(caught: unknown, fallback: string) {
   const err = caught as { data?: { message?: string } }
@@ -330,9 +349,11 @@ function errorMessage(caught: unknown, fallback: string) {
 // First click and Cancel only show or hide the confirm step; "Yes, approve" sends.
 const {
   begin: beginApprove,
-  beginBulk: beginBulkApprove,
   cancel: cancelApprove,
-} = prospectDeskApprove({ confirmingId, confirmingBulk }, { afterRender: nextTick, focusConfirm: () => focusProspectApproveConfirm() })
+} = prospectApproveConfirm(confirmingApprove, { afterRender: nextTick, focusConfirm: () => focusProspectApproveConfirm() })
+
+// The confirm names a count. If the selection or the list changes under it, ask again.
+watch(() => selectedIds.value.join(','), cancelApprove)
 
 async function approve(ids: number[]) {
   formError.value = ''
@@ -343,9 +364,8 @@ async function approve(ids: number[]) {
       method: 'POST',
       body: { ids },
     })
-    notice.value = `Approved ${result.approved.length} ${result.approved.length === 1 ? 'business' : 'businesses'}. All three touches are cleared to send.`
-    confirmingBulk.value = false
-    confirmingId.value = null
+    notice.value = `Approved ${businesses(result.approved.length)}. All three touches are cleared to send.${result.skipped.length ? ` ${businesses(result.skipped.length)} could not be approved.` : ''}`
+    cancelApprove()
     await refresh()
   } catch (caught: unknown) {
     formError.value = errorMessage(caught, 'Nothing was approved.')
@@ -361,14 +381,18 @@ async function act(id: number, action: 'skip' | 'do-not-contact') {
   try {
     await $fetch(`/api/prospects/${id}/${action}`, { method: 'POST' })
     notice.value = action === 'skip' ? 'Skipped. Nothing will be sent.' : 'Marked do not contact. Nothing will be sent.'
-    confirmingBulk.value = false
-    confirmingId.value = null
+    cancelApprove()
     await refresh()
   } catch (caught: unknown) {
     formError.value = errorMessage(caught, 'That action failed.')
   } finally {
     acting.value = false
   }
+}
+
+async function sendingStarted() {
+  notice.value = 'Sending started. Approved businesses are emailed inside the send window, up to the daily cap.'
+  await refresh()
 }
 
 async function resume() {
@@ -470,6 +494,11 @@ onBeforeUnmount(stopWatchingRun)
           class="font-medium underline"
         >Open Desk settings</NuxtLink>
       </AppAlert>
+      <ProspectStartSending
+        v-else-if="data?.sending.held"
+        :hold="data.sending"
+        @started="sendingStarted"
+      />
       <AppAlert v-else-if="data?.capReached">
         Today's cap of {{ data.sendingCap }} is reached. Approved businesses stay in the backlog.
       </AppAlert>
@@ -643,38 +672,7 @@ onBeforeUnmount(stopWatchingRun)
             </option>
           </select>
         </div>
-        <AppButton
-          v-if="view === 'awaiting_approval' && data?.items.length && !confirmingBulk"
-          type="button"
-          @click="beginBulkApprove"
-        >
-          Approve all {{ data.items.length }}
-        </AppButton>
       </div>
-      <AppAlert
-        v-if="confirmingBulk && data"
-        tone="warning"
-      >
-        Approve {{ data.items.length }} {{ data.items.length === 1 ? 'business' : 'businesses' }}? Each one gets all three touches without asking again.
-        <AppButton
-          class="ml-3"
-          type="button"
-          data-testid="prospect-approve-confirm"
-          :loading="acting"
-          @click="approve(data.items.map(item => item.id))"
-        >
-          Yes, approve {{ data.items.length }}
-        </AppButton>
-        <AppButton
-          class="ml-2"
-          type="button"
-          variant="secondary"
-          :disabled="acting"
-          @click="cancelApprove"
-        >
-          Cancel
-        </AppButton>
-      </AppAlert>
       <SalesLoading
         v-if="pending && !data"
         label="Loading prospects"
@@ -745,54 +743,79 @@ onBeforeUnmount(stopWatchingRun)
                 · {{ label(item.rejectionReason) }}
               </span>
             </p>
-            <p class="sales-row-meta [overflow-wrap:anywhere]">
+            <p
+              v-if="!item.review"
+              class="sales-row-meta [overflow-wrap:anywhere]"
+            >
               {{ item.email || item.website || 'No public contact yet' }}
               <template v-if="item.email && item.emailSourceUrl">
                 · found at {{ item.emailSourceUrl }}
               </template>
             </p>
-            <template v-if="item.firstEmail">
-              <div class="rounded-sm bg-canvas px-3 py-2 text-sm">
-                <p class="font-medium text-ink [overflow-wrap:anywhere]">
-                  First email: {{ item.firstEmail.subject }}
+            <template v-if="item.review">
+              <p
+                v-if="item.review.blockedReason"
+                class="rounded-sm bg-warning-50 px-3 py-2 text-sm text-warning-800 [overflow-wrap:anywhere]"
+                data-testid="prospect-blocked"
+              >
+                <strong>Blocked.</strong> {{ item.review.blockedReason }}
+              </p>
+              <label
+                v-else
+                class="touch-row"
+              >
+                <input
+                  type="checkbox"
+                  :checked="!unselected.has(item.id)"
+                  :disabled="acting"
+                  :aria-label="`Approve ${item.name}`"
+                  data-testid="prospect-select"
+                  @change="toggleSelected(item.id)"
+                >
+                <span class="font-medium text-ink">{{ unselected.has(item.id) ? 'Not selected' : 'Selected to approve' }}</span>
+              </label>
+              <dl class="space-y-1 text-sm [overflow-wrap:anywhere]">
+                <div>
+                  <dt class="inline text-muted">
+                    To:
+                  </dt>
+                  <dd class="inline">
+                    {{ item.review.to || 'No email' }}
+                  </dd>
+                </div>
+                <div>
+                  <dt class="inline text-muted">
+                    Found on:
+                  </dt>
+                  <dd class="inline">
+                    {{ item.emailSourceUrl || 'No page saved (added or imported by hand)' }}
+                  </dd>
+                </div>
+                <div>
+                  <dt class="inline text-muted">
+                    From:
+                  </dt>
+                  <dd class="inline">
+                    {{ data.config.fromName }} &lt;{{ data.config.mailboxUsername || 'no mailbox set yet' }}&gt;
+                  </dd>
+                </div>
+              </dl>
+              <div
+                v-for="touch in item.review.touches"
+                :key="touch.step"
+                class="rounded-sm bg-canvas px-3 py-2 text-sm"
+                data-testid="prospect-touch"
+              >
+                <p class="text-xs text-muted">
+                  {{ touchPlanLabel(touch) }}
                 </p>
-                <p class="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {{ item.firstEmail.body }}
+                <p class="mt-1 font-medium text-ink [overflow-wrap:anywhere]">
+                  Subject: {{ touch.subject }}
                 </p>
+                <!-- eslint-disable-next-line vue/singleline-html-element-content-newline -->
+                <p class="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ touch.body }}</p>
               </div>
               <div class="flex flex-wrap gap-2">
-                <p
-                  v-if="confirmingId === item.id"
-                  class="w-full text-sm"
-                >
-                  Approval covers all three touches. Touches 2 and 3 send later without asking again.
-                </p>
-                <AppButton
-                  v-if="confirmingId === item.id"
-                  type="button"
-                  data-testid="prospect-approve-confirm"
-                  :disabled="acting"
-                  @click="approve([item.id])"
-                >
-                  Yes, approve all three touches
-                </AppButton>
-                <AppButton
-                  v-if="confirmingId === item.id"
-                  type="button"
-                  variant="secondary"
-                  :disabled="acting"
-                  @click="cancelApprove"
-                >
-                  Cancel
-                </AppButton>
-                <AppButton
-                  v-else
-                  type="button"
-                  :disabled="acting"
-                  @click="beginApprove(item.id)"
-                >
-                  Approve
-                </AppButton>
                 <AppButton
                   type="button"
                   variant="secondary"
@@ -814,6 +837,52 @@ onBeforeUnmount(stopWatchingRun)
           </div>
         </li>
       </SalesRowGroup>
+      <div
+        v-if="view === 'awaiting_approval' && data?.items.length"
+        class="sticky bottom-0 z-10 border-t border-line bg-paper px-4 py-3 shadow-lg"
+        data-testid="prospect-approve-bar"
+      >
+        <template v-if="confirmingApprove">
+          <p class="text-sm font-medium text-ink">
+            Approve {{ businesses(selectedIds.length) }}? Each one gets all three touches without asking again.
+          </p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <AppButton
+              type="button"
+              data-testid="prospect-approve-confirm"
+              :loading="acting"
+              @click="approve(selectedIds)"
+            >
+              Yes, approve {{ selectedIds.length }}
+            </AppButton>
+            <AppButton
+              type="button"
+              variant="secondary"
+              :disabled="acting"
+              @click="cancelApprove"
+            >
+              Cancel
+            </AppButton>
+          </div>
+        </template>
+        <div
+          v-else
+          class="flex flex-wrap items-center justify-between gap-2"
+        >
+          <p class="text-sm text-muted">
+            {{ selectedIds.length }} of {{ data.items.length }} selected<template v-if="blockedCount">
+              · {{ blockedCount }} blocked
+            </template>
+          </p>
+          <AppButton
+            type="button"
+            :disabled="!selectedIds.length || acting"
+            @click="beginApprove"
+          >
+            Approve selected ({{ selectedIds.length }})
+          </AppButton>
+        </div>
+      </div>
     </section>
 
     <section

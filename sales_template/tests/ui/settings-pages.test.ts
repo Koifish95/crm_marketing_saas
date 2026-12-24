@@ -174,6 +174,7 @@ describe('prospect desk settings', () => {
     expect(blank).not.toHaveProperty('mailboxPassword')
     expect(blank).not.toHaveProperty('passwordSet')
     expect(blank).not.toHaveProperty('senderPaused')
+    expect(blank).not.toHaveProperty('sendingStarted')
     expect(prospectSettingsPayload(draft, 'new-synthetic').mailboxPassword).toBe('new-synthetic')
   })
 

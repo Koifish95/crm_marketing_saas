@@ -35,7 +35,10 @@ export async function readProspectDeskConfig(db: Database, databaseUrl = getData
     if (stored && !mailboxPassword) {
       console.warn('[prospect-desk] The saved mailbox password cannot be read (the server secret changed). Enter it again in Desk settings.')
     }
-    return normalizeProspectDeskConfig({ ...defaults, ...parsed, mailboxPassword }, defaults)
+    // Rows saved before the start-sending step have no flag: a desk that could send then was
+    // sending, and keeps sending. One that could not is held (normalize clears the flag).
+    const sendingStarted = parsed.sendingStarted ?? true
+    return normalizeProspectDeskConfig({ ...defaults, ...parsed, mailboxPassword, sendingStarted }, defaults)
   } catch {
     return defaults
   }
@@ -60,6 +63,8 @@ export async function writeProspectDeskConfig(
     mailboxPassword: password,
     senderPaused: current.senderPaused,
     senderPausedReason: current.senderPausedReason,
+    // A save never starts sending. Only startProspectSending does.
+    sendingStarted: current.sendingStarted,
     templates: input.templates ?? current.templates,
     practiceStates: input.practiceStates ?? current.practiceStates,
     targetCategories: input.targetCategories ?? current.targetCategories,

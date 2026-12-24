@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { salesProspectMessages, salesProspects, users } from '../../server/database/schema'
 import { writeProspectDeskConfig } from '../../server/services/prospect-desk-settings'
 import { createFixtureMailbox, createSmtpImapMailbox, imapTaggedOk, isOutreachMail, outreachIdsIn, outreachSearchCommand, SmtpSendError } from '../../server/services/prospect-mailbox'
-import { listDeskProspects, prospectDeskSummary, runProspectTick } from '../../server/services/prospect-outreach'
+import { listDeskProspects, prospectDeskSummary, runProspectTick, startProspectSending } from '../../server/services/prospect-outreach'
 import { storeQualifiedProspects } from '../../server/services/prospect-runs'
 import { approveProspect, approveProspects, createManualProspect, markProspectDoNotContact, promoteProspect, skipProspect } from '../../server/services/prospects'
 import {
@@ -45,7 +45,7 @@ async function approveByName(name: string) {
 }
 
 async function enableDesk(dailyCap = 5, bouncePauseLine = 2) {
-  return writeProspectDeskConfig(dbHandle!.db, {
+  const saved = await writeProspectDeskConfig(dbHandle!.db, {
     enabled: true,
     postalAddress: '1 Main St, Columbus, OH 43085',
     unsubscribeLine: 'Reply stop and I will not email you again.',
@@ -58,6 +58,8 @@ async function enableDesk(dailyCap = 5, bouncePauseLine = 2) {
     minutesBetweenSends: 15,
     bouncePauseLine,
   }, null)
+  await startProspectSending(dbHandle!.db, null)
+  return saved
 }
 
 function academy(name: string, host: string) {
@@ -296,9 +298,9 @@ describe('prospect desk owner approval', () => {
     await createManualProspect(dbHandle.db, academy('Preview Dojo', 'preview-dojo.example'))
     const items = await listDeskProspects(dbHandle.db, 'awaiting_approval')
     expect(items).toHaveLength(1)
-    expect(items[0]?.firstEmail?.subject).toBe('Quote requests at Preview Dojo')
-    expect(items[0]?.firstEmail?.body).toContain('Preview Dojo in Columbus')
-    expect(items[0]?.firstEmail?.body).not.toContain('{{')
+    expect(items[0]?.review?.touches[0]?.subject).toBe('Quote requests at Preview Dojo')
+    expect(items[0]?.review?.touches[0]?.body).toContain('Preview Dojo in Columbus')
+    expect(items[0]?.review?.touches[0]?.body).not.toContain('{{')
   })
 
   it('sends touch 1 after approval, then touches 2 and 3 without a new approval', async () => {
@@ -340,6 +342,7 @@ describe('prospect desk owner approval', () => {
 
   it('bulk approves only what is awaiting approval', async () => {
     dbHandle = await openTestDatabase()
+    await enableDesk()
     const one = await createManualProspect(dbHandle.db, academy('One Dojo', 'one-dojo.example'))
     const two = await createManualProspect(dbHandle.db, academy('Two Dojo', 'two-dojo.example'))
     await skipProspect(dbHandle.db, two.prospect.id)

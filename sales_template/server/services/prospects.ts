@@ -29,7 +29,7 @@ import {
   type ProspectPriority,
   type ProspectStatus,
 } from '../../shared/utils/prospect'
-import { qualificationFailure } from '../../shared/utils/prospect-desk'
+import { qualificationFailure, reviewProspect } from '../../shared/utils/prospect-desk'
 import { utcNowMs } from '../../shared/utils/time'
 import { readProspectDeskConfig } from './prospect-desk-settings'
 
@@ -394,6 +394,7 @@ export async function approveProspects(db: Database, ids: number[], actorUserId:
   if (!unique.length) {
     throw new DomainError('Choose at least one business to approve.')
   }
+  const config = await readProspectDeskConfig(db)
   const approved: number[] = []
   const skipped: number[] = []
   for (const id of unique) {
@@ -401,7 +402,7 @@ export async function approveProspects(db: Database, ids: number[], actorUserId:
     const eligible = prospect.outreachStatus === 'awaiting_approval'
       && prospect.status !== 'promoted'
       && prospect.status !== 'do_not_contact'
-      && !qualificationFailure(prospect)
+      && !reviewProspect(config, prospect).blockedReason
     if (!eligible) {
       skipped.push(id)
       continue
@@ -421,6 +422,11 @@ export async function approveProspects(db: Database, ids: number[], actorUserId:
 export async function approveProspect(db: Database, id: number, actorUserId: number) {
   const result = await approveProspects(db, [id], actorUserId)
   if (!result.approved.length) {
+    const prospect = await requireProspect(db, id)
+    const { blockedReason } = reviewProspect(await readProspectDeskConfig(db), prospect)
+    if (prospect.outreachStatus === 'awaiting_approval' && blockedReason) {
+      throw new DomainError(blockedReason)
+    }
     throw new DomainError('This business is not waiting for approval.')
   }
   return getProspectDetail(db, id)

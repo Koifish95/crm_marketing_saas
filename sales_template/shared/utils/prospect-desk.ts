@@ -77,6 +77,9 @@ export type ProspectDeskConfig = {
   mailboxPassword: string
   senderPaused: boolean
   senderPausedReason: string | null
+  // True once the owner pressed Start sending. Anything that makes sending impossible
+  // (desk off, paused, mailbox or address missing) clears it, so it must be pressed again.
+  sendingStarted: boolean
 }
 
 export type PublicProspectDeskConfig = Omit<ProspectDeskConfig, 'mailboxPassword'> & {
@@ -164,6 +167,7 @@ export function baseProspectDeskConfig(): ProspectDeskConfig {
     mailboxPassword: '',
     senderPaused: false,
     senderPausedReason: null,
+    sendingStarted: false,
   }
 }
 
@@ -209,7 +213,7 @@ export function normalizeProspectDeskConfig(
   if (end <= start) {
     end = Math.min(24, start + 1)
   }
-  return {
+  const config: ProspectDeskConfig = {
     enabled: Boolean(source.enabled),
     practiceStates: practiceStates.length ? practiceStates : defaults.practiceStates,
     targetCategories: normalizeProspectCategories(source.targetCategories, defaults.targetCategories),
@@ -235,7 +239,10 @@ export function normalizeProspectDeskConfig(
     mailboxPassword: String(source.mailboxPassword ?? ''),
     senderPaused: Boolean(source.senderPaused),
     senderPausedReason: source.senderPausedReason ? String(source.senderPausedReason).slice(0, 300) : null,
+    sendingStarted: Boolean(source.sendingStarted),
   }
+  config.sendingStarted = config.sendingStarted && senderCanRun(config)
+  return config
 }
 
 export function publicProspectDeskConfig(config: ProspectDeskConfig): PublicProspectDeskConfig {
@@ -303,6 +310,64 @@ export function renderProspectTemplate(template: string, values: {
     .replaceAll('{{city}}', values.city)
     .replaceAll('{{address}}', values.address)
     .replaceAll('{{unsubscribe}}', values.unsubscribe)
+}
+
+export type TouchRecipient = { name: string, city: string | null }
+
+// One touch exactly as the sender would mail it. `problem` says why it must not go out:
+// it would show a raw {{token}}, a missing city ("in .") or an empty address.
+export function renderProspectTouch(config: ProspectDeskConfig, row: TouchRecipient, step: number) {
+  const template = config.templates[step - 1]
+  if (!template) {
+    return null
+  }
+  const values = {
+    business: row.name,
+    city: row.city ?? '',
+    address: config.postalAddress,
+    unsubscribe: config.unsubscribeLine,
+  }
+  const subject = renderProspectTemplate(template.subject, values)
+  const text = renderProspectTemplate(template.body, values)
+  const source = `${template.subject}\n${template.body}`
+  const rendered = `${subject}\n${text}`
+  let problem: string | null = null
+  if (!values.city.trim() && /\{\{\s*city\s*\}\}/.test(source)) {
+    problem = `No city is saved, and touch ${step} uses {{city}}.`
+  } else if (!values.address.trim() && /\{\{\s*address\s*\}\}/.test(source)) {
+    problem = 'The postal address is empty. Add it in Desk settings; saving it does not start sending.'
+  } else if (rendered.includes('{{')) {
+    const token = rendered.match(/\{\{[^{}]*\}\}/)?.[0] ?? '{{'
+    problem = `Touch ${step} has a placeholder that cannot be filled in: ${token}.`
+  }
+  return { subject, text, problem }
+}
+
+export type ReviewTouch = {
+  step: number
+  subject: string
+  body: string
+  // Calendar days after touch 1; 0 for touch 1 itself.
+  daysAfterFirst: number
+}
+
+// Everything the owner approves for one business, and why it cannot be approved, if so.
+export function reviewProspect(config: ProspectDeskConfig, row: TouchRecipient & QualificationInput) {
+  const days = [0, config.secondTouchDays, config.thirdTouchDays]
+  const touches: ReviewTouch[] = []
+  let blockedReason = normalizeEmailAddress(row.email) ? null : 'No email address is saved.'
+  for (const [index, daysAfterFirst] of days.entries()) {
+    const step = index + 1
+    const touch = renderProspectTouch(config, row, step)!
+    touches.push({ step, subject: touch.subject, body: touch.text, daysAfterFirst })
+    blockedReason ??= touch.problem
+  }
+  const failure = blockedReason ? null : qualificationFailure(row)
+  if (failure) {
+    blockedReason = `Does not pass the email rules: ${failure.replaceAll('_', ' ')}.`
+  }
+  // The sender mails the cleaned address, so that is the one to show.
+  return { to: normalizeEmailAddress(row.email), touches, blockedReason }
 }
 
 export const TEMPLATE_TOKENS = ['business', 'city', 'address', 'unsubscribe', 'academy']
@@ -404,6 +469,33 @@ export function mailboxReady(config: ProspectDeskConfig) {
   )
 }
 
+// Everything is in place to send, whether or not the owner has pressed Start sending.
+export function senderCanRun(config: ProspectDeskConfig) {
+  return config.enabled && !config.senderPaused && mailboxReady(config)
+}
+
+export const SENDING_HELD_REASON = 'Sending is on hold until you press Start sending.'
+
+export function sendingIsHeld(config: ProspectDeskConfig) {
+  return senderCanRun(config) && !config.sendingStarted
+}
+
+export type SendingHold = {
+  held: boolean
+  // Approved and not yet emailed.
+  approved: number
+  // Already received a touch; the next one would go out.
+  inSequence: number
+}
+
+export function sendingReadyMessage(hold: SendingHold) {
+  const first = `Sending is ready: ${hold.approved} approved ${hold.approved === 1 ? 'business' : 'businesses'} will start receiving email in the next send window.`
+  if (!hold.inSequence) {
+    return first
+  }
+  return `${first} ${hold.inSequence} already in the sequence will get ${hold.inSequence === 1 ? 'its' : 'their'} next follow-up when it is due.`
+}
+
 export function senderBlockReason(config: ProspectDeskConfig, utcMs: number, sentToday: number, lastSentAtMs: number | null) {
   if (!config.enabled) {
     return 'Prospects are turned off.'
@@ -413,6 +505,9 @@ export function senderBlockReason(config: ProspectDeskConfig, utcMs: number, sen
   }
   if (!mailboxReady(config)) {
     return 'Connect the mailbox and add the postal address before anything sends.'
+  }
+  if (!config.sendingStarted) {
+    return SENDING_HELD_REASON
   }
   if (!withinSendWindow(config, utcMs)) {
     return 'Outside the weekday send window.'
