@@ -58,6 +58,8 @@ type Desk = {
   mailboxMissing?: string[]
   capReached: boolean
   blockReason: string | null
+  blockCode: string | null
+  sendWindowNotice: string | null
   sending: SendingHold
   view: string
   items: DeskItem[]
@@ -502,8 +504,14 @@ onBeforeUnmount(stopWatchingRun)
       <AppAlert v-else-if="data?.capReached">
         Today's cap of {{ data.sendingCap }} is reached. Approved businesses stay in the backlog.
       </AppAlert>
-      <AppAlert v-else-if="data?.blockReason && data.blockReason !== 'Outside the weekday send window.'">
+      <AppAlert v-else-if="data?.blockCode && data.blockCode !== 'outside_window'">
         {{ data.blockReason }}
+      </AppAlert>
+      <AppAlert
+        v-else-if="data?.sendWindowNotice"
+        tone="info"
+      >
+        {{ data.sendWindowNotice }}
       </AppAlert>
       <div class="stat-grid grid-cols-2 lg:!grid-cols-5">
         <button

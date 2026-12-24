@@ -13,15 +13,17 @@ import {
   renderProspectTouch,
   reviewProspect,
   REJECTION_REASONS,
+  senderBlock,
   senderBlockReason,
   senderCanRun,
+  sendWindowNotice,
   sendingIsHeld,
   touchDueAt,
   type DeskView,
   type ProspectDeskConfig,
   type SendingHold,
 } from '../../shared/utils/prospect-desk'
-import { denverYmd, utcNowMs } from '../../shared/utils/time'
+import { BUSINESS_TIMEZONE, denverYmd, utcNowMs } from '../../shared/utils/time'
 import { pauseProspectDeskUpdate, readProspectDeskConfig, saveProspectDeskInternal } from './prospect-desk-settings'
 import { createProspectAlerts, type ProspectAlertOptions, type ProspectAlerts } from './prospect-alerts'
 import { createSmtpImapMailbox, MailboxLoginError, SmtpSendError, type InboundMail, type ProspectMailbox, type SendOutcome } from './prospect-mailbox'
@@ -428,13 +430,21 @@ async function applyInbound(db: Database, item: InboundMail, nowMs: number, aler
   return true
 }
 
-export async function prospectDeskSummary(db: Database, nowMs = utcNowMs()) {
+export async function prospectDeskSummary(db: Database, nowMs = utcNowMs(), timeZone = process.env.NUXT_PUBLIC_TIMEZONE || BUSINESS_TIMEZONE) {
   const config = await readProspectDeskConfig(db)
   const prospects = await db.select().from(salesProspects)
   const messages = await db.select().from(salesProspectMessages)
   const today = denverYmd(nowMs)
   const sentToday = messages.filter(row => row.sentAt && denverYmd(row.sentAt.getTime()) === today).length
   const needsYouRows = prospects.filter(row => row.outreachStatus === 'needs_you' || row.outreachStatus === 'bounced')
+  const sending = sendingHoldFor(config, prospects, messages)
+  const block = senderBlock(config, nowMs, sentToday, null)
+  const capReached = sentToday >= config.dailyCap
+  // The restart line is only for a desk that is sending, with approved mail waiting,
+  // and with the weekday window as the only hold. Cap, pause, setup, and hold still win.
+  const notice = block?.code === 'outside_window' && config.sendingStarted && !capReached
+    ? sendWindowNotice(config, nowMs, sending.approved, timeZone)
+    : null
   return {
     config: publicProspectDeskConfig(config),
     stored: prospects.length,
@@ -452,10 +462,12 @@ export async function prospectDeskSummary(db: Database, nowMs = utcNowMs()) {
     senderPaused: config.senderPaused,
     senderPausedReason: config.senderPausedReason,
     mailboxReady: mailboxReady(config),
-    sending: sendingHoldFor(config, prospects, messages),
+    sending,
     mailboxMissing: mailboxMissing(config),
-    capReached: sentToday >= config.dailyCap,
-    blockReason: senderBlockReason(config, nowMs, sentToday, null),
+    capReached,
+    blockReason: block?.reason ?? null,
+    blockCode: block?.code ?? null,
+    sendWindowNotice: notice,
   }
 }
 
