@@ -1,9 +1,10 @@
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { and, eq, ne } from 'drizzle-orm'
 import type { Database } from '../database'
 import { environments } from '../database/schema'
 import { accessUrlForEnvironment, assertPublicHostname, canHavePublicHostname, publicOriginForHostname } from '../../shared/utils/public-hostname'
 import { relaunchRegisteredEnvironment } from './docker-relaunch'
-import { environmentOriginUpdates, publicEnvSettings, patchProvisionedEnvFile } from './provision-env'
+import { environmentOriginUpdates, publicEnvSettings, patchProvisionedEnvFile, provisionedEnvAbsolutePath, writeSecretFile } from './provision-env'
 import { generateProductionEdgeFilesFromRegistry } from './production-edge-sync'
 import { edgeRoot } from './production-edge'
 import { isMarketingSiteHostname, marketingSiteHostnameSet } from './marketing-site-edge'
@@ -16,6 +17,23 @@ export class HostnameError extends Error {
   constructor(message: string, statusCode = 400) {
     super(message)
     this.statusCode = statusCode
+  }
+}
+
+/** The env files as they are now, to put back when the edge refuses the new hostname. */
+function snapshotEnvFiles(envFiles: readonly string[], filesRoot?: string) {
+  const files = envFiles.map((envFileLocal) => {
+    const path = provisionedEnvAbsolutePath(envFileLocal, filesRoot)
+    return { path, contents: existsSync(path) ? readFileSync(path, 'utf8') : null }
+  })
+  return () => {
+    for (const { path, contents } of files) {
+      if (contents === null) {
+        rmSync(path, { force: true })
+      } else {
+        writeSecretFile(path, contents)
+      }
+    }
   }
 }
 
@@ -66,6 +84,11 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     publicHostname: hostname,
     nodeKind: row.node.kind,
   })
+  const siblings = row.productInstance.productId === 'sales'
+    ? (await listRegisteredEnvironments(db)).filter(item => item.productInstance.id === row.productInstance.id
+      && item.lifecycleStatus !== 'decommissioned' && (item.type === 'PROD' || item.type === 'DEV'))
+    : []
+  const restoreEnvFiles = snapshotEnvFiles([row.envFileLocal, ...siblings.map(item => item.envFileLocal)], input.filesRoot)
   await db.update(environments).set({
     publicHostname: hostname,
     accessUrl,
@@ -78,17 +101,9 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     HOST_BIND: settings.hostBind,
   }, input.filesRoot)
 
-  if (row.productInstance.productId === 'sales') {
-    const siblings = (await listRegisteredEnvironments(db))
-      .filter(item => item.productInstance.id === row.productInstance.id)
-    const origins = environmentOriginUpdates(siblings)
+  if (siblings.length > 0) {
+    const origins = environmentOriginUpdates(siblings.map(item => (item.id === id ? { ...item, publicHostname: hostname } : item)))
     for (const sibling of siblings) {
-      if (sibling.lifecycleStatus === 'decommissioned') {
-        continue
-      }
-      if (sibling.type !== 'PROD' && sibling.type !== 'DEV') {
-        continue
-      }
       patchProvisionedEnvFile(sibling.envFileLocal, origins, input.filesRoot)
     }
   }
@@ -112,11 +127,36 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     }
   }
 
+  // A failed nginx -t restores the previous file, so the live edge does not route the new name.
+  // Put the registry and env files back too: the environment keeps the address it had.
+  if (!edge.written) {
+    restoreEnvFiles()
+    await db.update(environments).set({
+      publicHostname: row.publicHostname,
+      accessUrl: row.accessUrl,
+    }).where(eq(environments.id, id))
+    if (certificate.status === 'issued') {
+      // The first write passed and already routed the name over HTTP. Take it out again.
+      generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
+        edgeDir: input.edgeDir,
+        kind: edgeKind,
+      })
+    }
+    return {
+      id: row.id,
+      hostname,
+      publicOrigin: row.publicHostname ? publicOriginForHostname(row.publicHostname) : null,
+      accessUrl: row.accessUrl,
+      edge: { written: false, reloaded: false, reason: edge.reason },
+      certificate,
+      relaunch: null,
+      relaunchError: null,
+    }
+  }
+
   let relaunch: { slug: string } | null = null
   let relaunchError: string | null = null
-  // A failed nginx -t restores the previous file. Reloading the app origin then
-  // would point the container at a name the live edge no longer routes.
-  if (edge.written && input.relaunch !== false && row.lifecycleStatus !== 'provisioning' && row.lifecycleStatus !== 'failed') {
+  if (input.relaunch !== false && row.lifecycleStatus !== 'provisioning' && row.lifecycleStatus !== 'failed') {
     try {
       relaunch = relaunchRegisteredEnvironment({
         slug: row.slug,
@@ -137,7 +177,7 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     hostname,
     publicOrigin: origin,
     accessUrl,
-    edge: { written: edge.written, reloaded: edge.reloaded, reason: edge.reason },
+    edge: { written: true, reloaded: edge.reloaded, reason: edge.reason },
     certificate,
     relaunch,
     relaunchError,
