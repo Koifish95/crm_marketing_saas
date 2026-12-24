@@ -12,6 +12,8 @@ export type OutboundMail = {
 }
 
 export type InboundMail = {
+  /** The mailbox's own number for this mail: the same each time it is read, different for every mail. */
+  uid?: string
   messageId: string | null
   inReplyTo: string | null
   subject: string
@@ -35,10 +37,29 @@ export class SmtpSendError extends Error {
   }
 }
 
+/** The mailbox refused the username or password while reading replies. A temporary server problem is not this. */
+export class MailboxLoginError extends Error {
+  constructor() {
+    super('IMAP login failed.')
+    this.name = 'MailboxLoginError'
+  }
+}
+
+/** True for a real refusal ("A1 NO ..."), not for a server that says it is busy or down. */
+export function imapLoginRefused(line: string) {
+  return /^A1 NO(\s|$)/i.test(line) && !/\[(UNAVAILABLE|INUSE|LIMIT|SERVERBUG)\]/i.test(line)
+}
+
 export type ProspectMailbox = {
   send: (message: OutboundMail) => Promise<{ providerMessageId: string }>
-  poll: () => Promise<InboundMail[]>
+  /**
+   * Hands over each unread outreach mail in turn. A mail is marked read only after `handle` has saved it:
+   * if `handle` fails or the app stops first, the mail stays unread and the next poll brings it again.
+   */
+  poll: (handle: InboundHandler) => Promise<void>
 }
+
+export type InboundHandler = (message: InboundMail) => Promise<void>
 
 export function createFixtureMailbox() {
   const sent: OutboundMail[] = []
@@ -55,8 +76,11 @@ export function createFixtureMailbox() {
       sent.push(message)
       return { providerMessageId: message.messageId }
     },
-    async poll() {
-      return inbound.splice(0, inbound.length)
+    async poll(handle) {
+      while (inbound[0]) {
+        await handle(inbound[0])
+        inbound.shift()
+      }
     },
   }
   return mailbox
@@ -104,8 +128,8 @@ export function createSmtpImapMailbox(config: MailboxConfig): ProspectMailbox {
       await smtpSend(config, message)
       return { providerMessageId: message.messageId }
     },
-    async poll() {
-      return imapPollUnseen(config)
+    async poll(handle) {
+      await readUnseenOutreach(await connectSocket(config.imapHost, config.imapPort, true), config, handle)
     },
   }
 }
@@ -313,16 +337,19 @@ function headerValue(headers: string, name: string) {
   return headers.match(pattern)?.[1]?.trim() ?? null
 }
 
-async function imapPollUnseen(config: MailboxConfig): Promise<InboundMail[]> {
-  const socket = await connectSocket(config.imapHost, config.imapPort, true)
+/** One IMAP session on a connected socket. Exported so a test can run it against a local server without TLS. */
+export async function readUnseenOutreach(
+  socket: net.Socket | tls.TLSSocket,
+  config: Pick<MailboxConfig, 'mailboxUsername' | 'mailboxPassword'>,
+  handle: InboundHandler,
+) {
   const proto = new LineProtocol(socket)
-  const messages: InboundMail[] = []
   try {
     await proto.readLine()
     proto.write(`A1 LOGIN ${imapQuote(config.mailboxUsername)} ${imapQuote(config.mailboxPassword)}`)
     const login = await readImapTag(proto, 'A1')
     if (!imapTaggedOk(login, 'A1')) {
-      throw new Error('IMAP login failed.')
+      throw imapLoginRefused(login) ? new MailboxLoginError() : new Error('IMAP login failed.')
     }
     proto.write('A2 SELECT INBOX')
     await readImapTag(proto, 'A2')
@@ -358,7 +385,8 @@ async function imapPollUnseen(config: MailboxConfig): Promise<InboundMail[]> {
       const splitAt = raw.search(/\r?\n\r?\n/)
       const headers = splitAt >= 0 ? raw.slice(0, splitAt) : raw
       const text = splitAt >= 0 ? raw.slice(splitAt).trim() : ''
-      messages.push({
+      await handle({
+        uid,
         messageId: headerValue(headers, 'message-id'),
         inReplyTo: headerValue(headers, 'in-reply-to') ?? headerValue(headers, 'references'),
         subject: headerValue(headers, 'subject') ?? '',
@@ -366,6 +394,7 @@ async function imapPollUnseen(config: MailboxConfig): Promise<InboundMail[]> {
         // From the whole mail: a bounce often quotes our Message-ID past the part kept as text.
         outreachIds: outreachIdsIn(raw),
       })
+      // Only now: marking it read first would lose the reply if the app stopped before it was saved.
       proto.write(`A5 UID STORE ${uid} +FLAGS (\\Seen)`)
       await readImapTag(proto, 'A5')
     }
@@ -373,7 +402,6 @@ async function imapPollUnseen(config: MailboxConfig): Promise<InboundMail[]> {
   } finally {
     socket.end()
   }
-  return messages
 }
 
 async function readImapTag(proto: LineProtocol, tag: string) {

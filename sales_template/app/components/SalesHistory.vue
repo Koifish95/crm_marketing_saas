@@ -10,6 +10,10 @@ type HistoryNote = {
   createdAt: string | Date | number
 }
 
+// Lets the page show a note it just caused without losing a half-typed one.
+let reload = async () => {}
+defineExpose({ refresh: () => reload() })
+
 const body = ref('')
 const saving = ref(false)
 const errorMessage = ref('')
@@ -18,6 +22,7 @@ const query = computed(() => ({
   recordId: String(props.recordId),
 }))
 const { data: notes, error, pending, refresh } = await useFetch<HistoryNote[]>('/api/notes', { query })
+reload = refresh
 
 function when(value: string | Date | number) {
   return new Date(value).toLocaleString()

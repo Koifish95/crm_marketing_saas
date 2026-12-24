@@ -4,6 +4,7 @@ import {
   ACTIVITY_STATUSES,
   ACTIVITY_TYPES,
   ACTIVITY_OUTCOMES,
+  LEAD_CALL_RESULTS,
   LEAD_STAGES,
   LOSS_REASONS,
   NOTE_RECORD_KINDS,
@@ -101,6 +102,10 @@ export const patchLeadSchema = z.object({
   campaignId: nullableId,
   sourceDetail: z.string().trim().max(500).nullable().optional(),
   intakeCompanyName: z.string().trim().max(200).nullable().optional(),
+})
+
+export const leadCallSchema = z.object({
+  outcome: z.enum(LEAD_CALL_RESULTS.map(result => result.outcome)),
 })
 
 export const setLeadScreeningSchema = z.object({
