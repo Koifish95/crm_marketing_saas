@@ -4,7 +4,9 @@ import { isActiveStatus } from './lifecycle'
 export type CombinedStatus = 'healthy' | 'stopped' | 'missing' | 'unhealthy' | 'unknown'
 export type OperatorStatus = CombinedStatus | 'provisioning' | 'failed' | 'decommissioned' | 'archived'
 export type OperatorAlert = {
-  kind: 'outage' | 'provision' | 'backup' | 'offhost' | 'release' | 'disk'
+  kind: 'outage' | 'provision' | 'backup' | 'offhost' | 'release' | 'disk' | 'certificate'
+  /** Set when customers are already affected or about to be, so the list can make it stand out. */
+  severity?: 'critical'
   message: string
   environmentId?: string
 }
@@ -212,6 +214,7 @@ export function needsAttention(env: FleetEnvironment) {
 export function operatorAlerts(
   environments: readonly FleetEnvironment[],
   diskWarning?: string | null,
+  certificateAlerts: readonly OperatorAlert[] = [],
 ): OperatorAlert[] {
   const grouped = new Map<string, FleetEnvironment[]>()
   for (const env of environments) {
@@ -240,6 +243,7 @@ export function operatorAlerts(
       }
     }
   }
+  alerts.push(...certificateAlerts)
   if (diskWarning) {
     alerts.push({ kind: 'disk', message: diskWarning })
   }
