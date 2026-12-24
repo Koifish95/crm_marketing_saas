@@ -209,6 +209,14 @@ save_previous() {
   chmod 0600 "$PREVIOUS_FILE"
 }
 
+# Call once the new container answers. A failed swap, or the same image again, keeps the rollback target there was.
+remember_previous() {
+  local image=$1
+  if [[ -n $image && $image != "$(current_image)" ]]; then
+    save_previous "$image"
+  fi
+}
+
 restore_site() {
   local image=$1 port=$2
   remove_named "$CONTAINER"
@@ -360,15 +368,13 @@ cmd_deploy() {
   remove_named "$CANDIDATE"
 
   step "Swap ${CONTAINER} onto 127.0.0.1:${port}"
-  if [[ -n $previous ]]; then
-    save_previous "$previous"
-  fi
   remove_named "$CONTAINER"
   if ! run_site "$CONTAINER" "$image" "$port" || ! wait_health "$port"; then
     echo "The swapped container did not answer 200. Returning to the previous image." >&2
     restore_site "$previous" "$port" || true
     exit 1
   fi
+  remember_previous "$previous"
   echo "nuxxion-marketing is answering on 127.0.0.1:${port} from ${target:0:12}."
   if ! sync_edge; then
     exit 1
@@ -417,9 +423,7 @@ cmd_rollback() {
     restore_site "$current" "$port" || true
     exit 1
   fi
-  if [[ -n $current ]]; then
-    save_previous "$current"
-  fi
+  remember_previous "$current"
   echo "nuxxion-marketing is back on the previous image."
 }
 

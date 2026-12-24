@@ -341,25 +341,38 @@ test('deploy refuses marketing-site.env that is not mode 0600', () => {
 test('replacement start failure restores the previous image', () => {
   const box = sandbox()
   writeFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'nuxxion-marketing:oldoldoldold\n52050\ntrue\n')
+  writeFileSync(join(box.state, 'nuxxion-marketing.previous'), 'nuxxion-marketing:olderolder00\n')
   const result = runSite(box, ['deploy', SHA], { FAIL_RUN_IMAGE: 'ghcr.io/koifish95/nuxxion-marketing:aaaaaaaaaaaa' })
   assert.equal(result.status, 1)
   assert.match(result.output, /Returning to the previous image/)
   const restored = readFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'utf8')
   assert.match(restored, /nuxxion-marketing:oldoldoldold/)
-  assert.equal(readFileSync(join(box.state, 'nuxxion-marketing.previous'), 'utf8').trim(), 'nuxxion-marketing:oldoldoldold')
+  assert.equal(readFileSync(join(box.state, 'nuxxion-marketing.previous'), 'utf8').trim(), 'nuxxion-marketing:olderolder00')
 })
 
 test('replacement health failure after swap restores the previous image', () => {
   const box = sandbox()
   writeFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'nuxxion-marketing:oldoldoldold\n52050\ntrue\n')
+  writeFileSync(join(box.state, 'nuxxion-marketing.previous'), 'nuxxion-marketing:olderolder00\n')
   const result = runSite(box, ['deploy', SHA], { FAIL_HEALTH_PORT: '52050' })
   assert.equal(result.status, 1)
   assert.match(result.output, /The swapped container did not answer 200/)
   assert.match(result.output, /Returning to the previous image/)
   const restored = readFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'utf8')
   assert.match(restored, /nuxxion-marketing:oldoldoldold/)
-  assert.equal(readFileSync(join(box.state, 'nuxxion-marketing.previous'), 'utf8').trim(), 'nuxxion-marketing:oldoldoldold')
+  assert.equal(readFileSync(join(box.state, 'nuxxion-marketing.previous'), 'utf8').trim(), 'nuxxion-marketing:olderolder00')
   assert.equal(existsSync(join(box.state, 'containers', 'nuxxion-marketing-candidate')), false)
+})
+
+test('the rollback target is the image before the last change, also after the same commit is deployed again', () => {
+  const box = sandbox()
+  const target = () => readFileSync(join(box.state, 'nuxxion-marketing.previous'), 'utf8').trim()
+  writeFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'nuxxion-marketing:oldoldoldold\n52050\ntrue\n')
+  for (let run = 0; run < 2; run += 1) {
+    const result = runSite(box, ['deploy', SHA])
+    assert.equal(result.status, 0, result.output)
+    assert.equal(target(), 'nuxxion-marketing:oldoldoldold')
+  }
 })
 
 test('deploy fails when edge sync does not reload nginx', () => {
