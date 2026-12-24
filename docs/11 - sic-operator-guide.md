@@ -167,7 +167,7 @@ Dashboard, Products, Backups, and Reports are first-class nav. Reports are platf
 
 PROD and DEV. Environment Overview → hostname field → save. On the VPS, provisioning does this automatically (`{slug}.nuxxion.com`, `dev-{slug}.nuxxion.com`) and issues the certificate.
 
-Control Plane writes `public_hostname`, sets `NUXT_PUBLIC_ORIGIN=https://{hostname}`, regenerates `deploy/edge/nginx.conf`, patches env, relaunches app (**same volumes**).
+Control Plane writes `public_hostname`, sets `NUXT_PUBLIC_ORIGIN=https://{hostname}`, regenerates `deploy/edge/nginx.conf`, patches env, relaunches app (**same volumes**). If nginx refuses the new configuration, the previous one stays live and the app is not relaunched. During provisioning the hostname is undone too, and the environment starts on its local address only. Fix the cause and save the hostname again before you relaunch the app.
 
 Then:
 

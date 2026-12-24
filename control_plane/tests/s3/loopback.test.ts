@@ -3,7 +3,7 @@ import { Socket } from 'node:net'
 import { createApp, eventHandler, toNodeListener } from 'h3'
 import { fetchNodeRequestHandler } from 'node-mock-http'
 import { describe, expect, it } from 'vitest'
-import { isLoopbackAddress, isLoopbackConnection, isNitroInProcessSocket, normalizeIp } from '../../shared/utils/loopback'
+import { isLoopbackAddress, isLoopbackConnection, isLoopbackOnlyRequest, isNitroInProcessSocket, normalizeIp } from '../../shared/utils/loopback'
 
 describe('control plane loopback', () => {
   it('accepts IPv4, localhost, and IPv6 loopback forms', () => {
@@ -111,5 +111,14 @@ describe('control plane loopback', () => {
         server.close(error => error ? reject(error) : resolve())
       })
     }
+  })
+
+  it('treats a remote token as insufficient for a loopback-only action', () => {
+    expect(isLoopbackOnlyRequest({ remoteAddress: '127.0.0.1' })).toBe(true)
+    expect(isLoopbackOnlyRequest({ remoteAddress: '10.0.0.4' })).toBe(false)
+    expect(isLoopbackOnlyRequest({
+      remoteAddress: '8.8.8.8',
+      forwardedFor: '127.0.0.1',
+    })).toBe(false)
   })
 })

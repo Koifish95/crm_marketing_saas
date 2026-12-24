@@ -1,11 +1,13 @@
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { and, eq, ne } from 'drizzle-orm'
 import type { Database } from '../database'
 import { environments } from '../database/schema'
 import { accessUrlForEnvironment, assertPublicHostname, canHavePublicHostname, publicOriginForHostname } from '../../shared/utils/public-hostname'
 import { relaunchRegisteredEnvironment } from './docker-relaunch'
-import { environmentOriginUpdates, publicEnvSettings, patchProvisionedEnvFile } from './provision-env'
+import { environmentOriginUpdates, publicEnvSettings, patchProvisionedEnvFile, provisionedEnvAbsolutePath, writeSecretFile } from './provision-env'
 import { generateProductionEdgeFilesFromRegistry } from './production-edge-sync'
 import { edgeRoot } from './production-edge'
+import { isMarketingSiteHostname, marketingSiteHostnameSet } from './marketing-site-edge'
 import { autoCertificateEnabled, type CertificateIssuer, type CertificateResult, ensureHostnameCertificate } from './edge-certificate'
 import { getRegisteredEnvironment, listRegisteredEnvironments } from './registry'
 
@@ -18,6 +20,23 @@ export class HostnameError extends Error {
   }
 }
 
+/** The env files as they are now, to put back when the new hostname is undone. */
+function snapshotEnvFiles(envFiles: readonly string[], filesRoot?: string) {
+  const files = envFiles.map((envFileLocal) => {
+    const path = provisionedEnvAbsolutePath(envFileLocal, filesRoot)
+    return { path, contents: existsSync(path) ? readFileSync(path, 'utf8') : null }
+  })
+  return () => {
+    for (const { path, contents } of files) {
+      if (contents === null) {
+        rmSync(path, { force: true })
+      } else {
+        writeSecretFile(path, contents)
+      }
+    }
+  }
+}
+
 export async function assignPublicHostname(db: Database, id: string, rawHostname: string, input: {
   filesRoot?: string
   edgeDir?: string
@@ -25,6 +44,8 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
   /** Issue a Let's Encrypt certificate when none is installed. Default: on when EDGE_AUTO_CERT is set. */
   certificate?: boolean
   issuer?: CertificateIssuer
+  /** Put the previous address back when nginx refuses the new one. Provisioning needs it: it starts the container next. */
+  undoIfRefused?: boolean
 } = {}) {
   let hostname: string
   try {
@@ -42,6 +63,16 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
   if (!canHavePublicHostname(row.type)) {
     throw new HostnameError('Public hostnames are assigned to PROD and DEV environments only.', 409)
   }
+  try {
+    if (isMarketingSiteHostname(hostname)) {
+      throw new HostnameError(`Hostname ${hostname} is reserved for the Nuxxion marketing site and cannot be assigned to an environment.`)
+    }
+  } catch (error) {
+    if (error instanceof HostnameError) {
+      throw error
+    }
+    throw new HostnameError(error instanceof Error ? error.message : 'Marketing site hostname settings are invalid.')
+  }
   const [taken] = await db.select({ id: environments.id }).from(environments)
     .where(and(eq(environments.publicHostname, hostname), ne(environments.id, id)))
     .limit(1)
@@ -55,6 +86,11 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     publicHostname: hostname,
     nodeKind: row.node.kind,
   })
+  const siblings = row.productInstance.productId === 'sales'
+    ? (await listRegisteredEnvironments(db)).filter(item => item.productInstance.id === row.productInstance.id
+      && item.lifecycleStatus !== 'decommissioned' && (item.type === 'PROD' || item.type === 'DEV'))
+    : []
+  const restoreEnvFiles = snapshotEnvFiles([row.envFileLocal, ...siblings.map(item => item.envFileLocal)], input.filesRoot)
   await db.update(environments).set({
     publicHostname: hostname,
     accessUrl,
@@ -67,43 +103,56 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     HOST_BIND: settings.hostBind,
   }, input.filesRoot)
 
-  if (row.productInstance.productId === 'sales') {
-    const siblings = (await listRegisteredEnvironments(db))
-      .filter(item => item.productInstance.id === row.productInstance.id)
-    const origins = environmentOriginUpdates(siblings)
+  if (siblings.length > 0) {
+    const origins = environmentOriginUpdates(siblings.map(item => (item.id === id ? { ...item, publicHostname: hostname } : item)))
     for (const sibling of siblings) {
-      if (sibling.lifecycleStatus === 'decommissioned') {
-        continue
-      }
-      if (sibling.type !== 'PROD' && sibling.type !== 'DEV') {
-        continue
-      }
       patchProvisionedEnvFile(sibling.envFileLocal, origins, input.filesRoot)
     }
   }
 
   const edgeKind = row.node.kind === 'vps' ? 'vps' : 'laptop'
-  let edge = generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
+  const writeEdge = async () => generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
     edgeDir: input.edgeDir,
     kind: edgeKind,
   })
+  const undo = async () => {
+    restoreEnvFiles()
+    await db.update(environments).set({
+      publicHostname: row.publicHostname,
+      accessUrl: row.accessUrl,
+    }).where(eq(environments.id, id))
+  }
 
-  // The HTTP vhost written above already serves /.well-known/acme-challenge/ for this name.
-  // Once the certificate exists, regenerate so nginx adds the 443 server and the redirect.
+  let edge: Awaited<ReturnType<typeof writeEdge>>
   let certificate: CertificateResult = { status: 'skipped' }
-  if (input.certificate ?? autoCertificateEnabled()) {
-    certificate = ensureHostnameCertificate(hostname, input.edgeDir || edgeRoot(), input.issuer)
+  try {
+    edge = await writeEdge()
+    // The HTTP vhost written above already serves /.well-known/acme-challenge/ for this name.
+    // Once the certificate exists, regenerate so nginx adds the 443 server and the redirect.
+    if (edge.written && (input.certificate ?? autoCertificateEnabled())) {
+      certificate = ensureHostnameCertificate(hostname, input.edgeDir || edgeRoot(), input.issuer)
+      if (certificate.status === 'issued') {
+        edge = await writeEdge()
+      }
+    }
+  } catch (error) {
+    // The configuration could not even be generated, for example when two sites claim one name. Nothing is saved.
+    await undo()
+    throw error
+  }
+  if (!edge.written && input.undoIfRefused) {
+    await undo()
     if (certificate.status === 'issued') {
-      edge = generateProductionEdgeFilesFromRegistry(await listRegisteredEnvironments(db), {
-        edgeDir: input.edgeDir,
-        kind: edgeKind,
-      })
+      // The first write passed and already routed the name over HTTP. Take it out again.
+      await writeEdge()
     }
   }
 
   let relaunch: { slug: string } | null = null
   let relaunchError: string | null = null
-  if (input.relaunch !== false && row.lifecycleStatus !== 'provisioning' && row.lifecycleStatus !== 'failed') {
+  // A failed nginx -t restores the previous file. Reloading the app origin then
+  // would point the container at a name the live edge no longer routes.
+  if (edge.written && input.relaunch !== false && row.lifecycleStatus !== 'provisioning' && row.lifecycleStatus !== 'failed') {
     try {
       relaunch = relaunchRegisteredEnvironment({
         slug: row.slug,
@@ -124,7 +173,7 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
     hostname,
     publicOrigin: origin,
     accessUrl,
-    edge: { written: true, reloaded: edge.reloaded, reason: edge.reason },
+    edge: { written: edge.written, reloaded: edge.reloaded, reason: edge.reason },
     certificate,
     relaunch,
     relaunchError,
@@ -179,6 +228,13 @@ export async function autoAssignPublicHostname(db: Database, row: {
   const taken = new Set((await listRegisteredEnvironments(db))
     .map(item => item.publicHostname)
     .filter((value): value is string => Boolean(value)))
+  try {
+    for (const reserved of marketingSiteHostnameSet()) {
+      taken.add(reserved)
+    }
+  } catch (error) {
+    return { id: row.id, hostname: '', error: error instanceof Error ? error.message : 'Marketing site hostname settings are invalid.' }
+  }
   const hostname = defaultPublicHostname({
     customerSlug: row.customer.slug,
     productId: row.productInstance.productId,
@@ -190,13 +246,22 @@ export async function autoAssignPublicHostname(db: Database, row: {
     return null
   }
   try {
-    return await assignPublicHostname(db, row.id, hostname, {
+    const assigned = await assignPublicHostname(db, row.id, hostname, {
       filesRoot: input.filesRoot,
       edgeDir: input.edgeDir,
       relaunch: false,
       certificate: input.certificate,
       issuer: input.issuer,
+      undoIfRefused: true,
     })
+    if (!assigned.edge.written) {
+      return {
+        id: row.id,
+        hostname,
+        error: assigned.edge.reason || 'Production edge configuration was not written.',
+      }
+    }
+    return assigned
   } catch (error) {
     return { id: row.id, hostname, error: error instanceof Error ? error.message : 'Hostname assignment failed.' }
   }

@@ -155,7 +155,10 @@ notes:
   marketing_site_path: marketing_site
   marketing_site_package: nuxxion-marketing
   marketing_site_port: 5050
-  marketing_site_not_deployed: true
+  marketing_site_host_port: 52050
+  marketing_site_deploy: operator_command_ready
+  marketing_site_live: false
+  marketing_site_not_live: true
   marketing_site_no_sales_db: true
   sales_prospect_pool: code_shipped
   sales_prospect_pool_date: 2026-09-27

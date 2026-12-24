@@ -41,9 +41,12 @@ pnpm vps restart    # restart it (asks first; --yes skips)
 pnpm vps stop       # stop it (asks first; --yes skips)
 pnpm vps deploy     # deploy origin/working to the VPS Control Plane (asks first)
 pnpm vps deploy <sha>   # deploy a specific pushed commit (also how you go back)
+pnpm vps site-deploy    # put the Nuxxion marketing site live (asks first)
+pnpm vps site-status    # running site commit, and whether /api/health answers
+pnpm vps site-rollback  # return the site to the previous image (asks first)
 ```
 
-`node tools/vps.mjs <command>` works too. The helper runs `systemctl … sic-control-plane`, a status probe, a loopback port listing, and the deploy script. It never runs Docker or touches customer environments.
+`node tools/vps.mjs <command>` works too. The helper runs `systemctl … sic-control-plane`, a status probe, a loopback port listing, the Control Plane deploy script, and the marketing-site script. It never runs Docker on this PC and never touches customer environments.
 
 **Environment links:** the Control Plane links a non-public environment as `http://localhost:<port>` (for example Top Tier DEV `52203`). That port exists only on the VPS loopback. `pnpm vps tunnel` forwards every listening port in `52200–52299`, so those links open from this PC while the tunnel is up. Reopen the tunnel after provisioning a new environment.
 
@@ -125,6 +128,26 @@ Deploying alone does **not** change a customer's app. Start, Stop, Relaunch, and
 5. **Top Tier PROD** → back up → Upgrade. PROD is blocked until a non-PROD on the same instance runs that digest, and then takes the same digest. The client sees it at `https://top-tier-hauling.nuxxion.com`.
 
 Volumes and data are kept. Migrations in the new image run on container start, so test them on DEV. There is no downgrade: roll back by restoring the pre-upgrade backup plus the previous image (Release tab, [[S6-Fleet-Runbook]]).
+
+### Put the Nuxxion site live
+
+The public site is **not live yet**. These commands put `marketing_site/` on the hosting node; they do not change customer environments.
+
+**First-time setup** (once, on the VPS as root):
+
+1. Copy `deploy/hosting-node/env.marketing-site.example` to `/etc/sic/marketing-site.env`, fill every setting (including the Strategic Insights Sales intake URL and key), and `chmod 0600` the file.
+2. `pnpm vps deploy` so the VPS has this Control Plane and helper.
+3. DNS, by the owner: point the `A` record of every listed name at the VPS and check that it resolves there. The certificate is issued over HTTP to that name, so this comes before the first `site-deploy`. Write the old records down first; they are the way back.
+4. Add `MARKETING_SITE_HOSTNAMES=nuxxion.com,www.nuxxion.com` (first name is canonical) and optionally `MARKETING_SITE_PORT=52050` to `/etc/sic/control-plane.env`, and check that `EDGE_AUTO_CERT=true` is there. Restart `sic-control-plane` so it reads them. A blank hostname list leaves the generated nginx file unchanged.
+5. `pnpm vps site-deploy`. It issues the certificates. If one fails or is missing the command fails, although the container is already up: fix the cause and run it again.
+
+**Normal release:** push the commit to `origin/working`, then `pnpm vps site-deploy` (or `site-deploy <sha>`). The helper asks first unless `--yes`. The host pulls `ghcr.io/koifish95/nuxxion-marketing:<12-char commit>` when that image exists, otherwise it builds the image on the host. It checks the new image on a spare loopback port, then swaps the `nuxxion-marketing` container bound to `127.0.0.1` only. If the lead intake URL or key is blank, it stops unless you pass `--without-intake`. It never prints the key. After the swap it regenerates the edge through the loopback-only Control Plane action; a blank hostname list, a failed nginx reload, or a failed or missing certificate makes the command fail.
+
+**What is live:** `pnpm vps site-status` prints the running commit and whether `GET /api/health` answers.
+
+**Go back:** `pnpm vps site-rollback`.
+
+The first CI publish of the marketing image is not in `.github/workflows/ci.yml` yet. Until the owner adds it, `site-deploy` builds on the host.
 
 ---
 
