@@ -13,8 +13,10 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  mkdtempSync,
   openSync,
   readFileSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -22,7 +24,7 @@ import {
 } from 'node:fs'
 import https from 'node:https'
 import http from 'node:http'
-import { homedir, userInfo } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -111,10 +113,85 @@ function othersCanReadUnix(path) {
   return (mode & 0o077) !== 0
 }
 
+const WINDOWS_SYSTEM_SIDS = new Set(['SY', 'S-1-5-18'])
+
+export function windowsSddlAllowsOthers(saved, currentSid) {
+  const sid = String(currentSid || '').trim().toUpperCase()
+  if (!/^S-1-[0-9-]+$/.test(sid)) return true
+  const daclLine = String(saved || '').split(/\r?\n/).map(line => line.trim()).find(line => /^D:/i.test(line))
+  if (!daclLine) return true
+  const dacl = daclLine.slice(2)
+  if (/NO_ACCESS_CONTROL/i.test(dacl)) return true
+  const aces = dacl.match(/\([^)]*\)/g) || []
+  for (const ace of aces) {
+    const parts = ace.slice(1, -1).split(';')
+    if (parts.length < 6) return true
+    const type = parts[0].trim().toUpperCase()
+    if (type === 'D' || type === 'OD' || type === 'XD') continue
+    if (type !== 'A' && type !== 'OA' && type !== 'XA') return true
+    const principal = parts[5].trim().toUpperCase()
+    if (!principal) return true
+    if (WINDOWS_SYSTEM_SIDS.has(principal)) continue
+    if (principal === sid) continue
+    return true
+  }
+  return false
+}
+
+function currentWindowsSid() {
+  const result = spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
+  if (result.status !== 0) return null
+  const match = String(result.stdout || '').toUpperCase().match(/S-1-[0-9-]+/)
+  return match ? match[0] : null
+}
+
+function readWindowsSavedAcl(path) {
+  const dir = mkdtempSync(join(tmpdir(), 'outside-check-acl-'))
+  const savePath = join(dir, 'acl.txt')
+  try {
+    const result = spawnSync('icacls', [path, '/save', savePath], { encoding: 'utf8', windowsHide: true })
+    if (result.status !== 0 || !existsSync(savePath)) return null
+    const raw = readFileSync(savePath)
+    if (raw.length >= 2 && raw[0] === 0xFF && raw[1] === 0xFE) return raw.slice(2).toString('utf16le')
+    if (raw.length >= 2 && raw[1] === 0x00) return raw.toString('utf16le')
+    return raw.toString('utf8')
+  } catch {
+    return null
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }) } catch { /* temp leftover is harmless */ }
+  }
+}
+
 function othersCanReadWindows(path) {
-  const result = spawnSync('icacls', [path], { encoding: 'utf8' })
-  if (result.status !== 0) return false
-  return /(?:Everyone|BUILTIN\\Users|Authenticated Users):/i.test(result.stdout || '')
+  const sid = currentWindowsSid()
+  if (!sid) return true
+  const saved = readWindowsSavedAcl(path)
+  if (saved == null) return true
+  return windowsSddlAllowsOthers(saved, sid)
+}
+
+function restrictSettingsFileWindows(path) {
+  const user = process.env.USERNAME || userInfo().username
+  spawnSync('icacls', [path, '/inheritance:r', '/grant:r', `${user}:(R,W)`], { encoding: 'utf8', windowsHide: true })
+  if (!othersCanReadWindows(path)) return
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    '$path = $env:OUTSIDE_CHECK_ACL_PATH',
+    '$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+    '$acl = Get-Acl -LiteralPath $path',
+    '$acl.SetAccessRuleProtection($true, $false)',
+    'foreach ($ace in @($acl.Access)) { [void]$acl.RemoveAccessRule($ace) }',
+    "$rule = New-Object System.Security.AccessControl.FileSystemAccessRule($user, 'Read,Write', 'Allow')",
+    '$acl.AddAccessRule($rule)',
+    'Set-Acl -LiteralPath $path -AclObject $acl',
+  ].join('; ')
+  spawnSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script,
+  ], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, OUTSIDE_CHECK_ACL_PATH: path },
+  })
 }
 
 export function assertSettingsPrivate(path) {
@@ -132,8 +209,7 @@ export function assertSettingsPrivate(path) {
 
 export function restrictSettingsFile(path) {
   if (process.platform === 'win32') {
-    const user = process.env.USERNAME || userInfo().username
-    spawnSync('icacls', [path, '/inheritance:r', '/grant:r', `${user}:(R,W)`], { encoding: 'utf8' })
+    restrictSettingsFileWindows(path)
     return
   }
   chmodSync(path, 0o600)

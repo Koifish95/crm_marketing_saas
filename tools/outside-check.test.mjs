@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { restrictSettingsFile, statePathFor } from './outside-check.mjs'
+import { restrictSettingsFile, statePathFor, windowsSddlAllowsOthers } from './outside-check.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = join(here, 'outside-check.mjs')
@@ -423,4 +423,53 @@ test('settings other users can read are refused where the system can tell', asyn
     assert.equal(ctx.mail.length, 0)
     assertNoKey(result)
   })
+})
+
+test('Windows settings another named account can read are refused', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows ACL check')
+    return
+  }
+  await withStandins(async (ctx) => {
+    ctx.writeSettings([{ url: `https://127.0.0.1:${ctx.ports.a}`, kind: 'app' }])
+    const granted = spawnSync('icacls', [ctx.settingsPath, '/grant', 'Guest:(R)'], { encoding: 'utf8' })
+    assert.equal(granted.status, 0, granted.stderr || granted.stdout)
+    const result = await ctx.run()
+    assert.equal(result.status, 1, combined(result))
+    assert.match(combined(result), /other users/)
+    assert.equal(ctx.mail.length, 0)
+    assertNoKey(result)
+  })
+})
+
+test('Windows settings BUILTIN Users can read are refused', async (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('Windows ACL check')
+    return
+  }
+  await withStandins(async (ctx) => {
+    ctx.writeSettings([{ url: `https://127.0.0.1:${ctx.ports.a}`, kind: 'app' }])
+    const granted = spawnSync('icacls', [ctx.settingsPath, '/grant', '*S-1-5-32-545:(R)'], { encoding: 'utf8' })
+    assert.equal(granted.status, 0, granted.stderr || granted.stdout)
+    const result = await ctx.run()
+    assert.equal(result.status, 1, combined(result))
+    assert.match(combined(result), /other users/)
+    assert.equal(ctx.mail.length, 0)
+    assertNoKey(result)
+  })
+})
+
+test('Windows SDDL treats well-known groups, named accounts, and unreadable ACLs as other readers', () => {
+  const me = 'S-1-5-21-1-2-3-1001'
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;0x12019f;;;${me})\n`, me), false)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;FA;;;SY)(A;;0x12019f;;;${me})\n`, me), false)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;FR;;;WD)(A;;0x12019f;;;${me})\n`, me), true)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;FR;;;BU)(A;;0x12019f;;;${me})\n`, me), true)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;FR;;;AU)(A;;0x12019f;;;${me})\n`, me), true)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;FR;;;LG)(A;;0x12019f;;;${me})\n`, me), true)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;FA;;;BA)(A;;0x12019f;;;${me})\n`, me), true)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;FR;;;S-1-5-21-9-9-9-1002)(A;;0x12019f;;;${me})\n`, me), true)
+  assert.equal(windowsSddlAllowsOthers('file.json\nD:NO_ACCESS_CONTROL\n', me), true)
+  assert.equal(windowsSddlAllowsOthers('', me), true)
+  assert.equal(windowsSddlAllowsOthers(`file.json\nD:PAI(A;;0x12019f;;;${me})\n`, ''), true)
 })
