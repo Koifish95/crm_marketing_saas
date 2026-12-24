@@ -59,6 +59,8 @@ export async function listRegisteredEnvironments(db: Database) {
     finalExpectedImage: row.environment.finalExpectedImage,
     formerPublicHostname: row.environment.formerPublicHostname,
     dataRemovedAt: row.environment.dataRemovedAt,
+    operatorStoppedAt: row.environment.operatorStoppedAt,
+    backupFailedAt: row.environment.backupFailedAt,
     customer: {
       id: row.customer.id,
       slug: row.customer.slug,

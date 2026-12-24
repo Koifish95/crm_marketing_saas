@@ -18,7 +18,7 @@ export type OperatorAlertingStatus = {
 /** Production that should be up: not stopped by the operator, retired, or part of an inactive account. */
 export function isWatchedProduction(env: FleetEnvironment) {
   return env.type === 'PROD'
-    && env.status !== 'stopped'
+    && !(env.status === 'stopped' && env.operatorStoppedAt)
     && env.lifecycleStatus !== 'archived'
     && env.lifecycleStatus !== 'decommissioned'
     && isActiveStatus(env.customer.status)

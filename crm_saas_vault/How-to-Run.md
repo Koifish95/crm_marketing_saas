@@ -97,7 +97,7 @@ Code-shipped 2026-12-24, off until the recipient is set. The Control Plane check
 2. `systemctl restart sic-control-plane`
 3. `pnpm vps tunnel` → Settings → **Send a test email**.
 
-**It cannot report that the whole server is down, because it runs on that server.** What each email means: `docs/11 - sic-operator-guide.md`, Email alerts. Leave the setting out on a laptop; then nothing is sent.
+**It cannot report that the whole server is down, because it runs on that server.** What each email means: `docs/11 - sic-operator-guide.md`, Email alerts. Leave the setting out on a laptop; then nothing is sent. Stop an environment from the Control Plane, not with `docker stop`: only that counts as stopped on purpose.
 
 ### Workstation → VPS: deploy a commit
 

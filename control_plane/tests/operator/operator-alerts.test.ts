@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDb } from '../../server/database'
 import { migrateDatabase } from '../../server/database/migrate'
-import { operatorAlertProblems } from '../../server/database/schema'
+import { operatorAlertEmails, operatorAlertProblems } from '../../server/database/schema'
 import { environmentsInOperation, OPERATION_SETTLE_MS, trackEnvironmentOperation } from '../../server/services/environment-operations'
 import { nightlyOffhostAlert } from '../../server/services/offhost-status'
 import { lasted, needsAttentionAlerts, operatorAlertingStatus, runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
@@ -61,8 +61,11 @@ let publicProbe: PublicAddressProbe = { ok: true }
 let certificates: OperatorAlert[] = []
 let disk = { warning: null as string | null, low: false }
 let mailWorks = true
+/** The service takes the email, but the Control Plane never hears back. */
+let answerLost = false
 let env: Record<string, string> = ON
 let mails: OperatorEmail[] = []
+let keys: string[] = []
 const statusDir = () => join(root, 'status')
 
 beforeEach(async () => {
@@ -78,8 +81,10 @@ beforeEach(async () => {
   certificates = []
   disk = { warning: null, low: false }
   mailWorks = true
+  answerLost = false
   env = ON
   mails = []
+  keys = []
   vi.stubGlobal('fetch', () => {
     throw new Error('No test may use the network.')
   })
@@ -113,12 +118,16 @@ function deps(): AlertCheckDeps {
     disk: async () => disk,
     inOperation: () => busy,
     env,
-    send: async (email) => {
+    send: async (email, _config, { idempotencyKey }) => {
       if (!mailWorks) {
         return { sent: false, reason: 'the email service answered 500' }
       }
-      mails.push(email)
-      return { sent: true }
+      // Like the real service: one delivery per key.
+      if (!keys.includes(idempotencyKey)) {
+        keys.push(idempotencyKey)
+        mails.push(email)
+      }
+      return answerLost ? { sent: false, reason: 'no answer' } : { sent: true }
     },
   }
 }
@@ -246,7 +255,7 @@ describe('operator alert emails', () => {
   it('raises nothing for stopped, retired, provisioning, inactive or DEV environments', async () => {
     const bad = { ...down, lastBackup: null }
     environments = [
-      environment({ ...bad, id: 'a', status: 'stopped' }),
+      environment({ ...bad, id: 'a', status: 'stopped', operatorStoppedAt: new Date(START).toISOString() }),
       environment({ ...bad, id: 'b', lifecycleStatus: 'archived' }),
       environment({ ...bad, id: 'c', lifecycleStatus: 'decommissioned' }),
       environment({ ...bad, id: 'd', lifecycleStatus: 'provisioning' }),
@@ -258,11 +267,33 @@ describe('operator alert emails', () => {
     expect(mails).toEqual([])
   })
 
+  it('emails a container that stopped by itself, and keeps an open outage open when it exits', async () => {
+    environments = [environment({ status: 'stopped', runtime: 'stopped' })]
+    await check()
+    await later()
+    expect(subjects()).toEqual(['Acme BJJ site down'])
+    expect(mails[0]!.text).toContain('it was not stopped from the Control Plane')
+    environments = [environment(down)]
+    await later()
+    environments = [environment({ status: 'stopped', runtime: 'stopped' })]
+    await later()
+    expect(mails).toHaveLength(1)
+  })
+
+  it('emails a failed Control Plane backup and its recovery', async () => {
+    environments = [environment({ backupFailedAt: new Date(START).toISOString() })]
+    await check()
+    environments = [environment()]
+    await later()
+    expect(subjects()).toEqual(['Acme BJJ backup failed', 'Fixed: Acme BJJ backup failed'])
+    expect(mails[0]!.text).toContain('The Control Plane backup failed at 2026-12-20 03:00 UTC. The last good one is from')
+  })
+
   it('says so when a problem ends because the operator stopped the environment', async () => {
     environments = [environment(down)]
     await check()
     await later()
-    environments = [environment({ status: 'stopped' })]
+    environments = [environment({ status: 'stopped', operatorStoppedAt: new Date(clock).toISOString() })]
     await later()
     expect(subjects()[1]).toBe('No longer checked: Acme BJJ site down')
     expect(mails[1]!.text).not.toContain('Fixed')
@@ -332,7 +363,50 @@ describe('operator alert emails', () => {
     await later()
     mailWorks = true
     await later()
-    expect(subjects()[2]).toBe('Fixed: Acme BJJ site down')
+    expect(subjects().slice(2)).toEqual(['Acme BJJ site down', 'Fixed: Acme BJJ site down'])
+  })
+
+  it('delivers news once when the answer was lost and the problems changed before the retry', async () => {
+    environments = [environment({ lastBackup: null })]
+    answerLost = true
+    await check()
+    expect(subjects()).toEqual(['Acme BJJ has no backup'])
+    // A restart, a changed detail and one more problem: the stored email is retried as it was.
+    connection.client.close()
+    connection = createDb(url)
+    environments = [environment({ backupFailedAt: new Date(clock).toISOString(), lastBackup: null })]
+    disk = { warning: 'Control Plane host free disk is 9%.', low: true }
+    answerLost = false
+    await later()
+    await later()
+    expect(subjects()).toEqual(['Acme BJJ has no backup', 'Low disk space on the server'])
+    expect(await connection.db.select().from(operatorAlertEmails)).toEqual([])
+  })
+
+  it('does not repeat a recovery whose answer was lost', async () => {
+    environments = [environment({ lastBackup: null })]
+    await check()
+    environments = [environment()]
+    answerLost = true
+    await later()
+    answerLost = false
+    await later()
+    await later()
+    expect(subjects()).toEqual(['Acme BJJ has no backup', 'Fixed: Acme BJJ has no backup'])
+    expect(await connection.db.select().from(operatorAlertProblems)).toEqual([])
+  })
+
+  it('writes a new email after the service refused one, and uses a new key for a new recipient', async () => {
+    environments = [environment({ lastBackup: null })]
+    await runAlertCheck(connection.db, { ...deps(), send: async () => ({ sent: false, reason: 'the email service answered 422', rejected: true }) })
+    expect(await connection.db.select().from(operatorAlertEmails)).toEqual([])
+    answerLost = true
+    await later()
+    answerLost = false
+    env = { ...ON, OPERATOR_ALERT_EMAIL: 'other@example.com' }
+    await later()
+    expect(subjects()).toEqual(['Acme BJJ has no backup', 'Acme BJJ has no backup'])
+    expect(new Set(keys).size).toBe(2)
   })
 
   it('sends nothing without a recipient or a sender, and sends an open problem once they are set', async () => {
@@ -369,21 +443,22 @@ describe('operator email sender', () => {
     expect(config?.from).toContain('notifications@nuxxion.com')
   })
 
-  it('sends the same alert with the same idempotency key and never reports the key', async () => {
+  it('passes the idempotency key on, tells a refusal from a lost answer, and never reports the API key', async () => {
     const calls: RequestInit[] = []
     const fetchImpl = (async (_url: string, init: RequestInit) => {
       calls.push(init)
       return new Response(`bad ${KEY}`, { status: 401 })
     }) as unknown as typeof fetch
     const mail = { subject: 's', text: 't' }
-    const result = await sendOperatorEmail(mail, config!, { fetchImpl })
-    await sendOperatorEmail(mail, config!, { fetchImpl })
+    const result = await sendOperatorEmail(mail, config!, { fetchImpl, idempotencyKey: 'email-1' })
     await sendOperatorTestEmail(config!, { fetchImpl })
     const keys = calls.map(call => (call.headers as Record<string, string>)['idempotency-key'])
-    expect(keys[0]).toBeTruthy()
-    expect(keys[1]).toBe(keys[0])
-    expect(keys[2]).toBeUndefined()
-    expect(result).toEqual({ sent: false, reason: 'the email service answered 401' })
+    expect(keys).toEqual(['email-1', undefined])
+    expect(result).toEqual({ sent: false, reason: 'the email service answered 401', rejected: true })
+    const answer = async (status: number) => (await sendOperatorEmail(mail, config!, {
+      fetchImpl: (async () => new Response('', { status })) as unknown as typeof fetch,
+    })).rejected
+    expect([await answer(409), await answer(500)]).toEqual([false, false])
   })
 })
 

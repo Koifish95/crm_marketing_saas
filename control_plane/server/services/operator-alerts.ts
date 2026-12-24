@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import type { Database } from '../database'
-import { operatorAlertProblems, operatorAlertState } from '../database/schema'
+import { operatorAlertEmails, operatorAlertProblems, operatorAlertState } from '../database/schema'
 import { operatorAlerts, type FleetEnvironment, type OperatorAlert } from '../../shared/utils/fleet'
 import { createStableId } from '../../shared/utils/ids'
 import { ALERT_CHECK_STALE_MS, isWatchedProduction, type OperatorAlertingStatus } from '../../shared/utils/operator-alerts'
@@ -9,7 +9,8 @@ import { environmentsInOperation } from './environment-operations'
 import { controlPlaneDisk } from './host-disk'
 import { observeRegisteredEnvironments } from './observe'
 import { nightlyOffhostAlert } from './offhost-status'
-import { operatorEmailConfig, sendOperatorEmail, type OperatorEmail, type SendOperatorEmail } from './operator-email'
+import { operatorEmailConfig, sendOperatorEmail, type OperatorEmail, type OperatorEmailConfig, type SendOperatorEmail } from './operator-email'
+import { clearOperatorStop } from './operator-stop'
 import { probePublicAddress, type PublicAddressProbe } from './public-address'
 
 export const REMINDER_MS = 24 * 60 * 60 * 1000
@@ -22,7 +23,7 @@ type ProblemRow = typeof operatorAlertProblems.$inferSelect
 export type Problem = { key: string, environmentId: string | null, kind: ProblemKind, title: string, detail: string }
 
 const LOOK_FIRST: Record<ProblemKind, string> = {
-  outage: 'Open this environment in the Control Plane. If the container is missing or stuck, use Relaunch; it keeps the data.',
+  outage: 'Open this environment in the Control Plane. If the container is stopped, use Start. If it is missing or stuck, use Relaunch; both keep the data.',
   public: 'The app itself is healthy. Check the public web server on the host (sic-production-edge), the certificate and the DNS record.',
   backup: 'Open the Backup tab of this environment in the Control Plane and make a backup now.',
   offhost: 'Read offhost-status.txt on the host, then see "Off-host backup copy fails" in the troubleshooting guide.',
@@ -76,6 +77,9 @@ function outageDetail(env: FleetEnvironment) {
   if (env.status === 'missing') {
     return 'The app container does not exist.'
   }
+  if (env.status === 'stopped') {
+    return 'The app container is stopped, and it was not stopped from the Control Plane.'
+  }
   if (env.status === 'unknown') {
     return 'Docker did not answer, so the state of the app is unknown.'
   }
@@ -96,12 +100,14 @@ function toProblem(alert: OperatorAlert, env: FleetEnvironment | undefined): Pro
     return problem('outage', 'outage', `${who(env)} site down`, outageDetail(env))
   }
   if (alert.kind === 'backup' && env) {
-    // The app's own failure text can hold paths, so only the fact is emailed.
-    const [title, detail] = /backup failed/i.test(alert.message)
-      ? ['backup failed', 'The app reports that its last backup failed.']
-      : env.lastBackup
-        ? ['backup is old', `The last backup is from ${utc(env.lastBackup.createdAt)}.`]
-        : ['has no backup', 'The Control Plane has no backup of this environment.']
+    // The failure text can hold paths, so only the fact is emailed.
+    const [title, detail] = env.backupFailedAt
+      ? ['backup failed', `The Control Plane backup failed at ${utc(env.backupFailedAt)}. ${env.lastBackup ? `The last good one is from ${utc(env.lastBackup.createdAt)}.` : 'There is no good one yet.'}`]
+      : /backup failed/i.test(alert.message)
+        ? ['backup failed', 'The app reports that its last backup failed.']
+        : env.lastBackup
+          ? ['backup is old', `The last backup is from ${utc(env.lastBackup.createdAt)}.`]
+          : ['has no backup', 'The Control Plane has no backup of this environment.']
     return problem('backup', 'backup', `${who(env)} ${title}`, detail)
   }
   if (alert.kind === 'certificate') {
@@ -169,9 +175,9 @@ export function lasted(ms: number) {
   return `${count} ${name}${count === 1 ? '' : 's'}`
 }
 
-type Message = { row: ProblemRow, phase: 'start' | 'reminder' | 'end' }
+type Phase = 'start' | 'reminder' | 'end'
+type Message = { row: ProblemRow, phase: Phase }
 
-/** No "now" in the text: a retry of the same news is then the same email, which the mail service sends once. */
 export function buildAlertEmail(messages: readonly Message[], now: number): OperatorEmail {
   const order = { start: 0, reminder: 1, end: 2 }
   const sorted = [...messages].sort((left, right) => order[left.phase] - order[right.phase])
@@ -242,6 +248,12 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
       busy.add(env.id)
     }
   }
+  for (const env of all) {
+    // Running again by any route, also from the host: a later stop needs its own mark.
+    if (env.operatorStoppedAt && env.runtime === 'running' && !busy.has(env.id)) {
+      await clearOperatorStop(db, env.id, env.operatorStoppedAt)
+    }
+  }
   const failedProvision = new Set(watched.filter(env => env.lifecycleStatus === 'failed').map(env => env.id))
   const watchedIds = new Set(watched.map(env => env.id))
   const now = deps.now()
@@ -299,16 +311,54 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
   return await sendDueEmail(db, deps, now, busy)
 }
 
+type StoredEmail = typeof operatorAlertEmails.$inferSelect
+
+function reported(email: StoredEmail) {
+  return JSON.parse(email.problems) as { id: string, phase: Phase }[]
+}
+
 async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, busy: ReadonlySet<string>) {
   const { config } = operatorEmailConfig(deps.env)
-  const messages: Message[] = []
-  for (const row of await db.select().from(operatorAlertProblems)) {
-    if (row.endedAt) {
-      if (config) {
-        messages.push({ row, phase: 'end' })
-      } else {
+  const [unsent] = await db.select().from(operatorAlertEmails).limit(1)
+  if (!config) {
+    // Nobody to tell. A problem in an email that may have arrived is kept, so its end can still be reported.
+    const kept = new Set(unsent ? reported(unsent).map(item => item.id) : [])
+    for (const row of await db.select().from(operatorAlertProblems)) {
+      if (row.endedAt && !kept.has(row.id)) {
         await deleteRow(db, row.id)
       }
+    }
+    return { sent: false }
+  }
+  // An email that may have arrived is finished first, unchanged. Newer news goes in the next one.
+  if (unsent && !await deliver(db, deps, unsent, config, now)) {
+    return { sent: false }
+  }
+  const messages = dueMessages(await db.select().from(operatorAlertProblems), now, busy)
+  if (messages.length === 0) {
+    return { sent: Boolean(unsent) }
+  }
+  const email: StoredEmail = {
+    id: createStableId(),
+    sender: config.from,
+    recipient: config.to,
+    ...buildAlertEmail(messages, now),
+    problems: JSON.stringify(messages.map(({ row, phase }) => ({ id: row.id, phase }))),
+    createdAt: iso(now),
+  }
+  const starting = messages.filter(({ row, phase }) => phase === 'start' && !row.attemptedAt).map(({ row }) => row.id)
+  await db.batch([
+    db.insert(operatorAlertEmails).values(email),
+    db.update(operatorAlertProblems).set({ attemptedAt: iso(now) }).where(inArray(operatorAlertProblems.id, starting)),
+  ])
+  return { sent: await deliver(db, deps, email, config, now) }
+}
+
+function dueMessages(rows: readonly ProblemRow[], now: number, busy: ReadonlySet<string>) {
+  const messages: Message[] = []
+  for (const row of rows) {
+    if (row.endedAt) {
+      messages.push({ row, phase: 'end' })
     } else if (row.environmentId && busy.has(row.environmentId)) {
       continue
     } else if (!row.announcedAt) {
@@ -319,29 +369,37 @@ async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, bus
       messages.push({ row, phase: 'reminder' })
     }
   }
-  if (!config || messages.length === 0) {
-    return { due: messages.length, sent: false }
+  return messages
+}
+
+/** Sends the stored email and, once it is out, records that for all its problems in one transaction. */
+async function deliver(db: Database, deps: AlertCheckDeps, stored: StoredEmail, config: OperatorEmailConfig, now: number) {
+  let email = stored
+  if (email.sender !== config.from || email.recipient !== config.to) {
+    // Another address is another email, and the service refuses a used key with a changed one.
+    email = { ...stored, id: createStableId(), sender: config.from, recipient: config.to }
+    await db.update(operatorAlertEmails).set(email).where(eq(operatorAlertEmails.id, stored.id))
+  }
+  const result = await deps.send({ subject: email.subject, text: email.text }, config, { idempotencyKey: email.id })
+  const done = db.delete(operatorAlertEmails).where(eq(operatorAlertEmails.id, email.id))
+  if (!result.sent) {
+    if (result.rejected) {
+      // It certainly did not arrive, so the next check writes a new one with the news of that moment.
+      await done
+    }
+    await saveState(db, { lastSendError: result.reason || 'unknown error' })
+    return false
   }
   const at = iso(now)
-  for (const { row, phase } of messages) {
-    if (phase === 'start' && !row.attemptedAt) {
-      await updateRow(db, row.id, { attemptedAt: at })
-    }
-  }
-  const result = await deps.send(buildAlertEmail(messages, now), config)
-  if (!result.sent) {
-    await saveState(db, { lastSendError: result.reason || 'unknown error' })
-    return { due: messages.length, sent: false }
-  }
-  for (const { row, phase } of messages) {
-    if (phase === 'end') {
-      await deleteRow(db, row.id)
-    } else {
-      await updateRow(db, row.id, { announcedAt: row.announcedAt || at, lastEmailAt: at })
-    }
-  }
+  const ids = (phase: Phase) => reported(email).filter(item => item.phase === phase).map(item => item.id)
+  await db.batch([
+    db.update(operatorAlertProblems).set({ announcedAt: at, lastEmailAt: at }).where(inArray(operatorAlertProblems.id, ids('start'))),
+    db.update(operatorAlertProblems).set({ lastEmailAt: at }).where(inArray(operatorAlertProblems.id, ids('reminder'))),
+    db.delete(operatorAlertProblems).where(inArray(operatorAlertProblems.id, ids('end'))),
+    done,
+  ])
   await saveState(db, { lastEmailAt: at, lastSendError: null })
-  return { due: messages.length, sent: true }
+  return true
 }
 
 export async function operatorAlertingStatus(

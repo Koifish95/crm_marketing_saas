@@ -3,6 +3,8 @@ import type { Database } from '../database'
 import { environments } from '../database/schema'
 import { accessUrlForEnvironment, assertPublicHostname, canHavePublicHostname, publicOriginForHostname } from '../../shared/utils/public-hostname'
 import { relaunchRegisteredEnvironment } from './docker-relaunch'
+import { trackEnvironmentOperation } from './environment-operations'
+import { clearOperatorStop } from './operator-stop'
 import { environmentOriginUpdates, publicEnvSettings, patchProvisionedEnvFile } from './provision-env'
 import { generateProductionEdgeFilesFromRegistry } from './production-edge-sync'
 import { edgeRoot } from './production-edge'
@@ -105,7 +107,7 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
   let relaunchError: string | null = null
   if (input.relaunch !== false && row.lifecycleStatus !== 'provisioning' && row.lifecycleStatus !== 'failed') {
     try {
-      relaunch = relaunchRegisteredEnvironment({
+      relaunch = await trackEnvironmentOperation(row.id, () => relaunchRegisteredEnvironment({
         slug: row.slug,
         composeFile: row.composeFile,
         envFileLocal: row.envFileLocal,
@@ -113,7 +115,8 @@ export async function assignPublicHostname(db: Database, id: string, rawHostname
         composeProject: row.composeProject,
         filesRoot: input.filesRoot,
         productInstance: row.productInstance,
-      })
+      }))
+      await clearOperatorStop(db, row.id)
     } catch (error) {
       relaunchError = error instanceof Error ? error.message : 'Relaunch failed.'
     }

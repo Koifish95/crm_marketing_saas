@@ -158,9 +158,9 @@ To turn it off, remove the line and restart. Without a recipient or a sender not
 
 | Subject | Meaning | Look at first |
 |---|---|---|
-| `{customer} site down` | The app was missing or unhealthy, or Docker did not answer, at two checks in a row | The environment page. Relaunch keeps the data |
+| `{customer} site down` | The app was missing, unhealthy or stopped by itself, or Docker did not answer, at two checks in a row | The environment page. Start a stopped app; Relaunch a missing or stuck one. Both keep the data |
 | `{customer} site not reachable` | The app is healthy, but its public address did not answer over HTTPS at two checks in a row | `sic-production-edge`, the certificate, DNS |
-| `{customer} has no backup` / `backup is old` / `backup failed` | No Control Plane backup, none for 7 days, or the app reports a failed backup | Backup tab: make a backup now |
+| `{customer} has no backup` / `backup is old` / `backup failed` | No Control Plane backup, none for 7 days, or the last backup failed: a Control Plane one (by hand or nightly) or the app's own | Backup tab: make a backup now |
 | `Nightly off-host copy failed` | The nightly job reported an error, or its last good result is more than 26 hours old | `/var/lib/sic/backups/offhost-status.txt`, then [Troubleshooting](14 - troubleshooting.md) |
 | `{customer} certificate problem` / `Certificate renewal problem` | A certificate expires within 21 days, is expired or missing, or the nightly renewal fails | [Certificate alerts](../crm_saas_vault/Production-Edge-Runbook.md) |
 | `Low disk space on the server` | Less than 15% or 2 GB free | Old backups, images, logs. Never prune |
@@ -169,8 +169,9 @@ To turn it off, remove the line and restart. Without a recipient or a sender not
 | `No longer checked: …` | You stopped or retired the environment while the problem was open | Nothing |
 
 - Problems found in the same check share one email; the subject then ends with `and 2 more`.
-- A failed send is tried again at the next check. Settings shows the last check, the last alert and a failed send.
+- A failed send is tried again at the next check. If the mail service may already have it, the same email is retried unchanged, and the service delivers it only once within 24 hours; newer news follows in the next email. Settings shows the last check, the last alert and a failed send.
 - Only on the page, never emailed: DEV and other non-PROD environments, release differences, failed provisioning, and a manual backup that has no off-host copy yet.
+- Only a stop from the Control Plane (Stop, bulk Stop, Deactivate, Archive) counts as stopped on purpose. A container that crashed, or that you stopped with Docker on the host, is reported as down. To clear that for one you want stopped: **Start** it, then **Stop** it here.
 - Nothing is raised for a stopped, archived or decommissioned environment, for an inactive customer, or during a provision, upgrade, restore, rollback or relaunch (and 2 minutes after it).
 - If no check has run for 15 minutes, the dashboard says so. Check `journalctl -u sic-control-plane -n 80`.
 

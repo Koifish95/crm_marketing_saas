@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { NOTIFY_FROM_NAME, RESEND_API_KEY_NAME } from './transactional-email'
 
 /**
@@ -13,8 +12,9 @@ const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/
 
 export type OperatorEmailConfig = { apiKey: string, from: string, to: string }
 export type OperatorEmail = { subject: string, text: string }
-export type OperatorEmailResult = { sent: boolean, reason?: string }
-export type SendOperatorEmail = (email: OperatorEmail, config: OperatorEmailConfig) => Promise<OperatorEmailResult>
+/** `rejected`: the service certainly did not take the email. Without it, a failed send may still have arrived. */
+export type OperatorEmailResult = { sent: boolean, reason?: string, rejected?: boolean }
+export type SendOperatorEmail = (email: OperatorEmail, config: OperatorEmailConfig, options: { idempotencyKey: string }) => Promise<OperatorEmailResult>
 
 export function operatorEmailConfig(env: NodeJS.Dict<string | undefined> = process.env):
   { config: OperatorEmailConfig, offReason: null } | { config: null, offReason: string } {
@@ -35,19 +35,20 @@ export function operatorEmailConfig(env: NodeJS.Dict<string | undefined> = proce
 export async function sendOperatorEmail(
   email: OperatorEmail,
   config: OperatorEmailConfig,
-  options: { fetchImpl?: typeof fetch, timeoutMs?: number, idempotent?: boolean } = {},
+  options: { fetchImpl?: typeof fetch, timeoutMs?: number, idempotencyKey?: string } = {},
 ): Promise<OperatorEmailResult> {
   const body = JSON.stringify({ from: config.from, to: [config.to], subject: email.subject, text: email.text })
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
   let reason: string
+  let rejected = false
   try {
     const response = await (options.fetchImpl ?? fetch)(RESEND_EMAILS_URL, {
       method: 'POST',
       headers: {
         'authorization': `Bearer ${config.apiKey}`,
         'content-type': 'application/json',
-        // A retry of the same alert after a lost answer or a crash is then delivered once.
-        ...(options.idempotent === false ? {} : { 'idempotency-key': createHash('sha256').update(body).digest('hex') }),
+        // The service delivers one email per key, for 24 hours.
+        ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
       },
       body,
       signal: AbortSignal.timeout(timeoutMs),
@@ -56,13 +57,15 @@ export async function sendOperatorEmail(
       return { sent: true }
     }
     reason = `the email service answered ${response.status}`
+    // 408 and 409 can mean that an earlier try with this key is still being handled.
+    rejected = response.status >= 400 && response.status < 500 && ![408, 409].includes(response.status)
   } catch (error) {
     reason = error instanceof Error && error.name === 'TimeoutError'
       ? `no answer from the email service in ${Math.round(timeoutMs / 1000)} seconds`
       : 'the email service could not be reached'
   }
   console.error(`[operator-alerts] email not sent: ${reason}`)
-  return { sent: false, reason }
+  return { sent: false, reason, rejected }
 }
 
 export function sendOperatorTestEmail(config: OperatorEmailConfig, options: { fetchImpl?: typeof fetch } = {}) {
@@ -73,5 +76,5 @@ export function sendOperatorTestEmail(config: OperatorEmailConfig, options: { fe
       '',
       'Outages, failed backups, certificate problems and low disk space are emailed to this address.',
     ].join('\n'),
-  }, config, { ...options, idempotent: false })
+  }, config, options)
 }

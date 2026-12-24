@@ -38,6 +38,8 @@ export type FleetEnvironment = {
   finalExpectedImage?: string | null
   formerPublicHostname?: string | null
   dataRemovedAt?: string | null
+  operatorStoppedAt?: string | null
+  backupFailedAt?: string | null
   provisionError?: string | null
   expectedImage: string
   sqliteVolume: string

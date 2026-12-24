@@ -192,9 +192,21 @@ export function environmentAttention(
         environmentId: env.id,
         message: `${env.headline} is ${env.status}.`,
       })
+    } else if (env.status === 'stopped' && !env.operatorStoppedAt) {
+      alerts.push({
+        kind: 'outage',
+        environmentId: env.id,
+        message: `${env.headline}, but it was not stopped from the Control Plane.`,
+      })
     }
   }
-  if (env.lifecycleStatus === 'ready' && !env.lastBackup) {
+  if (env.lifecycleStatus === 'ready' && env.backupFailedAt) {
+    alerts.push({
+      kind: 'backup',
+      environmentId: env.id,
+      message: `${env.headline}: the last Control Plane backup failed.`,
+    })
+  } else if (env.lifecycleStatus === 'ready' && !env.lastBackup) {
     alerts.push({
       kind: 'backup',
       environmentId: env.id,

@@ -117,6 +117,21 @@ async function pruneOldBackups(db: Database, environmentId: string) {
 
 export async function backupRegisteredEnvironment(db: Database, id: string, filesRoot = process.cwd()) {
   const row = requireEnvironment(await getRegisteredEnvironment(db, id))
+  let record: Awaited<ReturnType<typeof createEnvironmentBackup>>
+  try {
+    record = await createEnvironmentBackup(db, row, filesRoot)
+  } catch (error) {
+    // Stored for "Needs attention" and the alert email. The caller still gets the real reason.
+    await db.update(environments).set({ backupFailedAt: new Date().toISOString() })
+      .where(eq(environments.id, row.id))
+      .catch(() => undefined)
+    throw error
+  }
+  await pruneOldBackups(db, row.id)
+  return record
+}
+
+async function createEnvironmentBackup(db: Database, row: ReturnType<typeof requireEnvironment>, filesRoot: string) {
   const registered = (await listRegisteredEnvironments(db)).map(item => item.containerName)
   const snapshot = snapshotRegisteredEnvironment({
     containerName: row.containerName,
@@ -165,8 +180,10 @@ export async function backupRegisteredEnvironment(db: Database, id: string, file
       offhostCopiedAt: null,
       previousExpectedImage: row.expectedImage,
     }
-    await db.insert(environmentBackups).values(record)
-    await pruneOldBackups(db, row.id)
+    await db.batch([
+      db.insert(environmentBackups).values(record),
+      db.update(environments).set({ backupFailedAt: null }).where(eq(environments.id, row.id)),
+    ])
     return record
   } finally {
     rmSync(snapshot.dest, { recursive: true, force: true })

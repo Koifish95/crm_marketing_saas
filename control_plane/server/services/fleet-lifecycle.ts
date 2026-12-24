@@ -5,8 +5,9 @@ import {
   type BulkLifecycleScope,
   type FleetEnvironment,
 } from '../../shared/utils/fleet'
-import { startRegisteredEnvironment, stopRegisteredEnvironment } from './docker-relaunch'
+import { startRegisteredEnvironment } from './docker-relaunch'
 import { observeRegisteredEnvironments } from './observe'
+import { clearOperatorStop, stopByOperator } from './operator-stop'
 import { listRegisteredEnvironments } from './registry'
 
 export type BulkLifecycleResult = {
@@ -54,9 +55,10 @@ export async function runBulkLifecycle(
     try {
       if (action === 'start') {
         startRegisteredEnvironment(row)
+        await clearOperatorStop(db, row.id)
         results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: 'Started.' })
       } else {
-        stopRegisteredEnvironment(row)
+        await stopByOperator(db, row)
         results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: 'Stopped.' })
       }
     } catch (error) {

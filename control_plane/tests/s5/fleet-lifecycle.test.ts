@@ -31,6 +31,11 @@ vi.mock('../../server/services/docker-relaunch', async (importOriginal) => {
   }
 })
 
+vi.mock('../../server/services/operator-stop', () => ({
+  stopByOperator: async (_db: unknown, row: { slug: string }) => stopRegisteredEnvironment(row),
+  clearOperatorStop: async () => undefined,
+}))
+
 vi.mock('../../server/services/observe', () => ({
   observeRegisteredEnvironments: (...args: unknown[]) => observe(...args),
 }))

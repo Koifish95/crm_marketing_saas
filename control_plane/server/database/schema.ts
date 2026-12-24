@@ -74,6 +74,10 @@ export const environments = sqliteTable('environments', {
   finalExpectedImage: text('final_expected_image'),
   formerPublicHostname: text('former_public_hostname'),
   dataRemovedAt: text('data_removed_at'),
+  /** Set by a stop from the Control Plane, cleared when it runs again. Stopped without it is an outage. */
+  operatorStoppedAt: text('operator_stopped_at'),
+  /** The last backup attempt failed. Cleared by the next good backup. */
+  backupFailedAt: text('backup_failed_at'),
   createdAt: text('created_at').notNull(),
 }, table => [
   uniqueIndex('environments_slug_unique').on(table.slug),
@@ -305,6 +309,21 @@ export const operatorAlertProblems = sqliteTable('operator_alert_problems', {
 }, table => [
   index('operator_alert_problems_key_idx').on(table.problemKey),
 ])
+
+/**
+ * The email being sent, at most one. Stored before sending and never rewritten, and its id is the
+ * idempotency key, so a retry after a lost answer or a restart is the same email. Deleted once sent.
+ */
+export const operatorAlertEmails = sqliteTable('operator_alert_emails', {
+  id: text('id').primaryKey(),
+  sender: text('sender').notNull(),
+  recipient: text('recipient').notNull(),
+  subject: text('subject').notNull(),
+  text: text('text').notNull(),
+  /** JSON: which problems it reports, and whether as start, reminder or end. */
+  problems: text('problems').notNull(),
+  createdAt: text('created_at').notNull(),
+})
 
 /** A single row: when the check last ran and what happened to the last email. */
 export const operatorAlertState = sqliteTable('operator_alert_state', {
