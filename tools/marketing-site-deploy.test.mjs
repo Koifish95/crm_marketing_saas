@@ -371,6 +371,31 @@ test('deploy fails when edge sync does not reload nginx', () => {
   assert.match(result.output, /did not reload nginx/)
 })
 
+test('deploy fails when a marketing hostname has no certificate', () => {
+  const entry = (hostname, role, status) => ({ hostname, role, certificate: { status } })
+  const body = (...hostnames) => JSON.stringify({ edge: { written: true, reloaded: true, relaunched: false, hostnames } })
+  for (const [canonical, alias] of [['skipped', 'present'], ['present', 'skipped']]) {
+    const result = runSite(sandbox(), ['deploy', SHA], {
+      SYNC_BODY: body(entry('nuxxion.com', 'marketing-canonical', canonical), entry('www.nuxxion.com', 'marketing-alias', alias)),
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.output, /has no certificate, so visitors get a 503/)
+  }
+  // A customer site without a certificate is not this command's business.
+  const other = runSite(sandbox(), ['deploy', SHA], {
+    SYNC_BODY: body(entry('academy.example.com', 'environment', 'skipped'), entry('nuxxion.com', 'marketing-canonical', 'present')),
+  })
+  assert.equal(other.status, 0, other.output)
+})
+
+test('deploy fails when edge sync reports only a customer name under the same domain', () => {
+  const result = runSite(sandbox(), ['deploy', SHA], {
+    SYNC_BODY: '{"edge":{"written":true,"reloaded":true,"hostnames":[{"hostname":"academy.nuxxion.com","role":"environment","certificate":{"status":"present"}}]}}',
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.output, /did not report the marketing hostname nuxxion\.com/)
+})
+
 test('deploy fails when marketing hostnames are blank', () => {
   const box = sandbox({ cpEnv: 'MARKETING_SITE_HOSTNAMES=\nMARKETING_SITE_PORT=52050\n' })
   const result = runSite(box, ['deploy', SHA])

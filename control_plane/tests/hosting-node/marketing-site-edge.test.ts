@@ -522,4 +522,17 @@ describe('production edge apply', () => {
     expect(nginx).toContain('return 301 https://nuxxion.com$request_uri')
     expect(existsSync(join(edgeDir, 'certs', 'nuxxion.com', 'fullchain.pem'))).toBe(true)
   })
+
+  it('tells an installed certificate from a missing one when it may not issue any', () => {
+    process.env.MARKETING_SITE_HOSTNAMES = 'nuxxion.com,www.nuxxion.com'
+    const edgeDir = join(tmpRoot(), 'edge')
+    mkdirSync(edgeDir, { recursive: true })
+    fakeIssuer('nuxxion.com', edgeDir)
+    const result = applyProductionEdge([], { edgeDir, kind: 'vps', certificate: false })
+    expect(result.hostnames.map(item => [item.hostname, item.certificate.status])).toEqual([
+      ['nuxxion.com', 'present'],
+      ['www.nuxxion.com', 'skipped'],
+    ])
+    expect(result.hostnames[1]!.certificate.message).toMatch(/EDGE_AUTO_CERT is off/)
+  })
 })

@@ -259,8 +259,15 @@ sync_edge() {
   fi
   local canonical=${hostnames%%,*}
   canonical=${canonical//[[:space:]]/}
-  if [[ -n $canonical ]] && ! grep -Fq "$canonical" "$body"; then
+  if [[ -n $canonical ]] && ! grep -Fq "\"hostname\":\"${canonical}\",\"role\":\"marketing-canonical\"" "$body"; then
     echo "Production edge sync did not report the marketing hostname ${canonical}." >&2
+    cat "$body" >&2
+    rm -f "$body"
+    return 1
+  fi
+  if grep -Eq '"role":"marketing-[a-z]+","certificate":\{"status":"skipped"' "$body"; then
+    echo "The site container is up, but a marketing hostname has no certificate, so visitors get a 503." >&2
+    echo "Set EDGE_AUTO_CERT=true in ${CP_ENV} and restart sic-control-plane, or install the certificate. Then deploy again." >&2
     cat "$body" >&2
     rm -f "$body"
     return 1

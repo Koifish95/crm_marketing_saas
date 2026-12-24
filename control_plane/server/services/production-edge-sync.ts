@@ -2,6 +2,7 @@ import { localHostingNodeSpec, type HostingNodeKind } from './hosting-node'
 import {
   edgeRoot,
   generateProductionEdge,
+  hostnameHasCertificate,
   NginxConfigTestError,
   reloadProductionEdge,
   restoreNginxConf,
@@ -130,7 +131,9 @@ export function applyProductionEdge(
   for (const item of wanted) {
     const certificate: CertificateResult = issue
       ? ensureHostnameCertificate(item.hostname, edgeDir, input.issuer)
-      : { status: 'skipped' }
+      : hostnameHasCertificate(item.hostname, edgeDir)
+        ? { status: 'present' }
+        : { status: 'skipped', message: 'No certificate is installed and EDGE_AUTO_CERT is off, so this name answers 503.' }
     if (certificate.status === 'issued') {
       issuedAny = true
     }
