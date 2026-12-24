@@ -6,8 +6,11 @@ import {
   leadDateText,
   leadFiltersFromQuery,
   leadFiltersToQuery,
+  lastLeadContact,
   leadWaitingText,
   mailtoHref,
+  shortMessage,
+  smsHref,
   telHref,
 } from '../../shared/utils/lead-triage'
 import { LEADS_LIST_DESCRIPTION } from '../../app/utils/leads-list-copy'
@@ -141,11 +144,32 @@ describe('lead detail triage', () => {
     expect(detail).toContain('await navigateTo(`/opportunities/${result.opportunity.id}`)')
   })
 
+  it('puts name, waiting time, the request, contact links and call results in that order at the top', () => {
+    const template = detail.slice(detail.indexOf('<template>'))
+    const order = [
+      'record-identity-name', 'data-testid="lead-contact-status"', 'data-testid="lead-asked-for"',
+      ':href="telHref(lead.phone)"', ':href="smsHref(lead.phone)"', ':href="mailtoHref(lead.email)"',
+      'data-testid="lead-call-result"', 'title="Stage"', 'title="Screening"', 'title="Details and assignment"', '<SalesHistory',
+    ].map(part => template.indexOf(part))
+    expect(order.every(index => index > 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(detail).toContain('v-if="lead.websiteMessage || jobDetails.length"')
+    expect(detail).toContain('v-if="canManage"')
+  })
+
+  it('collapses the details form below desktop width and still shows unsaved changes', () => {
+    const panel = detail.slice(detail.indexOf('title="Details and assignment"'))
+    expect(detail).toContain('const detailsOpen = ref(false)')
+    expect(panel).toContain(':class="{ \'max-lg:hidden\': !detailsOpen }"')
+    expect(panel).toMatch(/v-if="dirty"\s+tone="warning"\s*>\s*Not saved/)
+    expect(panel).toContain(':class="{ \'max-lg:hidden\': !detailsOpen && !dirty }"')
+  })
+
   it('shows reach-out actions and the first-response prompt for new leads', () => {
     expect(detail).toContain(':href="mailtoHref(lead.email)"')
     expect(detail).not.toContain('`mailto:${')
     expect(detail).toContain(':href="telHref(lead.phone)"')
-    expect(detail).toContain('After you reach out, mark it Contacted.')
+    expect(detail).toContain('This also moves the lead to Contacted.')
     expect(detail).toContain(':aria-pressed="lead.stage === stage"')
   })
 
@@ -207,6 +231,24 @@ describe('lead triage helpers', () => {
   it('builds a dialable tel: link', () => {
     expect(telHref('(801) 555-0100 ext')).toBe('tel:8015550100')
     expect(telHref('+1 801 555 0100')).toBe('tel:+18015550100')
+    expect(smsHref('(801) 555-0100')).toBe('sms:8015550100')
+  })
+
+  it('shortens only long messages, at a word', () => {
+    expect(shortMessage('')).toBeNull()
+    expect(shortMessage('Two yards of gravel, please.')).toBeNull()
+    expect(shortMessage('one two three four', 12)).toBe('one two…')
+    expect(shortMessage('a\nb\nc', 240, 2)).toBe('a\nb…')
+    expect(shortMessage('x'.repeat(300))).toBe(`${'x'.repeat(240)}…`)
+  })
+
+  it('finds the latest completed contact and ignores open work and tasks', () => {
+    const row = (type: string, status: string, completedAt: string | null) => ({ type, status, outcome: null, completedAt })
+    const older = row('call', 'completed', '2026-12-20T12:00:00Z')
+    const newer = row('email', 'completed', '2026-12-22T12:00:00Z')
+    expect(lastLeadContact([older, newer, row('call', 'open', null), row('task', 'completed', '2026-12-23T12:00:00Z')])).toBe(newer)
+    expect(lastLeadContact([])).toBeNull()
+    expect(lastLeadContact(null)).toBeNull()
   })
 })
 

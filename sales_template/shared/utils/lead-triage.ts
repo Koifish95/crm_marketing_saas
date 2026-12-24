@@ -57,6 +57,33 @@ export function telHref(phone: string) {
   return `tel:${phone.replace(/[^\d+]/g, '')}`
 }
 
+export function smsHref(phone: string) {
+  return `sms:${phone.replace(/[^\d+]/g, '')}`
+}
+
+/** The start of a long message, cut at a word, or null when it is short enough to show whole. */
+export function shortMessage(message: string, maxChars = 240, maxLines = 6) {
+  const byLines = message.split('\n').slice(0, maxLines).join('\n')
+  if (byLines === message && message.length <= maxChars) {
+    return null
+  }
+  let cut = byLines.slice(0, maxChars)
+  if (byLines.length > maxChars) {
+    cut = cut.replace(/\s+\S*$/, '')
+  }
+  return `${cut.trimEnd()}…`
+}
+
+type ContactActivity = { type: string, status: string, outcome: string | null, completedAt: string | Date | null }
+
+/** The latest completed call, email or meeting, or null when nobody has recorded one. */
+export function lastLeadContact<T extends ContactActivity>(activities: readonly T[] | null | undefined): T | null {
+  const time = (row: T) => new Date(row.completedAt!).getTime()
+  return (activities ?? [])
+    .filter(row => row.status === 'completed' && row.completedAt && ['call', 'email', 'meeting'].includes(row.type))
+    .reduce<T | null>((latest, row) => (!latest || time(row) > time(latest) ? row : latest), null)
+}
+
 /** Short "waiting" text, for example "3 h" or "2 d". */
 export function leadWaitingText(since: string | Date | null | undefined, nowMs: number) {
   if (!since) {

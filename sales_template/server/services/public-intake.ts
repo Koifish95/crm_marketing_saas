@@ -1,5 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { eq, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { DomainError } from '@crm/core/server/services/errors'
 import { ensureAppSettings, readAppSetting, upsertAppSetting } from '@crm/core/server/services/app-settings'
 import type { Database } from '../database'
@@ -287,9 +287,9 @@ export async function submitPublicIntake(db: Database, input: {
 
   const history: string[] = []
   if (capturedTrackingLinkLabel) {
-    history.push(`Submitted via tracking link “${capturedTrackingLinkLabel}”.`)
+    history.push(`${TRACKED_INTAKE_PREFIX}“${capturedTrackingLinkLabel}”.`)
   } else {
-    history.push('Submitted via untracked public intake (Website / Organic).')
+    history.push(UNTRACKED_INTAKE_NOTE)
   }
   if (blankToNull(values.message)) {
     history.push(values.message!.trim())
@@ -426,6 +426,26 @@ function fingerprintParts(input: Parameters<typeof submitKeyedLead>[1]) {
     : parts
 }
 
+const WEBSITE_INQUIRY_PREFIX = 'Website inquiry: '
+const TRACKED_INTAKE_PREFIX = 'Submitted via tracking link '
+const UNTRACKED_INTAKE_NOTE = 'Submitted via untracked public intake (Website / Organic).'
+// System notes that can follow the public form's first note when the visitor left no message.
+const NOT_A_MESSAGE = /^(Possible duplicate (of Lead #\d+ \(|public inquiry created Lead #\d+ \()|Email notification: )/
+
+/** What the visitor wrote, read from the notes intake stored. Null when there is no website message. */
+export async function leadWebsiteMessage(db: Database, leadId: number) {
+  const [first, second] = await db.select({ body: salesNotes.body }).from(salesNotes)
+    .where(and(eq(salesNotes.recordKind, 'lead'), eq(salesNotes.recordId, leadId), isNull(salesNotes.authorUserId)))
+    .orderBy(asc(salesNotes.id))
+    .limit(2)
+  if (first?.body.startsWith(WEBSITE_INQUIRY_PREFIX)) {
+    return blankToNull(first.body.slice(WEBSITE_INQUIRY_PREFIX.length))
+  }
+  // The public form stores the message as its own note, right after "Submitted via …".
+  const publicForm = first?.body === UNTRACKED_INTAKE_NOTE || first?.body.startsWith(TRACKED_INTAKE_PREFIX)
+  return publicForm && second && !NOT_A_MESSAGE.test(second.body) ? blankToNull(second.body) : null
+}
+
 async function submitKeyedLeadUnserialized(db: Database, input: {
   name?: string | null
   email?: string | null
@@ -469,7 +489,7 @@ async function submitKeyedLeadUnserialized(db: Database, input: {
   await db.insert(salesNotes).values({
     recordKind: 'lead',
     recordId: lead.id,
-    body: message ? `Website inquiry: ${message}` : 'Submitted via keyed website lead intake.',
+    body: message ? `${WEBSITE_INQUIRY_PREFIX}${message}` : 'Submitted via keyed website lead intake.',
     authorUserId: null,
     createdAt: now(),
   })
