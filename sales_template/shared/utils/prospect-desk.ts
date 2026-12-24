@@ -1,5 +1,5 @@
 import { registrableDomain, normalizeEmailAddress, normalizeState } from './prospect'
-import { addCalendarDays, denverDayStartUtc, denverYmd } from './time'
+import { addCalendarDays, BUSINESS_TIMEZONE, denverDayStartUtc, denverYmd } from './time'
 import { DEFAULT_PROSPECT_CATEGORIES, normalizeProspectCategories } from './prospect-categories'
 
 export const PROSPECT_DESK_SETTING_KEY = 'sales.prospect_desk'
@@ -438,6 +438,59 @@ export function withinSendWindow(config: ProspectDeskConfig, utcMs: number) {
   return hour >= config.sendStartHour && hour < config.sendEndHour
 }
 
+// First instant at or after utcMs when withinSendWindow is true. Walks the same
+// weekday-hour rule the sender uses, so a clock change cannot make the two disagree.
+export function nextSendWindowStartMs(config: ProspectDeskConfig, utcMs: number) {
+  if (withinSendWindow(config, utcMs)) {
+    return utcMs
+  }
+  const limit = utcMs + 8 * 24 * 60 * 60 * 1000
+  let candidate = utcMs - (utcMs % 60_000) + 60_000
+  while (candidate <= limit) {
+    if (withinSendWindow(config, candidate)) {
+      return candidate
+    }
+    candidate += 60_000
+  }
+  return candidate
+}
+
+function instanceTimeZone(timeZone: string) {
+  const zone = timeZone.trim() || BUSINESS_TIMEZONE
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone }).format(new Date())
+    return zone
+  } catch {
+    return BUSINESS_TIMEZONE
+  }
+}
+
+function formatSendWindowStart(utcMs: number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: instanceTimeZone(timeZone),
+    weekday: 'long',
+    hour: 'numeric',
+    minute: '2-digit',
+    hourCycle: 'h12',
+  }).formatToParts(new Date(utcMs))
+  const weekday = parts.find(part => part.type === 'weekday')?.value ?? ''
+  const hour = parts.find(part => part.type === 'hour')?.value ?? ''
+  const minute = parts.find(part => part.type === 'minute')?.value ?? ''
+  const dayPeriod = (parts.find(part => part.type === 'dayPeriod')?.value ?? '').toUpperCase()
+  return `${weekday} at ${hour}:${minute} ${dayPeriod}`
+}
+
+export function sendWindowNotice(config: ProspectDeskConfig, utcMs: number, approvedWaiting: number, timeZone = BUSINESS_TIMEZONE) {
+  if (approvedWaiting <= 0 || withinSendWindow(config, utcMs)) {
+    return null
+  }
+  const when = formatSendWindowStart(nextSendWindowStartMs(config, utcMs), timeZone)
+  const waiting = approvedWaiting === 1
+    ? '1 approved email is waiting.'
+    : `${approvedWaiting} approved emails are waiting.`
+  return `Sending starts again ${when}. ${waiting}`
+}
+
 export function touchDueAt(sequenceStartedAtMs: number, dayOffset: number) {
   return denverDayStartUtc(addCalendarDays(denverYmd(sequenceStartedAtMs), dayOffset))
 }
@@ -502,29 +555,49 @@ export function sendingReadyMessage(hold: SendingHold) {
   return `${first} ${hold.inSequence} already in the sequence will get ${hold.inSequence === 1 ? 'its' : 'their'} next follow-up when it is due.`
 }
 
-export function senderBlockReason(config: ProspectDeskConfig, utcMs: number, sentToday: number, lastSentAtMs: number | null) {
+export const SENDER_BLOCK_CODES = [
+  'disabled',
+  'paused',
+  'mailbox',
+  'held',
+  'outside_window',
+  'daily_cap',
+  'send_gap',
+] as const
+export type SenderBlockCode = (typeof SENDER_BLOCK_CODES)[number]
+
+export type SenderBlock = {
+  code: SenderBlockCode
+  reason: string
+}
+
+export function senderBlock(config: ProspectDeskConfig, utcMs: number, sentToday: number, lastSentAtMs: number | null): SenderBlock | null {
   if (!config.enabled) {
-    return 'Prospects are turned off.'
+    return { code: 'disabled', reason: 'Prospects are turned off.' }
   }
   if (config.senderPaused) {
-    return config.senderPausedReason || 'Sending is paused.'
+    return { code: 'paused', reason: config.senderPausedReason || 'Sending is paused.' }
   }
   if (!mailboxReady(config)) {
-    return 'Connect the mailbox and add the postal address before anything sends.'
+    return { code: 'mailbox', reason: 'Connect the mailbox and add the postal address before anything sends.' }
   }
   if (!config.sendingStarted) {
-    return SENDING_HELD_REASON
+    return { code: 'held', reason: SENDING_HELD_REASON }
   }
   if (!withinSendWindow(config, utcMs)) {
-    return 'Outside the weekday send window.'
+    return { code: 'outside_window', reason: 'Outside the weekday send window.' }
   }
   if (sentToday >= config.dailyCap) {
-    return `Today's cap of ${config.dailyCap} is reached.`
+    return { code: 'daily_cap', reason: `Today's cap of ${config.dailyCap} is reached.` }
   }
   if (lastSentAtMs != null && utcMs - lastSentAtMs < config.minutesBetweenSends * 60_000) {
-    return 'Waiting for the gap between sends.'
+    return { code: 'send_gap', reason: 'Waiting for the gap between sends.' }
   }
   return null
+}
+
+export function senderBlockReason(config: ProspectDeskConfig, utcMs: number, sentToday: number, lastSentAtMs: number | null) {
+  return senderBlock(config, utcMs, sentToday, lastSentAtMs)?.reason ?? null
 }
 
 export function nextSequenceStep(input: {

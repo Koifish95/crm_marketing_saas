@@ -7,7 +7,10 @@ import { storeQualifiedProspects } from '../../server/services/prospect-runs'
 import { approveProspect, approveProspects, createManualProspect, markProspectDoNotContact, promoteProspect, skipProspect } from '../../server/services/prospects'
 import {
   classifyProspectReply,
+  nextSendWindowStartMs,
   qualificationFailure,
+  senderBlock,
+  sendWindowNotice,
   withinSendWindow,
 } from '../../shared/utils/prospect-desk'
 import { eq } from 'drizzle-orm'
@@ -119,6 +122,65 @@ describe('prospect desk rules', () => {
     expect(withinSendWindow({ sendStartHour: 9, sendEndHour: 17 } as never, SUNDAY)).toBe(false)
     expect(withinSendWindow({ sendStartHour: 9, sendEndHour: 17 } as never, MONDAY)).toBe(true)
   })
+
+  it('names the next weekday window start from the same rule that allows a send', () => {
+    const window = { sendStartHour: 9, sendEndHour: 17 } as never
+    const fridayEvening = Date.parse('2026-10-10T01:00:00.000Z') // Friday 7:00 PM MDT
+    const saturday = Date.parse('2026-10-10T18:00:00.000Z')
+    const mondayMorning = Date.parse('2026-10-05T13:30:00.000Z') // Monday 7:30 AM MDT
+    const mondayOpen = Date.parse('2026-10-05T15:00:00.000Z')
+    expect(withinSendWindow(window, fridayEvening)).toBe(false)
+    expect(nextSendWindowStartMs(window, fridayEvening)).toBe(Date.parse('2026-10-12T15:00:00.000Z'))
+    expect(withinSendWindow(window, nextSendWindowStartMs(window, fridayEvening))).toBe(true)
+    expect(withinSendWindow(window, nextSendWindowStartMs(window, fridayEvening) - 60_000)).toBe(false)
+    expect(sendWindowNotice(window, fridayEvening, 6)).toBe('Sending starts again Monday at 9:00 AM. 6 approved emails are waiting.')
+    expect(nextSendWindowStartMs(window, saturday)).toBe(Date.parse('2026-10-12T15:00:00.000Z'))
+    expect(sendWindowNotice(window, saturday, 6)).toBe('Sending starts again Monday at 9:00 AM. 6 approved emails are waiting.')
+    expect(nextSendWindowStartMs(window, mondayMorning)).toBe(mondayOpen)
+    expect(sendWindowNotice(window, mondayMorning, 1)).toBe('Sending starts again Monday at 9:00 AM. 1 approved email is waiting.')
+    expect(sendWindowNotice(window, mondayMorning, 0)).toBeNull()
+    expect(sendWindowNotice(window, MONDAY, 6)).toBeNull()
+    expect(senderBlock({
+      enabled: true,
+      senderPaused: false,
+      sendingStarted: true,
+      smtpHost: 'smtp.example.com',
+      imapHost: 'imap.example.com',
+      mailboxUsername: 'scott@example.com',
+      mailboxPassword: 'secret',
+      postalAddress: '1 Main',
+      unsubscribeLine: 'stop',
+      templates: [{ subject: 'a', body: 'b' }, { subject: 'a', body: 'b' }, { subject: 'a', body: 'b' }],
+      sendStartHour: 9,
+      sendEndHour: 17,
+      dailyCap: 5,
+      minutesBetweenSends: 15,
+    } as never, saturday, 0, null)).toMatchObject({ code: 'outside_window' })
+  })
+
+  it('keeps the next window start on 9:00 AM Denver across both clock changes', () => {
+    const window = { sendStartHour: 9, sendEndHour: 17 } as never
+    // Spring forward: Sunday 8 March 2026. Monday 9 March is MDT (UTC-6).
+    const afterSpring = Date.parse('2026-03-09T13:00:00.000Z') // Monday 7:00 AM MDT
+    const springOpen = Date.parse('2026-03-09T15:00:00.000Z')
+    expect(withinSendWindow(window, afterSpring)).toBe(false)
+    expect(nextSendWindowStartMs(window, afterSpring)).toBe(springOpen)
+    expect(withinSendWindow(window, springOpen)).toBe(true)
+    expect(sendWindowNotice(window, afterSpring, 2)).toBe('Sending starts again Monday at 9:00 AM. 2 approved emails are waiting.')
+    expect(sendWindowNotice(window, Date.parse('2026-03-07T01:00:00.000Z'), 2)) // Friday 6 March 6:00 PM MST
+      .toBe('Sending starts again Monday at 9:00 AM. 2 approved emails are waiting.')
+    // Fall back: Sunday 1 November 2026. Monday 2 November is MST (UTC-7).
+    const afterFall = Date.parse('2026-11-02T14:00:00.000Z') // Monday 7:00 AM MST
+    const fallOpen = Date.parse('2026-11-02T16:00:00.000Z')
+    expect(withinSendWindow(window, afterFall)).toBe(false)
+    expect(nextSendWindowStartMs(window, afterFall)).toBe(fallOpen)
+    expect(withinSendWindow(window, fallOpen)).toBe(true)
+    expect(sendWindowNotice(window, afterFall, 2)).toBe('Sending starts again Monday at 9:00 AM. 2 approved emails are waiting.')
+    expect(sendWindowNotice(window, Date.parse('2026-10-31T01:00:00.000Z'), 2)) // Friday 30 October 7:00 PM MDT
+      .toBe('Sending starts again Monday at 9:00 AM. 2 approved emails are waiting.')
+    expect(sendWindowNotice(window, afterFall, 2, 'America/New_York'))
+      .toBe('Sending starts again Monday at 11:00 AM. 2 approved emails are waiting.')
+  })
 })
 
 describe('prospect desk queue', () => {
@@ -218,6 +280,30 @@ describe('prospect desk queue', () => {
     const result = await runProspectTick(dbHandle.db, { nowMs: SUNDAY, mailbox: createFixtureMailbox() })
     expect(result.sent).toBe(0)
     expect(result.blockReason).toMatch(/window/i)
+    const waiting = await prospectDeskSummary(dbHandle.db, SUNDAY)
+    expect(waiting).toMatchObject({
+      blockCode: 'outside_window',
+      sendWindowNotice: 'Sending starts again Monday at 9:00 AM. 1 approved email is waiting.',
+    })
+  })
+
+  it('hides the restart line when nothing is approved, and lets the daily cap win', async () => {
+    dbHandle = await openTestDatabase()
+    await enableDesk(1)
+    const empty = await prospectDeskSummary(dbHandle.db, SUNDAY)
+    expect(empty.blockCode).toBe('outside_window')
+    expect(empty.sendWindowNotice).toBeNull()
+    await createManualProspect(dbHandle.db, academy('Cap Friday', 'cap-friday.example'))
+    await createManualProspect(dbHandle.db, academy('Wait Friday', 'wait-friday.example'))
+    await approveByName('Cap Friday')
+    await approveByName('Wait Friday')
+    const fridayMorning = Date.parse('2026-10-09T16:00:00.000Z')
+    const fridayEvening = Date.parse('2026-10-10T01:00:00.000Z')
+    await runProspectTick(dbHandle.db, { nowMs: fridayMorning, mailbox: createFixtureMailbox() })
+    const capped = await prospectDeskSummary(dbHandle.db, fridayEvening)
+    expect(capped.capReached).toBe(true)
+    expect(capped.sendWindowNotice).toBeNull()
+    expect(capped.blockCode).toBe('outside_window')
   })
 
   it('pauses sending when the bounce line is reached and flags needs you', async () => {

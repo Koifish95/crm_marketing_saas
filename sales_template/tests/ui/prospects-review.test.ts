@@ -162,6 +162,25 @@ describe('prospect desk UI: discovery, review, and outreach stay distinct', () =
       .toBe('Sending is ready: 1 approved business will start receiving email in the next send window. 2 already in the sequence will get their next follow-up when it is due.')
   })
 
+  it('shows the weekday restart as information after the other desk messages', () => {
+    expect(desk).not.toContain('Outside the weekday send window.')
+    expect(desk).toContain('data?.blockCode && data.blockCode !== \'outside_window\'')
+    expect(desk).toContain('data?.sendWindowNotice')
+    expect(desk).toContain('tone="info"')
+    const paused = desk.indexOf('v-if="data?.senderPaused"')
+    const mailbox = desk.indexOf('v-else-if="data && !data.mailboxReady"')
+    const held = desk.indexOf('v-else-if="data?.sending.held"')
+    const cap = desk.indexOf('v-else-if="data?.capReached"')
+    const other = desk.indexOf('data?.blockCode && data.blockCode !== \'outside_window\'')
+    const restart = desk.indexOf('v-else-if="data?.sendWindowNotice"')
+    expect(paused).toBeGreaterThan(-1)
+    expect(paused).toBeLessThan(mailbox)
+    expect(mailbox).toBeLessThan(held)
+    expect(held).toBeLessThan(cap)
+    expect(cap).toBeLessThan(other)
+    expect(other).toBeLessThan(restart)
+  })
+
   it('detail Approve: the page\'s first click shows the confirm and focuses it; Cancel hides it', async () => {
     expect(detail).toContain('prospectApproveConfirm(confirmingApprove, {')
     expect(detail).toContain('focusConfirm: () => focusProspectApproveConfirm(),')

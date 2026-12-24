@@ -176,6 +176,8 @@ notes:
   sales_lead_retention_note: Sales-Lead-Retention.md
   sales_prospect_owner_alerts: code_shipped
   sales_prospect_owner_alerts_date: 2026-12-24
+  sales_prospect_send_window_notice: code_shipped
+  sales_prospect_send_window_notice_date: 2026-12-24
   sales_local_sqlite_backup: code_shipped
   sales_local_sqlite_backup_date: 2026-09-27
   sales_local_sqlite_backup_retention_days: 14
