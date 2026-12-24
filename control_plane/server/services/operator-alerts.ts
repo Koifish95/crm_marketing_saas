@@ -14,6 +14,8 @@ import { clearOperatorStop } from './operator-stop'
 import { probePublicAddress, type PublicAddressProbe } from './public-address'
 
 export const REMINDER_MS = 24 * 60 * 60 * 1000
+/** The mail service recognises a repeated key for 24 hours. The last retry stays an hour inside that. */
+export const SAME_EMAIL_MS = 23 * 60 * 60 * 1000
 /** One slow answer is not an outage. Everything else is certain the first time it is seen. */
 const OUTAGE_CHECKS = 2
 const STATE_ID = 'operator'
@@ -178,7 +180,8 @@ export function lasted(ms: number) {
 type Phase = 'start' | 'reminder' | 'end'
 type Message = { row: ProblemRow, phase: Phase }
 
-export function buildAlertEmail(messages: readonly Message[], now: number): OperatorEmail {
+/** `unconfirmed` holds the problems whose earlier email may have arrived without the Control Plane hearing so. */
+export function buildAlertEmail(messages: readonly Message[], now: number, unconfirmed: ReadonlySet<string> = new Set()): OperatorEmail {
   const order = { start: 0, reminder: 1, end: 2 }
   const sorted = [...messages].sort((left, right) => order[left.phase] - order[right.phase])
   const heading = ({ row, phase }: Message) => {
@@ -205,6 +208,9 @@ export function buildAlertEmail(messages: readonly Message[], now: number): Oper
         `What the check saw: ${row.detail}`,
         `Look at first: ${LOOK_FIRST[row.kind as ProblemKind]}`,
       )
+    }
+    if (unconfirmed.has(row.id)) {
+      lines.push('An earlier email about this may already have reached you. The mail service did not confirm it.')
     }
     return lines.join('\n')
   })
@@ -325,7 +331,7 @@ function reported(email: StoredEmail) {
 
 async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, onHold: OnHold) {
   const { config } = operatorEmailConfig(deps.env)
-  const [unsent] = await db.select().from(operatorAlertEmails).limit(1)
+  let [unsent] = await db.select().from(operatorAlertEmails).limit(1)
   if (!config) {
     // Nobody to tell. A problem in an email that may have arrived is kept, so its end can still be reported.
     const kept = new Set(unsent ? reported(unsent).map(item => item.id) : [])
@@ -335,6 +341,19 @@ async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, onH
       }
     }
     return { sent: false }
+  }
+  const unconfirmed = new Set<string>()
+  if (unsent && now - Date.parse(unsent.createdAt) >= SAME_EMAIL_MS) {
+    // Sent once more it could arrive twice. It counts as told, so an open problem goes on with its daily reminder,
+    // and news of an end goes into a new email that says so.
+    for (const { id } of reported(unsent)) {
+      unconfirmed.add(id)
+    }
+    await db.batch([
+      ...countAsTold(db, unsent, unsent.createdAt),
+      db.delete(operatorAlertEmails).where(eq(operatorAlertEmails.id, unsent.id)),
+    ])
+    unsent = undefined
   }
   if (unsent) {
     const ids = reported(unsent).map(item => item.id)
@@ -354,7 +373,7 @@ async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, onH
     id: createStableId(),
     sender: config.from,
     recipient: config.to,
-    ...buildAlertEmail(messages, now),
+    ...buildAlertEmail(messages, now, unconfirmed),
     problems: JSON.stringify(messages.map(({ row, phase }) => ({ id: row.id, phase }))),
     createdAt: iso(now),
   }
@@ -369,10 +388,10 @@ async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, onH
 function dueMessages(rows: readonly ProblemRow[], now: number, onHold: OnHold) {
   const messages: Message[] = []
   for (const row of rows) {
-    if (row.endedAt) {
-      messages.push({ row, phase: 'end' })
-    } else if (onHold(row)) {
+    if (onHold(row)) {
       continue
+    } else if (row.endedAt) {
+      messages.push({ row, phase: 'end' })
     } else if (!row.announcedAt) {
       if (isConfirmed(row)) {
         messages.push({ row, phase: 'start' })
@@ -384,12 +403,23 @@ function dueMessages(rows: readonly ProblemRow[], now: number, onHold: OnHold) {
   return messages
 }
 
+function idsIn(email: StoredEmail, phase: Phase) {
+  return reported(email).filter(item => item.phase === phase).map(item => item.id)
+}
+
+function countAsTold(db: Database, email: StoredEmail, at: string) {
+  return [
+    db.update(operatorAlertProblems).set({ announcedAt: at, lastEmailAt: at }).where(inArray(operatorAlertProblems.id, idsIn(email, 'start'))),
+    db.update(operatorAlertProblems).set({ lastEmailAt: at }).where(inArray(operatorAlertProblems.id, idsIn(email, 'reminder'))),
+  ] as const
+}
+
 /** Sends the stored email and, once it is out, records that for all its problems in one transaction. */
 async function deliver(db: Database, deps: AlertCheckDeps, stored: StoredEmail, config: OperatorEmailConfig, now: number) {
   let email = stored
   if (email.sender !== config.from || email.recipient !== config.to) {
     // Another address is another email, and the service refuses a used key with a changed one.
-    email = { ...stored, id: createStableId(), sender: config.from, recipient: config.to }
+    email = { ...stored, id: createStableId(), sender: config.from, recipient: config.to, createdAt: iso(now) }
     await db.update(operatorAlertEmails).set(email).where(eq(operatorAlertEmails.id, stored.id))
   }
   const result = await deps.send({ subject: email.subject, text: email.text }, config, { idempotencyKey: email.id })
@@ -403,11 +433,9 @@ async function deliver(db: Database, deps: AlertCheckDeps, stored: StoredEmail, 
     return false
   }
   const at = iso(now)
-  const ids = (phase: Phase) => reported(email).filter(item => item.phase === phase).map(item => item.id)
   await db.batch([
-    db.update(operatorAlertProblems).set({ announcedAt: at, lastEmailAt: at }).where(inArray(operatorAlertProblems.id, ids('start'))),
-    db.update(operatorAlertProblems).set({ lastEmailAt: at }).where(inArray(operatorAlertProblems.id, ids('reminder'))),
-    db.delete(operatorAlertProblems).where(inArray(operatorAlertProblems.id, ids('end'))),
+    ...countAsTold(db, email, at),
+    db.delete(operatorAlertProblems).where(inArray(operatorAlertProblems.id, idsIn(email, 'end'))),
     done,
   ])
   await saveState(db, { lastEmailAt: at, lastSendError: null })

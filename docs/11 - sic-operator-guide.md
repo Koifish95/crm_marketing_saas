@@ -169,7 +169,7 @@ To turn it off, remove the line and restart. Without a recipient or a sender not
 | `No longer checked: …` | You stopped or retired the environment while the problem was open | Nothing |
 
 - Problems found in the same check share one email; the subject then ends with `and 2 more`.
-- A failed send is tried again at the next check. If the mail service may already have it, the same email is retried unchanged, and the service delivers it only once within 24 hours; newer news follows in the next email. Settings shows the last check, the last alert and a failed send.
+- A failed send is tried again at the next check. If the mail service may already have it, the same email is retried unchanged, and the service delivers it only once within 24 hours; newer news follows in the next email. After 23 hours without an answer the same email is not sent again: a problem that goes on is told by its daily reminder, and one that is over by a new email that says you may have had it already. Settings shows the last check, the last alert and a failed send.
 - Only on the page, never emailed: DEV and other non-PROD environments, release differences, failed provisioning, and a manual backup that has no off-host copy yet.
 - Only a stop from the Control Plane (Stop, bulk Stop, Deactivate, Archive) counts as stopped on purpose. A container that crashed, or that you stopped with Docker on the host, is reported as down. To clear that for one you want stopped: **Start** it, then **Stop** it here.
 - Stops made before this update are recognised too. The event log is not complete enough to tell, so the Control Plane asks Docker: Docker restarts a crashed app by itself, so an app that stayed stopped was stopped by someone. One that Docker could not start is still reported.

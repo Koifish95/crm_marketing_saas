@@ -67,6 +67,7 @@ let answerLost = false
 let env: Record<string, string> = ON
 let mails: OperatorEmail[] = []
 let keys: string[] = []
+let deliveredAt = new Map<string, number>()
 const statusDir = () => join(root, 'status')
 
 beforeEach(async () => {
@@ -86,6 +87,7 @@ beforeEach(async () => {
   env = ON
   mails = []
   keys = []
+  deliveredAt = new Map()
   vi.stubGlobal('fetch', () => {
     throw new Error('No test may use the network.')
   })
@@ -123,8 +125,9 @@ function deps(): AlertCheckDeps {
       if (!mailWorks) {
         return { sent: false, reason: 'the email service answered 500' }
       }
-      // Like the real service: one delivery per key.
-      if (!keys.includes(idempotencyKey)) {
+      // Like the real service: one delivery per key, which it remembers for 24 hours.
+      if (clock - (deliveredAt.get(idempotencyKey) ?? -Infinity) >= 24 * HOUR) {
+        deliveredAt.set(idempotencyKey, clock)
         keys.push(idempotencyKey)
         mails.push(email)
       }
@@ -426,6 +429,34 @@ describe('operator alert emails', () => {
     await later()
     expect(subjects()).toEqual(['Acme BJJ has no backup', 'Fixed: Acme BJJ has no backup'])
     expect(await connection.db.select().from(operatorAlertProblems)).toEqual([])
+  })
+
+  it('never sends the same email again once the service has forgotten its key', async () => {
+    environments = [environment(down)]
+    answerLost = true
+    await check()
+    await later()
+    expect(subjects()).toEqual(['Acme BJJ site down'])
+    // Nobody hears back for more than a day. The outage goes on, so the next email is the daily reminder.
+    await days(1)
+    answerLost = false
+    await days(1)
+    expect(subjects()).toEqual(['Acme BJJ site down', 'Still: Acme BJJ site down'])
+    expect(new Set(keys).size).toBe(2)
+
+    // An end whose email may have arrived is told once more, and says so.
+    answerLost = true
+    environments = [environment()]
+    nightly('OK dr:x')
+    await later()
+    await days(1)
+    answerLost = false
+    await days(1)
+    expect(subjects().slice(2)).toEqual(['Fixed: Acme BJJ site down', 'Fixed: Acme BJJ site down'])
+    expect(mails[2]!.text).not.toContain('may already have reached you')
+    expect(mails[3]!.text).toContain('An earlier email about this may already have reached you.')
+    expect(await connection.db.select().from(operatorAlertProblems)).toEqual([])
+    expect(await connection.db.select().from(operatorAlertEmails)).toEqual([])
   })
 
   it('writes a new email after the service refused one, and uses a new key for a new recipient', async () => {
