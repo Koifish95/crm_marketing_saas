@@ -1,7 +1,9 @@
 import { ensureAppSettings, readAppSetting, upsertAppSetting } from '@crm/core/server/services/app-settings'
+import { eq, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { Database } from '../database'
 import { getDatabaseUrl } from '../database'
+import { appSettings } from '../database/schema'
 import { canSeal, isSealed, openSecret, sealSecret } from './secret-box'
 import {
   PROSPECT_DESK_SETTING_KEY,
@@ -13,6 +15,7 @@ import {
   type ProspectDeskConfig,
   type PublicProspectDeskConfig,
 } from '../../shared/utils/prospect-desk'
+import { utcNowMs } from '../../shared/utils/time'
 
 function defaultsFor(databaseUrl = getDatabaseUrl()) {
   return {
@@ -103,6 +106,22 @@ export async function saveProspectDeskInternal(db: Database, config: ProspectDes
   const next = normalizeProspectDeskConfig(config)
   await upsertAppSetting(db, PROSPECT_DESK_SETTING_KEY, serializeConfig(next), actorUserId)
   return next
+}
+
+/**
+ * The pause as an update not yet run, for a batch. It writes only the two pause fields of the row as it is then,
+ * so settings saved while the desk was busy with the mail server are kept. The row exists once the desk has been read.
+ */
+export function pauseProspectDeskUpdate(db: Database, config: ProspectDeskConfig, reason: string) {
+  const next = normalizeProspectDeskConfig({ ...config, senderPaused: true, senderPausedReason: reason })
+  const update = db.update(appSettings)
+    .set({
+      value: sql`json_set(${appSettings.value}, '$.senderPaused', json('true'), '$.senderPausedReason', ${next.senderPausedReason})`,
+      updatedAt: new Date(utcNowMs()),
+      updatedByUserId: null,
+    })
+    .where(eq(appSettings.key, PROSPECT_DESK_SETTING_KEY))
+  return { next, update }
 }
 
 export function toPublicProspectDeskConfig(config: ProspectDeskConfig) {
