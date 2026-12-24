@@ -12,7 +12,7 @@ import { environments, operatorEvents } from '../../server/database/schema'
 import { renderProvisionedEnv, readEnvValue } from '../../server/services/provision-env'
 import { MARTIAL_ARTS_PRODUCT, SALES_PRODUCT } from '../../server/products/catalog'
 import { addProductInstance, createCustomerAccount } from '../../server/services/provision-registry'
-import { revealLeadIntakeKey, rotateLeadIntakeKey, FleetBackupError } from '../../server/services/fleet-backup'
+import { publishRunningIdentity, revealLeadIntakeKey, rotateLeadIntakeKey, FleetBackupError } from '../../server/services/fleet-backup'
 import { setLifecycleStatus } from '../../server/services/provision-runtime'
 import { recordOperatorEvent } from '../../server/services/operator-events'
 import { dockerFailureMessage } from '../../server/services/docker-relaunch'
@@ -132,6 +132,30 @@ describe('reveal and rotate', () => {
       const events = JSON.stringify(await db.select().from(operatorEvents))
       expect(events).not.toContain(stored)
     } finally {
+      client.close()
+    }
+  })
+
+  it('rotation and release pin start a stopped app, so its operator stop is over', async () => {
+    const { client, db, id } = await openSalesEnvironment()
+    const { spawnSync } = await import('node:child_process')
+    const imageId = `sha256:${'a'.repeat(64)}`
+    vi.mocked(spawnSync).mockImplementation(((_command: string, args: string[]) => ({
+      status: 0,
+      stdout: args[0] === 'image' ? 'RELEASE_ID=9bb2faf83528\n' : args[0] === 'inspect' ? `${imageId}\n` : '',
+      stderr: '',
+    })) as never)
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, database: 'reachable', releaseId: '9bb2faf83528' }))
+    try {
+      for (const start of [rotateLeadIntakeKey, publishRunningIdentity]) {
+        await db.update(environments).set({ operatorStoppedAt: '2026-12-20T03:00:00.000Z' }).where(eq(environments.id, id))
+        await start(db, id)
+        const row = (await db.select().from(environments).where(eq(environments.id, id)))[0]!
+        expect(row.operatorStoppedAt).toBeNull()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      vi.mocked(spawnSync).mockImplementation((() => ({ status: 0, stdout: '', stderr: '' })) as never)
       client.close()
     }
   })

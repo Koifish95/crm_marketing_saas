@@ -23,6 +23,7 @@ import { probeRegisteredHealth } from './health'
 import { localHostingNodeSpec } from './hosting-node'
 import { redactLeadIntakeKey } from './lead-intake-key'
 import { patchProvisionedEnvFile, provisionedEnvAbsolutePath } from './provision-env'
+import { startByOperator } from './operator-stop'
 import { listRegisteredEnvironments } from './registry'
 import { autoAssignPublicHostname } from './public-hostname'
 import { recordOperatorEvent } from './operator-events'
@@ -382,15 +383,17 @@ export async function provisionCustomerEnvironments(
       if (image && pinProvisionedEnvFile(row.envFileLocal, image, filesRoot)) {
         await db.update(environments).set({ expectedImage: image.expectedImage }).where(eq(environments.id, row.id))
       }
-      runProvisionUp({
-        envFileLocal: row.envFileLocal,
-        envFileExample: row.envFileExample,
-        composeFile: row.composeFile,
-        composeProject: row.composeProject,
-        filesRoot,
-        productInstance: row.productInstance,
+      await startByOperator(db, row.id, async () => {
+        runProvisionUp({
+          envFileLocal: row.envFileLocal,
+          envFileExample: row.envFileExample,
+          composeFile: row.composeFile,
+          composeProject: row.composeProject,
+          filesRoot,
+          productInstance: row.productInstance,
+        })
+        await waitUntilHealthy(row.healthUrl)
       })
-      await waitUntilHealthy(row.healthUrl)
       await setLifecycleStatus(db, row.id, 'ready')
       results.push({ id: row.id, slug: row.slug, status: 'ready' as const })
     } catch (error) {

@@ -1,7 +1,7 @@
 import { useDb } from '../../../database'
-import { stopRegisteredEnvironment } from '../../../services/docker-relaunch'
 import { observeRegisteredEnvironments } from '../../../services/observe'
 import { recordOperatorEvent } from '../../../services/operator-events'
+import { stopByOperator } from '../../../services/operator-stop'
 import { getRegisteredEnvironment } from '../../../services/registry'
 import { retiredRuntimeMessage } from '../../../../shared/utils/lifecycle'
 
@@ -18,7 +18,7 @@ export default defineEventHandler(async (event) => {
   if (retired) {
     throw createError({ statusCode: 409, statusMessage: retired })
   }
-  const stop = stopRegisteredEnvironment(row)
+  const stop = await stopByOperator(useDb(), row)
   await recordOperatorEvent(useDb(), {
     action: 'environment.stop',
     summary: `Stopped ${row.slug}.`,

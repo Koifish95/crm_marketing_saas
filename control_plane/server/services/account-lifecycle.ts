@@ -3,8 +3,8 @@ import type { Database } from '../database'
 import { customers, productInstances } from '../database/schema'
 import { ACCOUNT_ACTIVE, ACCOUNT_INACTIVE } from '../../shared/utils/lifecycle'
 import { listRegisteredEnvironments } from './registry'
-import { stopRegisteredEnvironment } from './docker-relaunch'
 import { recordOperatorEvent } from './operator-events'
+import { stopByOperator } from './operator-stop'
 
 export class AccountLifecycleError extends Error {
   statusCode: number
@@ -26,7 +26,7 @@ async function stopInstanceEnvironments(db: Database, productInstanceId: string)
   const stopped: string[] = []
   for (const row of rows) {
     try {
-      stopRegisteredEnvironment(row)
+      await stopByOperator(db, row)
       stopped.push(row.slug)
     } catch (error) {
       const text = error instanceof Error ? error.message : ''

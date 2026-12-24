@@ -4,11 +4,11 @@ import type { Database } from '../database'
 import { environments } from '../database/schema'
 import { LAB_CUSTOMER_SLUG, LAB_ENVIRONMENTS } from '../database/lab-seed'
 import { archiveConfirmationError } from '../../shared/utils/lifecycle'
+import { stopByOperator } from './operator-stop'
 import { backupRegisteredEnvironment, copyEnvironmentBackupOffhost, FleetBackupError } from './fleet-backup'
 import {
   decommissionRegisteredEnvironment,
   removeRegisteredVolumes,
-  stopRegisteredEnvironment,
 } from './docker-relaunch'
 import { generateProductionEdgeFilesFromRegistry } from './production-edge-sync'
 import { recordOperatorEvent } from './operator-events'
@@ -105,7 +105,7 @@ export async function archiveAndDeleteEnvironment(db: Database, id: string, inpu
 
   if (row.lifecycleStatus !== 'decommissioned' && row.lifecycleStatus !== 'failed') {
     try {
-      stopRegisteredEnvironment(row)
+      await stopByOperator(db, row)
     } catch (error) {
       const text = error instanceof Error ? error.message : ''
       if (!/no such|not found|is not running/i.test(text)) {

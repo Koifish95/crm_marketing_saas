@@ -3,6 +3,7 @@ useHead({ title: 'Dashboard' })
 
 const { error, pending, refreshing, summary, checkedAt, refreshStatus, data } = await useFleetStatus()
 const alerts = computed(() => data.value?.alerts || [])
+const alerting = computed(() => data.value?.alerting)
 const { data: eventsPayload } = await useFetch<{ events: { id: string, createdAt: string, action: string, summary: string }[] }>('/api/events', {
   query: { limit: 12 },
 })
@@ -126,6 +127,18 @@ const { data: eventsPayload } = await useFetch<{ events: { id: string, createdAt
         </article>
       </section>
       <h2>Needs attention</h2>
+      <p
+        v-if="alerting && !alerting.enabled"
+        class="alerting-note"
+      >
+        Email alerts are off: {{ alerting.offReason }}
+      </p>
+      <p
+        v-if="alerting?.checkStale"
+        class="alerting-note"
+      >
+        {{ alerting.lastCheckAt ? `No alert check has run for 15 minutes. Last check: ${alerting.lastCheckAt}.` : 'No alert check has run yet.' }}
+      </p>
       <p
         v-if="alerts.length === 0"
         class="muted"

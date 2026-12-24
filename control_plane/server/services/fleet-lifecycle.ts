@@ -5,8 +5,10 @@ import {
   type BulkLifecycleScope,
   type FleetEnvironment,
 } from '../../shared/utils/fleet'
-import { startRegisteredEnvironment, stopRegisteredEnvironment } from './docker-relaunch'
+import { startRegisteredEnvironment } from './docker-relaunch'
 import { observeRegisteredEnvironments } from './observe'
+import { recordOperatorEvent } from './operator-events'
+import { startByOperator, stopByOperator } from './operator-stop'
 import { listRegisteredEnvironments } from './registry'
 
 export type BulkLifecycleResult = {
@@ -53,12 +55,19 @@ export async function runBulkLifecycle(
     }
     try {
       if (action === 'start') {
-        startRegisteredEnvironment(row)
-        results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: 'Started.' })
+        await startByOperator(db, row.id, () => startRegisteredEnvironment(row))
       } else {
-        stopRegisteredEnvironment(row)
-        results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: 'Stopped.' })
+        await stopByOperator(db, row)
       }
+      const message = action === 'start' ? 'Started' : 'Stopped'
+      await recordOperatorEvent(db, {
+        action: `environment.${action}`,
+        summary: `${message} ${row.slug} (bulk).`,
+        customerId: row.customer.id,
+        productInstanceId: row.productInstance.id,
+        environmentId: row.id,
+      })
+      results.push({ id: row.id, slug: row.slug, outcome: 'ok', message: `${message}.` })
     } catch (error) {
       results.push({
         id: row.id,

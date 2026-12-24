@@ -38,7 +38,8 @@ export function parseHealthBody(status: number, body: unknown): HealthProbe {
 
 export function combineStatus(runtime: 'running' | 'stopped' | 'missing' | 'unknown', healthOk: boolean | null): CombinedStatus {
   if (runtime === 'unknown') {
-    return 'unknown'
+    // Docker is slow or silent, but the app itself answered.
+    return healthOk ? 'healthy' : 'unknown'
   }
   if (runtime === 'missing') {
     return 'missing'

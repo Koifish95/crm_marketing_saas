@@ -1,7 +1,8 @@
 import type { Database } from '../database'
-import { inspectRegisteredContainer, inspectRegisteredImage, type RuntimeState } from './docker-runtime'
+import { observeRegisteredContainer, observeRegisteredImage, observeRequestedStop, type RuntimeState } from './docker-runtime'
 import { latestBackupsByEnvironment, summarizeBackup } from './fleet-backup'
 import { combineStatus, probeRegisteredHealth } from './health'
+import { adoptEarlierStops, stopsStoredSince } from './operator-stop'
 import { environmentHeadline, listRegisteredEnvironments } from './registry'
 
 export async function observeRegisteredEnvironments(db: Database) {
@@ -19,13 +20,13 @@ export async function observeRegisteredEnvironments(db: Database) {
       }))
       continue
     }
-    const runtime = inspectRegisteredContainer(row.containerName, registeredNames)
-    const health = runtime === 'running'
+    const runtime = await observeRegisteredContainer(row.containerName, registeredNames)
+    const health = runtime === 'running' || runtime === 'unknown'
       ? await probeRegisteredHealth(row.healthUrl, registeredHealth)
       : { ok: false as const, error: 'not running' }
     const last = backups.get(row.id)
     const runningImage = runtime === 'running'
-      ? inspectRegisteredImage(row.containerName, registeredNames)
+      ? await observeRegisteredImage(row.containerName, registeredNames)
       : null
     views.push(toEnvironmentView(row, runtime, health.ok, health.error, last ? summarizeBackup(last) : null, {
       warnings: health.warnings,
@@ -34,7 +35,8 @@ export async function observeRegisteredEnvironments(db: Database) {
       runningImage,
     }))
   }
-  return views
+  // Here, so that no page or check ever reports such a stop as an outage, also right after the update.
+  return await adoptEarlierStops(db, views, await stopsStoredSince(db), env => observeRequestedStop(env.containerName, registeredNames))
 }
 
 export function toEnvironmentView(
@@ -50,7 +52,7 @@ export function toEnvironmentView(
     runningImage?: { imageId: string, imageName: string } | null
   } = {},
 ) {
-  const status = combineStatus(runtime, runtime === 'running' ? healthOk : null)
+  const status = combineStatus(runtime, healthOk)
   return {
     id: row.id,
     status,
@@ -98,6 +100,8 @@ export function toEnvironmentView(
     finalExpectedImage: row.finalExpectedImage || null,
     formerPublicHostname: row.formerPublicHostname || null,
     dataRemovedAt: row.dataRemovedAt || null,
+    operatorStoppedAt: row.operatorStoppedAt || null,
+    backupFailedAt: row.backupFailedAt || null,
   }
 }
 

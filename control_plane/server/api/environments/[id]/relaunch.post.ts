@@ -2,6 +2,7 @@ import { useDb } from '../../../database'
 import { relaunchRegisteredEnvironment } from '../../../services/docker-relaunch'
 import { observeRegisteredEnvironments } from '../../../services/observe'
 import { recordOperatorEvent } from '../../../services/operator-events'
+import { startByOperator } from '../../../services/operator-stop'
 import { getRegisteredEnvironment } from '../../../services/registry'
 import { inactiveAccountMessage, retiredRuntimeMessage } from '../../../../shared/utils/lifecycle'
 
@@ -22,7 +23,7 @@ export default defineEventHandler(async (event) => {
   if (inactive) {
     throw createError({ statusCode: 409, statusMessage: inactive })
   }
-  const relaunch = relaunchRegisteredEnvironment(row)
+  const relaunch = await startByOperator(useDb(), id, () => relaunchRegisteredEnvironment(row))
   await recordOperatorEvent(useDb(), {
     action: 'environment.relaunch',
     summary: `Relaunched ${row.slug}.`,

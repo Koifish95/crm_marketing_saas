@@ -89,6 +89,16 @@ Full detail: [[Hosting-Node-Bootstrap-Runbook]], [[Production-Edge-Runbook]], [[
 
 **The checkout is deploy-only.** GitHub `origin/working` is the only source. Never edit, copy, or `scp` code into `/opt/sic/crm_marketing_saas`. The only expected local changes there are the generated `deploy/edge/nginx.conf` and untracked `deploy/edge/letsencrypt/`.
 
+### Alert emails to the operator
+
+Code-shipped 2026-12-24, off until the recipient is set. The Control Plane checks production every 5 minutes and emails when a site is down, a backup or the nightly off-host copy fails, a certificate has a problem, or the disk is nearly full; then once a day while it lasts, and once when it is over.
+
+1. On the VPS add `OPERATOR_ALERT_EMAIL=<one address>` to `/etc/sic/control-plane.env`. It sends through the `RESEND_API_KEY` / `NOTIFY_FROM` already in that file.
+2. `systemctl restart sic-control-plane`
+3. `pnpm vps tunnel` → Settings → **Send a test email**.
+
+**It cannot report that the whole server is down, because it runs on that server.** What each email means: `docs/11 - sic-operator-guide.md`, Email alerts. Leave the setting out on a laptop; then nothing is sent. Stop an environment from the Control Plane, not with `docker stop`: only that counts as stopped on purpose. (Stops from before migration `0012` are recognised from Docker, whoever made them.)
+
 ### Workstation → VPS: deploy a commit
 
 Develop and test on this PC. Commit, push to `origin/working`, then:

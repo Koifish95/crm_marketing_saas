@@ -170,7 +170,16 @@ export type AttentionKind
     | 'disk'
     | 'certificate'
 
-export function environmentAttention(env: FleetEnvironment, instanceEnvs: readonly FleetEnvironment[] = []): OperatorAlert[] {
+/** Stopped on purpose, also when Docker does not answer or the container is gone. An app that answers is not stopped. */
+export function isOperatorStopped(env: Pick<FleetEnvironment, 'status' | 'operatorStoppedAt'>) {
+  return Boolean(env.operatorStoppedAt) && ['stopped', 'missing', 'unknown'].includes(env.status)
+}
+
+export function environmentAttention(
+  env: FleetEnvironment,
+  instanceEnvs: readonly FleetEnvironment[] = [],
+  now = Date.now(),
+): OperatorAlert[] {
   if (isArchivedLifecycle(env.lifecycleStatus)) {
     return []
   }
@@ -181,22 +190,34 @@ export function environmentAttention(env: FleetEnvironment, instanceEnvs: readon
       environmentId: env.id,
       message: `${env.headline} provisioning failed.`,
     })
-  } else if (env.lifecycleStatus !== 'decommissioned' && env.lifecycleStatus !== 'provisioning') {
+  } else if (env.lifecycleStatus !== 'decommissioned' && env.lifecycleStatus !== 'provisioning' && !isOperatorStopped(env)) {
     if (env.status === 'unhealthy' || env.status === 'unknown' || env.status === 'missing') {
       alerts.push({
         kind: 'outage',
         environmentId: env.id,
         message: `${env.headline} is ${env.status}.`,
       })
+    } else if (env.status === 'stopped') {
+      alerts.push({
+        kind: 'outage',
+        environmentId: env.id,
+        message: `${env.headline}, but it was not stopped from the Control Plane.`,
+      })
     }
   }
-  if (env.lifecycleStatus === 'ready' && !env.lastBackup) {
+  if (env.lifecycleStatus === 'ready' && env.backupFailedAt) {
+    alerts.push({
+      kind: 'backup',
+      environmentId: env.id,
+      message: `${env.headline}: the last Control Plane backup failed.`,
+    })
+  } else if (env.lifecycleStatus === 'ready' && !env.lastBackup) {
     alerts.push({
       kind: 'backup',
       environmentId: env.id,
       message: `${env.headline} has no Control Plane backup.`,
     })
-  } else if (env.lifecycleStatus === 'ready' && backupIsStale(env.lastBackup?.createdAt)) {
+  } else if (env.lifecycleStatus === 'ready' && backupIsStale(env.lastBackup?.createdAt, now)) {
     alerts.push({
       kind: 'backup',
       environmentId: env.id,

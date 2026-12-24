@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { useDb } from '../../../database'
 import { FleetBackupError, rollbackRegisteredEnvironment } from '../../../services/fleet-backup'
+import { startByOperator } from '../../../services/operator-stop'
 
 const Body = z.object({
   confirm: z.boolean(),
@@ -17,7 +18,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Confirm and backupId are required to roll back.' })
   }
   try {
-    return await rollbackRegisteredEnvironment(useDb(), id, parsed.data.confirm, parsed.data.backupId)
+    return await startByOperator(useDb(), id, () => rollbackRegisteredEnvironment(useDb(), id, parsed.data.confirm, parsed.data.backupId))
   } catch (error) {
     if (error instanceof FleetBackupError) {
       throw createError({ statusCode: error.statusCode, statusMessage: error.message })

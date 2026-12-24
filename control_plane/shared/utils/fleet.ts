@@ -1,5 +1,6 @@
 import { environmentAttention } from './operator-filters'
 import { isActiveStatus } from './lifecycle'
+import type { OperatorAlertingStatus } from './operator-alerts'
 
 export type CombinedStatus = 'healthy' | 'stopped' | 'missing' | 'unhealthy' | 'unknown'
 export type OperatorStatus = CombinedStatus | 'provisioning' | 'failed' | 'decommissioned' | 'archived'
@@ -37,6 +38,8 @@ export type FleetEnvironment = {
   finalExpectedImage?: string | null
   formerPublicHostname?: string | null
   dataRemovedAt?: string | null
+  operatorStoppedAt?: string | null
+  backupFailedAt?: string | null
   provisionError?: string | null
   expectedImage: string
   sqliteVolume: string
@@ -120,6 +123,7 @@ export type FleetStatusResponse = {
   hostingNodes?: FleetHostingNode[]
   alerts?: OperatorAlert[]
   diskWarning?: string | null
+  alerting?: OperatorAlertingStatus
 }
 
 const STATUS_RANK: Record<CombinedStatus, number> = {
@@ -211,7 +215,8 @@ export function needsAttention(env: FleetEnvironment) {
 export function operatorAlerts(
   environments: readonly FleetEnvironment[],
   diskWarning?: string | null,
-  certificateAlerts: readonly OperatorAlert[] = [],
+  extraAlerts: readonly OperatorAlert[] = [],
+  now = Date.now(),
 ): OperatorAlert[] {
   const grouped = new Map<string, FleetEnvironment[]>()
   for (const env of environments) {
@@ -222,7 +227,7 @@ export function operatorAlerts(
   const seen = new Set<string>()
   for (const env of environments) {
     const instanceEnvs = grouped.get(env.productInstance?.id || env.customer.id) || [env]
-    for (const alert of environmentAttention(env, instanceEnvs)) {
+    for (const alert of environmentAttention(env, instanceEnvs, now)) {
       const key = `${alert.kind}:${alert.environmentId}:${alert.message}`
       if (seen.has(key)) {
         continue
@@ -240,7 +245,7 @@ export function operatorAlerts(
       }
     }
   }
-  alerts.push(...certificateAlerts)
+  alerts.push(...extraAlerts)
   if (diskWarning) {
     alerts.push({ kind: 'disk', message: diskWarning })
   }

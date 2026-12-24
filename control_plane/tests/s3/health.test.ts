@@ -38,5 +38,8 @@ describe('health combine', () => {
     expect(combineStatus('stopped', null)).toBe('stopped')
     expect(combineStatus('missing', null)).toBe('missing')
     expect(combineStatus('unknown', null)).toBe('unknown')
+    expect(combineStatus('unknown', false)).toBe('unknown')
+    // Docker was too slow to answer, but the app did: no outage.
+    expect(combineStatus('unknown', true)).toBe('healthy')
   })
 })

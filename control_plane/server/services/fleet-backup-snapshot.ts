@@ -89,16 +89,25 @@ function copyIntoVolume(volume: string, source: string) {
   }
 }
 
+/** Copying the volumes under a running app can break its database, so Docker must say which it is. */
+function requireKnownRuntime(containerName: string, registeredNames: readonly string[]) {
+  const runtime = inspectRegisteredContainer(containerName, registeredNames)
+  if (runtime === 'unknown') {
+    throw new Error('Docker did not say whether the app is running, so no data was copied. Try again.')
+  }
+  return runtime
+}
+
 export function snapshotRegisteredEnvironment(input: {
   containerName: string
   sqliteVolume: string
   assetsVolume: string
   registeredNames: readonly string[]
 }) {
+  const runtime = requireKnownRuntime(input.containerName, input.registeredNames)
   const dest = join(tmpdir(), `fleet-backup-${randomUUID()}`)
   rmSync(dest, { recursive: true, force: true })
   mkdirSync(dest, { recursive: true })
-  const runtime = inspectRegisteredContainer(input.containerName, input.registeredNames)
   if (runtime === 'running') {
     snapshotFromRunningContainer(input.containerName, dest)
   } else {
@@ -128,7 +137,7 @@ export function restoreSnapshotToEnvironment(input: {
   uploadsDir: string
   registeredNames: readonly string[]
 }) {
-  const runtime = inspectRegisteredContainer(input.containerName, input.registeredNames)
+  const runtime = requireKnownRuntime(input.containerName, input.registeredNames)
   if (runtime === 'running') {
     docker(['cp', `${input.sqliteDir}/.`, `${input.containerName}:/app/data/sqlite`])
     if (existsSync(input.uploadsDir)) {
