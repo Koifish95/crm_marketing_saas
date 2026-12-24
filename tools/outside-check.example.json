@@ -1,0 +1,9 @@
+{
+  "addresses": [
+    { "url": "https://customer.example.com", "kind": "app" },
+    { "url": "https://www.example-hauling.com", "kind": "site" }
+  ],
+  "to": "operator@example.com",
+  "from": "Nuxxion Alerts <alerts@example.com>",
+  "apiKey": "re_example_not_a_real_key"
+}

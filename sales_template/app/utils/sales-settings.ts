@@ -186,7 +186,7 @@ export function prospectSettingsErrors(draft: ProspectDraft): FieldErrors {
  * password field means "keep the saved one": the field is left out and the server keeps it.
  */
 export function prospectSettingsPayload(draft: ProspectDraft, password: string) {
-  const { passwordSet: _passwordSet, senderPaused: _paused, senderPausedReason: _reason, sendingStarted: _started, ...form } = draft.form
+  const { passwordSet: _passwordSet, senderPaused: _paused, senderPausedReason: _reason, sendingStarted: _started, ownerAlertsNeedAddress: _needAddress, ...form } = draft.form
   const body: Record<string, unknown> = {
     ...form,
     practiceStates: statesFromText(draft.statesText),
