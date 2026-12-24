@@ -44,7 +44,7 @@ function setFilter(next: ProposalListFilter) {
   <section class="proposal-list [overflow-wrap:anywhere]">
     <AppPageHeader
       title="Proposals"
-      description="The current revision of each Opportunity’s Proposal. Open a document to review or print it. Create and edit from the Opportunity workspace."
+      description="The latest revision of each proposal. Open a document to read or print it. To create or change a proposal, open its opportunity."
     />
 
     <div
@@ -139,7 +139,7 @@ function setFilter(next: ProposalListFilter) {
               v-if="row.status === 'draft'"
               class="proposal-row-value text-muted"
             >
-              Totals set at issue
+              Totals are set when you issue it
             </p>
             <dl
               v-else
@@ -156,7 +156,7 @@ function setFilter(next: ProposalListFilter) {
                   Monthly recurring
                 </dt>
                 <dd class="text-muted">
-                  {{ formatUsdGrouped(row.mrrCents) }} MRR
+                  {{ formatUsdGrouped(row.mrrCents) }} per month
                 </dd>
               </div>
             </dl>

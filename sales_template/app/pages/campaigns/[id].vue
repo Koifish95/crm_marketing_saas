@@ -262,7 +262,7 @@ function dateLabel(value: string | Date | null) {
     <AppPanel
       v-if="campaign"
       title="Attribution and outcomes"
-      description="Clicks, captured leads and wins sit next to the campaign controls."
+      description="The clicks, leads and sales this campaign brought in."
     >
       <CampaignsOutcomes
         :performance="outcomesError ? null : performance ? { ...performance, budgetCents: campaign.budgetCents } : { id: campaign.id, name: campaign.name, clicks: 0, leads: 0, clickToLead: null, opportunities: 0, wonCount: 0, wonOneTimeCents: 0, wonMrrCents: 0, budgetCents: campaign.budgetCents }"
@@ -274,7 +274,7 @@ function dateLabel(value: string | Date | null) {
         v-if="dashboard?.period?.deletedLeadsCounted"
         class="mt-3 text-xs text-muted"
       >
-        Deleted leads in this period are still counted. An inquiry that never answered was still an inquiry.
+        Leads you have since deleted are still counted.
       </p>
     </AppPanel>
     <div
@@ -327,7 +327,7 @@ function dateLabel(value: string | Date | null) {
       </AppField>
       <AppField
         label="Planning budget (USD)"
-        hint="Planning number only. Not ROI."
+        hint="What you plan to spend. Actual spending is not tracked here."
       >
         <input
           v-model="budget"
@@ -349,7 +349,7 @@ function dateLabel(value: string | Date | null) {
       >
         <AppPanel title="Tracking links">
           <p class="mb-3 text-sm text-muted">
-            Each link is a Campaign + Source combination. Multiple links per pair are allowed.
+            Make a link for each place you share this campaign, so you can see where its leads come from.
           </p>
           <form
             class="mb-4 space-y-3"
@@ -448,7 +448,7 @@ function dateLabel(value: string | Date | null) {
         </AppPanel>
         <AppPanel title="Sources">
           <p class="mb-3 text-sm text-muted">
-            Controlled list. Deactivating keeps historical attribution.
+            The places your leads come from. Turning one off keeps it on the leads that already have it.
           </p>
           <form
             class="mb-3 space-y-4"

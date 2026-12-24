@@ -1576,10 +1576,10 @@ export async function opportunityServeHandoff(db: Database, id: number) {
     oneTimeCents: opportunity.amountCents ?? 0,
     mrrCents: opportunity.mrrCents ?? 0,
     nextSteps: [
-      'Create or reuse this customer in Control Plane',
-      'Add a Martial Arts product instance',
-      'Provision the environment',
-      'Continue onboarding outside Sales',
+      'Add this customer to your customer records, or use the record you already have',
+      'Set up what they bought',
+      'Check that it is ready for them to use',
+      'Help them get started. This part happens outside Sales',
     ],
   }
 }

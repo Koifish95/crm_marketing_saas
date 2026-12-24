@@ -259,7 +259,7 @@ async function issueCurrentProposal() {
   }
   await runProposal(
     () => callApi(`/api/proposals/${bundle.proposal.id}/issue`, { method: 'POST' }),
-    'Proposal issued. Commercial terms are now a snapshot.',
+    'Proposal issued. Its prices and text are now locked.',
     { selectCurrent: true, syncDraft: true },
   )
 }
@@ -271,7 +271,7 @@ async function reviseProposal() {
   }
   await runProposal(
     () => callApi(`/api/proposals/${bundle.proposal.id}/revise`, { method: 'POST' }),
-    'New Draft revision opened. The prior revision stays until this one is issued.',
+    'New draft created. The earlier revision stays in use until you issue this one.',
     { selectCurrent: true, syncDraft: true },
   )
 }
@@ -283,7 +283,7 @@ async function markProposalSent() {
   }
   await runProposal(
     () => callApi(`/api/proposals/${bundle.proposal.id}/mark-sent`, { method: 'POST' }),
-    'Marked Sent. The CRM did not email anyone.',
+    'Marked Sent. No email went out, so send the PDF to the customer yourself.',
   )
 }
 
@@ -294,7 +294,7 @@ async function acceptCurrentProposal() {
   }
   await runProposal(
     () => callApi(`/api/proposals/${bundle.proposal.id}/accept`, { method: 'POST' }),
-    'Proposal accepted. Opportunity Won was not changed.',
+    'Proposal accepted. The opportunity stays in its current stage.',
   )
 }
 
@@ -324,7 +324,7 @@ async function uploadSignedPdf(event: Event) {
       method: 'POST',
       body,
     }),
-    'Signed PDF stored separately from the generated file.',
+    'Signed PDF saved.',
   )
   input.value = ''
 }
@@ -339,7 +339,7 @@ defineExpose({ draftDirty })
 <template>
   <AppPanel
     title="Proposal"
-    :description="bundle || error || pending ? undefined : 'One Proposal chain per Opportunity. Create a Draft, then Issue to freeze a snapshot and PDF.'"
+    :description="bundle || error || pending ? undefined : 'Create a draft, check it, then issue it. Issuing makes the PDF and locks the prices and text.'"
   >
     <template
       v-if="bundle && selected"
@@ -457,7 +457,7 @@ defineExpose({ draftDirty })
               rows="3"
             />
           </AppField>
-          <AppField label="Terms / legal (override instance default)">
+          <AppField label="Terms / legal (override default)">
             <textarea
               v-model="proposalTerms"
               class="control"
@@ -473,7 +473,7 @@ defineExpose({ draftDirty })
           </AppField>
           <AppField
             label="Valid through"
-            hint="Optional. Past dates are labeled only; status does not auto-change."
+            hint="Optional. After this date the proposal is marked as past, but its status stays the same."
           >
             <input
               v-model="proposalValidThrough"
@@ -499,7 +499,7 @@ defineExpose({ draftDirty })
           class="opp-proposal-snapshot"
         >
           <p class="text-sm text-muted">
-            Issued proposals are immutable. Create a new revision to make changes.
+            An issued proposal cannot be changed. Create a new revision to make changes.
           </p>
           <dl class="opp-money mt-3">
             <div>
@@ -507,7 +507,7 @@ defineExpose({ draftDirty })
               <dd>{{ formatUsdGrouped(selected.amountCents) }}</dd>
             </div>
             <div>
-              <dt>Snapshot MRR</dt>
+              <dt>Snapshot per month</dt>
               <dd>{{ formatUsdGrouped(selected.mrrCents) }}/mo</dd>
             </div>
           </dl>
@@ -582,7 +582,7 @@ defineExpose({ draftDirty })
           tabindex="-1"
         >
           <p class="text-sm">
-            Issue this proposal? Issued revisions are immutable; changing it later needs a new revision.
+            Issue this proposal? You cannot change it afterwards. To change it later, create a new revision.
           </p>
           <div class="flex flex-wrap gap-2">
             <AppButton

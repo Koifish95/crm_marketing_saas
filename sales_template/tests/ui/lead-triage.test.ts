@@ -195,7 +195,7 @@ describe('lead detail triage', () => {
   it('an already converted lead links to its records and offers no Convert', () => {
     expect(detail).toContain('title="Converted"')
     expect(detail).toContain('`/opportunities/${lead.convertedOpportunityId}`')
-    expect(detail).toContain('Converted leads stay Converted.')
+    expect(detail).toContain('This lead is now an opportunity, so its stage no longer changes.')
     expect(detail).toContain('v-if="lead && !converted && !deleted && canManage"')
     expect(detail).toContain('became an opportunity')
     expect(detail).toContain('Open the opportunity')

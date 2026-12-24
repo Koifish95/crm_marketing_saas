@@ -132,7 +132,7 @@ async function removeLine(lineId: number) {
 <template>
   <AppPanel
     title="Commercial lines"
-    description="One-time and MRR totals come from these lines (quantity × unit price)."
+    description="What you are quoting. The one-time and monthly totals are added up from these lines."
   >
     <template #actions>
       <AppButton

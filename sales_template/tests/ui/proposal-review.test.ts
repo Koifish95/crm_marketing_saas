@@ -112,7 +112,7 @@ describe('proposal list view helpers', () => {
 describe('revision review helpers', () => {
   it('marks drafts editable and every issued state locked', () => {
     expect(revisionReviewState('draft', true)).toMatchObject({ locked: false, heading: 'Draft — not issued' })
-    expect(revisionReviewState('issued', true)).toMatchObject({ locked: true, heading: 'Locked — issued snapshot' })
+    expect(revisionReviewState('issued', true)).toMatchObject({ locked: true, heading: 'Locked — issued' })
     expect(revisionReviewState('accepted', true)).toMatchObject({ locked: true, tone: 'success' })
     expect(revisionReviewState('superseded', false)).toMatchObject({ locked: true, heading: 'Locked — replaced by a later revision' })
     expect(revisionReviewState('issued', false).locked).toBe(true)

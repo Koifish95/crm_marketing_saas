@@ -646,19 +646,13 @@ function companyName(accountId: number | null) {
             v-else-if="converted"
             class="mt-3 text-sm text-muted"
           >
-            Converted leads stay Converted.
+            This lead is now an opportunity, so its stage no longer changes.
           </p>
           <p
             v-else-if="deleted"
             class="mt-3 text-sm text-muted"
           >
             Restore this lead before changing it.
-          </p>
-          <p
-            v-else
-            class="mt-3 text-xs text-muted"
-          >
-            Convert is an explicit action at the top, not a stage button.
           </p>
         </AppPanel>
 

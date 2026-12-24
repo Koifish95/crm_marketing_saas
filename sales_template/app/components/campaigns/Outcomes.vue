@@ -43,7 +43,7 @@ defineProps<{
       <dd>{{ pending ? '…' : formatUsdGrouped(performance?.wonOneTimeCents) }}</dd>
     </div>
     <div>
-      <dt>Won MRR</dt>
+      <dt>Won per month</dt>
       <dd>{{ pending ? '…' : formatUsdGrouped(performance?.wonMrrCents) }}</dd>
     </div>
     <div>
@@ -54,13 +54,13 @@ defineProps<{
       v-if="error"
       class="campaign-outcomes-note"
     >
-      Outcome figures could not be loaded. Campaign controls still work.
+      These figures could not be loaded. You can still change the campaign.
     </p>
     <p
       v-else
       class="campaign-outcomes-note"
     >
-      Won counts follow this year’s reporting range. Budget is a planning number, not ROI.
+      Won figures are for this year. The budget is what you plan to spend.
     </p>
   </dl>
 </template>

@@ -152,7 +152,7 @@ export function revisionReviewState(status: string, isCurrent: boolean): Revisio
       locked: false,
       tone: 'warning',
       heading: 'Draft — not issued',
-      detail: 'This preview follows the Opportunity’s current lines and letterhead, so it can still change. Edit and issue it from the Opportunity.',
+      detail: 'This preview uses the prices and letterhead you have now, so it can still change. Edit and issue it from the opportunity.',
     }
   }
   if (status === 'superseded' || !isCurrent) {
@@ -160,14 +160,14 @@ export function revisionReviewState(status: string, isCurrent: boolean): Revisio
       locked: true,
       tone: 'muted',
       heading: 'Locked — replaced by a later revision',
-      detail: 'This issued snapshot cannot change. A newer revision is now current.',
+      detail: 'This revision cannot be changed. A newer one has taken its place.',
     }
   }
   return {
     locked: true,
     tone: proposalStatusTone(status),
-    heading: 'Locked — issued snapshot',
-    detail: 'Issued revisions are immutable. To change anything, create a new revision from the Opportunity.',
+    heading: 'Locked — issued',
+    detail: 'An issued proposal cannot be changed. To change anything, create a new revision from the opportunity.',
   }
 }
 

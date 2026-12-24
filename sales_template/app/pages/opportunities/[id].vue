@@ -373,7 +373,7 @@ async function markWon() {
     await refresh()
     await refreshActivities()
     await refreshHandoff()
-    notice.value = 'Marked Won (signed agreement / SOW). Next: serve in Control Plane.'
+    notice.value = 'Marked Won. Next: follow the steps below to get the customer started.'
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
     formError.value = err.data?.message || 'Could not mark Won.'
@@ -555,7 +555,7 @@ function when(value: string | Date | null) {
             v-if="opportunity"
             class="sr-only"
           >
-            {{ formatUsdFromCents(opportunity.amountCents ?? 0) }} one-time, {{ formatUsdFromCents(opportunity.mrrCents ?? 0) }} MRR.
+            {{ formatUsdFromCents(opportunity.amountCents ?? 0) }} one-time, {{ formatUsdFromCents(opportunity.mrrCents ?? 0) }} per month.
           </p>
         </div>
         <section
@@ -610,7 +610,7 @@ function when(value: string | Date | null) {
               No next action
             </p>
             <p class="mt-0.5 text-sm text-muted">
-              Open work should always have a dated next step.
+              Add the next step and a date so this deal is not forgotten.
             </p>
             <a
               href="#activities"
@@ -776,7 +776,7 @@ function when(value: string | Date | null) {
           Changing stage also saves your unsaved detail edits.
         </p>
         <p class="text-sm text-muted">
-          Won means a signed agreement / SOW. Staff-asserted. Not invoice, payment, or kickoff.
+          Mark Won when the customer has signed the agreement. This does not send an invoice or record a payment.
         </p>
         <div
           v-show="showLost"
@@ -887,7 +887,7 @@ function when(value: string | Date | null) {
           <p class="text-sm [overflow-wrap:anywhere]">
             {{ handoff.companyName }}
             · {{ formatUsdFromCents(handoff.oneTimeCents) }} one-time
-            · {{ formatUsdFromCents(handoff.mrrCents) }} MRR
+            · {{ formatUsdFromCents(handoff.mrrCents) }} per month
           </p>
           <p
             v-if="handoff.primaryContact"
@@ -1125,8 +1125,8 @@ function when(value: string | Date | null) {
               </AppField>
               <p class="text-sm">
                 One-time {{ formatUsdFromCents(opportunity.amountCents ?? 0) }}
-                · MRR {{ formatUsdFromCents(opportunity.mrrCents ?? 0) }}
-                (from lines; quantity × monthly unit price)
+                · {{ formatUsdFromCents(opportunity.mrrCents ?? 0) }} per month
+                (added up from the commercial lines)
               </p>
               <AppField label="Owner">
                 <select

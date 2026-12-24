@@ -83,7 +83,7 @@ async function save() {
       }),
     })
     await refresh()
-    notice.value = 'Saved. Existing Opportunity lines keep their quoted prices.'
+    notice.value = 'Saved. Opportunities you already priced keep their prices.'
   } catch (caught: unknown) {
     const err = caught as { data?: { message?: string } }
     formError.value = err.data?.message || 'Could not save.'
@@ -153,7 +153,7 @@ async function save() {
         {{ offer.description || 'No description added.' }}
       </p>
       <p class="mt-3 text-sm text-muted">
-        Offer edits do not rewrite existing Opportunity lines.
+        Changing this offer does not change opportunities you already priced.
       </p>
     </AppPanel>
     <AppButton

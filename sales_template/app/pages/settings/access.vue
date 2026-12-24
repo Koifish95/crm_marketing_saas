@@ -24,7 +24,7 @@ const roles = SEEDED_USER_ROLES.map(role => ({
     <AppPageHeader
       eyebrow="Settings"
       title="Access"
-      description="Sales-owned Access Rights registered on the Core catalog. Read only here. A person's role on Users decides which rights they get."
+      description="What each role can view and change. To give someone a different role, go to Users."
     >
       <template #actions>
         <NuxtLink
@@ -44,7 +44,6 @@ const roles = SEEDED_USER_ROLES.map(role => ({
 
     <SalesRowGroup
       title="What each right allows"
-      description="Pages hide what a person cannot use, and the server checks the same right again on every request."
       :count="rights.length"
       as="ul"
     >
@@ -53,7 +52,7 @@ const roles = SEEDED_USER_ROLES.map(role => ({
         class="sales-row"
       >
         <p class="sales-row-meta">
-          No Access Rights are registered.
+          There are no access rights to show.
         </p>
       </li>
       <li
@@ -78,7 +77,7 @@ const roles = SEEDED_USER_ROLES.map(role => ({
 
     <SalesRowGroup
       title="Starting roles"
-      description="Roles this app starts with and the rights each one grants. Administrators can open every Sales page."
+      description="The rights each role gives. Administrators can open every Sales page."
       as="ul"
     >
       <li

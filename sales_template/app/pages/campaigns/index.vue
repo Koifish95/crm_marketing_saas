@@ -101,7 +101,7 @@ watch([search, status], () => {
   <section class="campaign-desk space-y-6 [overflow-wrap:anywhere]">
     <AppPageHeader
       title="Campaigns"
-      description="Bounded marketing campaigns. Tracking links encode Campaign + Source. Public intake can be turned off without taking the CRM down."
+      description="Group your marketing and see which efforts bring in leads and sales."
     >
       <template #actions>
         <AppButton
@@ -128,8 +128,8 @@ watch([search, status], () => {
     </AppAlert>
     <AppPanel title="Public intake">
       <p class="mb-3 text-sm text-muted">
-        Untracked form: /inquire. Tracked links use /t/{token}.
-        {{ intake?.enabled ? 'Intake is accepting submissions.' : (intake?.unavailableText || 'Intake is off.') }}
+        Your inquiry form is at /inquire. To see which campaign a lead came from, share a tracking link from that campaign instead.
+        {{ intake?.enabled ? 'The form is on.' : 'The form is off.' }}
       </p>
       <AppButton
         :loading="toggling"
@@ -240,7 +240,7 @@ watch([search, status], () => {
       v-if="dashboard?.period?.deletedLeadsCounted"
       class="text-xs text-muted"
     >
-      Deleted leads in this period are still counted. An inquiry that never answered was still an inquiry.
+      Leads you have since deleted are still counted.
     </p>
     <AppAlert
       v-if="outcomesError"
@@ -256,7 +256,7 @@ watch([search, status], () => {
       </button>
     </AppAlert>
     <p class="text-xs text-muted">
-      Lifecycle {{ CAMPAIGN_STATUSES.map(campaignStatusLabel).join(' → ') }}. A campaign may span multiple sources.
+      Campaigns move through these stages: {{ CAMPAIGN_STATUSES.map(campaignStatusLabel).join(' → ') }}. One campaign can use several sources.
     </p>
   </section>
 </template>

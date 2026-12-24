@@ -248,7 +248,7 @@ async function onCreated(id: number) {
             Opportunities
           </h1>
           <p class="opp-desk-lead mt-1 max-w-2xl text-sm text-muted">
-            Pipeline: Working → Proposal / Quote → Decision → Won or Lost. Create after the Company and Contacts exist.
+            Each deal moves from Working to Proposal / Quote to Decision, then Won or Lost. Add the company and its contacts first.
           </p>
         </div>
         <div class="opp-desk-tools">
@@ -351,7 +351,7 @@ async function onCreated(id: number) {
       <AppEmpty
         v-else-if="!rows.length && !error"
         :title="searchQuery || accountId ? 'No matching opportunities' : 'No opportunities yet'"
-        :description="searchQuery || accountId ? 'Try a different name or clear the company filter.' : 'Create one after the Company and Contacts exist.'"
+        :description="searchQuery || accountId ? 'Try a different name or clear the company filter.' : 'Add the company and its contacts first, then create an opportunity.'"
       />
       <div
         v-else-if="rows.length"
@@ -377,7 +377,7 @@ async function onCreated(id: number) {
         </OpportunitiesStageGroup>
       </div>
       <p class="text-xs text-muted">
-        Won and Lost stay closed until Reopen on the full record.
+        To work on a Won or Lost opportunity again, open its full record and choose Reopen.
       </p>
     </div>
 
@@ -395,7 +395,7 @@ async function onCreated(id: number) {
     <SalesDrawer
       v-model:open="createOpen"
       title="New opportunity"
-      description="Starts in Working. You can add services on the full record."
+      description="It starts in the Working stage. Open its full record to add services."
     >
       <OpportunitiesCreateForm
         v-if="createOpen"

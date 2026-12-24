@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatUsdFromCents } from '#shared/utils/money'
 import { offerPricingTypeLabel } from '#shared/utils/catalog'
-import { SIGNATURE_ACCEPTANCE_COPY, proposalFooterToPrint, proposalStatusLabel } from '#shared/utils/proposals'
+import { SIGNATURE_ACCEPTANCE_COPY, proposalFooterToPrint, proposalMonthlyWords, proposalStatusLabel } from '#shared/utils/proposals'
 
 type Line = {
   description: string
@@ -13,7 +13,7 @@ type Line = {
   mrrCents: number
 }
 
-defineProps<{
+const props = defineProps<{
   document: {
     proposalNumber: string
     revision: number
@@ -39,10 +39,13 @@ defineProps<{
     lines: Line[]
     amountCents: number
     mrrCents: number
+    priceWording: string
     pastValidThrough: boolean
     logoUrl?: string | null
   }
 }>()
+
+const monthly = computed(() => proposalMonthlyWords(props.document))
 </script>
 
 <template>
@@ -122,7 +125,7 @@ defineProps<{
           <span v-if="line.offerName"> ({{ line.offerName }})</span>
           · {{ offerPricingTypeLabel(line.pricingType) }}
           · {{ formatUsdFromCents(line.unitPriceCents) }} each
-          · {{ line.pricingType === 'monthly' ? `${formatUsdFromCents(line.mrrCents)} MRR` : formatUsdFromCents(line.oneTimeCents) }}
+          · {{ line.pricingType === 'monthly' ? `${formatUsdFromCents(line.mrrCents)} ${monthly.suffix}` : formatUsdFromCents(line.oneTimeCents) }}
         </li>
       </ul>
       <p
@@ -134,8 +137,11 @@ defineProps<{
       <p class="mt-3 font-semibold">
         One-time total {{ formatUsdFromCents(document.amountCents) }}
       </p>
-      <p class="font-semibold">
-        Monthly recurring (MRR) {{ formatUsdFromCents(document.mrrCents) }}
+      <p
+        v-if="monthly.showTotal"
+        class="font-semibold"
+      >
+        {{ monthly.totalLabel }} {{ formatUsdFromCents(document.mrrCents) }}
       </p>
     </section>
     <section v-if="document.terms">

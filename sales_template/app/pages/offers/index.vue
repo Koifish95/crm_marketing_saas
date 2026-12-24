@@ -89,7 +89,7 @@ watch([search, pricingFilter, activeFilter], () => {
   <section class="offer-catalog space-y-6 [overflow-wrap:anywhere]">
     <AppPageHeader
       title="Offers"
-      description="Defaults for quoting. Offer edits do not rewrite existing Opportunity lines."
+      description="The services you sell and their usual prices. Changing an offer does not change opportunities you already priced."
     >
       <template #actions>
         <AppButton
@@ -220,7 +220,7 @@ watch([search, pricingFilter, activeFilter], () => {
     <AppEmpty
       v-else-if="!error && !visibleOffers.length"
       :title="filtered ? 'No matching offers' : 'No offers yet'"
-      :description="filtered ? 'Try another search, type or status.' : 'Create an offer to use as a quoting default.'"
+      :description="filtered ? 'Try another search, type or status.' : 'Add a service and its usual price, ready to use when you quote.'"
     />
     <div
       v-else-if="!error"

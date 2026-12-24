@@ -289,7 +289,8 @@ describe('Sales Minimum V1', () => {
     expect(handoff.mrrCents).toBe(19900)
     expect(handoff.primaryContact?.name).toBe('Morgan Manager')
     expect(handoff.lines).toHaveLength(2)
-    expect(handoff.nextSteps[0]).toMatch(/Control Plane/)
+    expect(handoff.nextSteps.join(' ')).not.toMatch(/Control Plane|instance|environment|Martial Arts/i)
+    expect(handoff.nextSteps[0]).toMatch(/customer records/)
 
     const lostCompany = await createCompany(dbHandle.db, { name: 'Lost Academy' })
     const lostOpp = await createOpportunity(dbHandle.db, {
