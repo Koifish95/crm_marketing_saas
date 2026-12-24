@@ -50,6 +50,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const LINE = 'Repair retainer'
 const CALL = 'Call about the start date'
 const FOLLOW_UP = 'Send the welcome letter'
+const LEAD_CALL = 'Call Dana to set a time for the gutters'
 
 // --- Browser and DevTools protocol --------------------------------------------------------
 
@@ -465,6 +466,31 @@ async function journey() {
     await seeText('for a first response', '[data-testid="lead-contact-status"]')
     await seeText('not sent, because email notifications are not configured')
     await shot('lead')
+  })
+
+  await step('convert: the opportunity keeps the request and the open call of the website lead', ['convert'], async () => {
+    await goto('/leads')
+    await click(WEBSITE_LEAD.name)
+    const path = new URL(await atPath('^/leads/\\d+$')).pathname
+    const status = await run(async (leadId, description, dueAt) => (await fetch('/api/activities', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ leadId, type: 'call', description, dueAt }),
+    })).status, Number(path.split('/').pop()), LEAD_CALL, Date.now() + 24 * 60 * 60 * 1000)
+    if (status !== 200) {
+      throw new Error(`Adding a call to the lead answered ${status}.`)
+    }
+    await seeText(`Converting creates a company named ${WEBSITE_LEAD.name}, a contact and an opportunity, and moves any open activities to the opportunity.`)
+    await shot('lead-convert')
+    await click('Convert Lead')
+    await atPath('^/opportunities/\\d+')
+    for (const asked of [WEBSITE_LEAD.message, WEBSITE_LEAD.service, WEBSITE_LEAD.address, WEBSITE_LEAD.timeline]) {
+      await seeText(asked, '[data-testid="lead-asked-for"]')
+    }
+    await seeText(LEAD_CALL, '.opp-next')
+    await shot('opportunity-from-lead')
+    await goto(path)
+    await seeText(`Moved to the opportunity when converted: ${LEAD_CALL}`)
   })
 
   await step('prospects: stored businesses wait for an OK, and nothing can send', ['prospects'], async () => {

@@ -467,6 +467,21 @@ export async function leadWebsiteMessage(db: Database, leadId: number) {
   return blankToNull(second.body)
 }
 
+/** What the customer asked for, read from an opportunity's source lead. Null without a source lead. */
+export async function sourceLeadRequest(db: Database, sourceLeadId: number | null) {
+  if (sourceLeadId == null) {
+    return null
+  }
+  const [lead] = await db.select({
+    id: salesLeads.id,
+    jobService: salesLeads.jobService,
+    jobAddress: salesLeads.jobAddress,
+    jobZip: salesLeads.jobZip,
+    jobTimeline: salesLeads.jobTimeline,
+  }).from(salesLeads).where(eq(salesLeads.id, sourceLeadId)).limit(1)
+  return lead ? { ...lead, websiteMessage: await leadWebsiteMessage(db, lead.id) } : null
+}
+
 async function submitKeyedLeadUnserialized(db: Database, input: {
   name?: string | null
   email?: string | null

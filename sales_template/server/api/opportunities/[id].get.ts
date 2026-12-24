@@ -1,4 +1,5 @@
-import { createError, defineEventHandler } from 'h3'
+import { createError, defineEventHandler, getRouterParam } from 'h3'
+import { sourceLeadRequest } from '../../services/public-intake'
 import { getOpportunity } from '../../services/sales'
 import { useDb } from '../../database'
 import { throwDomain } from '../../utils/api'
@@ -11,7 +12,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'Invalid opportunity id.' })
   }
   try {
-    return await getOpportunity(useDb(), id)
+    const opportunity = await getOpportunity(useDb(), id)
+    return { ...opportunity, sourceLead: await sourceLeadRequest(useDb(), opportunity.sourceLeadId) }
   } catch (error) {
     throwDomain(error)
   }

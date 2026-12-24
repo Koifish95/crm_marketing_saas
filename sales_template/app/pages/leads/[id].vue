@@ -7,7 +7,7 @@ import {
   type LeadStage,
 } from '#shared/utils/pipeline'
 import { LEAD_SCREENING_TIERS, type LeadScreeningTier, leadScreeningLabel, leadScreeningTone, parseScreeningReasons } from '#shared/utils/screening'
-import { leadContactStatusText, leadDateText, mailtoHref, shortMessage, smsHref, telHref } from '#shared/utils/lead-triage'
+import { leadContactStatusText, leadDateText, mailtoHref, smsHref, telHref } from '#shared/utils/lead-triage'
 
 definePageMeta({
   layout: 'internal',
@@ -191,6 +191,18 @@ async function setStage(stage: Exclude<LeadStage, 'converted'>) {
   }
 }
 
+/** What Convert Lead makes, from the saved lead (the same choices as convertLead). */
+const convertSummary = computed(() => {
+  const value = lead.value
+  if (!value) {
+    return ''
+  }
+  const makes = value.accountId
+    ? `an opportunity for ${companyName(value.accountId)}, with this person as its contact`
+    : `a company named ${value.intakeCompanyName?.trim() || value.displayName}, a contact and an opportunity`
+  return `Converting creates ${makes}, and moves any open activities to the opportunity.`
+})
+
 async function convert() {
   formError.value = ''
   converting.value = true
@@ -247,12 +259,6 @@ async function restoreThisLead() {
 }
 
 const screeningReasons = computed(() => parseScreeningReasons(lead.value?.screeningReasons))
-const jobDetails = computed(() => [
-  ['Service', lead.value?.jobService],
-  ['Address', lead.value?.jobAddress],
-  ['ZIP', lead.value?.jobZip],
-  ['Timeline', lead.value?.jobTimeline],
-].filter((row): row is [string, string] => Boolean(row[1])))
 
 const callSaving = ref<LeadCallOutcome | ''>('')
 const callError = ref('')
@@ -278,9 +284,6 @@ async function recordCall(outcome: LeadCallOutcome) {
     callSaving.value = ''
   }
 }
-
-const showWholeMessage = ref(false)
-const shortenedMessage = computed(() => shortMessage(lead.value?.websiteMessage || ''))
 
 // Below the desktop layout the details form starts closed. CSS keeps it open on desktop.
 const detailsOpen = ref(false)
@@ -434,51 +437,7 @@ function companyName(accountId: number | null) {
         class="mt-4 max-w-3xl space-y-4 border-t border-line pt-4"
         data-testid="lead-reach-out"
       >
-        <section
-          v-if="lead.websiteMessage || jobDetails.length"
-          aria-labelledby="lead-asked-for"
-          data-testid="lead-asked-for"
-        >
-          <h2
-            id="lead-asked-for"
-            class="sales-heading text-base"
-          >
-            What they asked for
-          </h2>
-          <p
-            v-if="lead.websiteMessage"
-            id="lead-message"
-            class="mt-1 whitespace-pre-line text-base text-ink [overflow-wrap:anywhere]"
-          >
-            {{ showWholeMessage ? lead.websiteMessage : shortenedMessage || lead.websiteMessage }}
-          </p>
-          <AppButton
-            v-if="shortenedMessage"
-            variant="subtle"
-            class="-ml-3.5"
-            aria-controls="lead-message"
-            :aria-expanded="showWholeMessage"
-            @click="showWholeMessage = !showWholeMessage"
-          >
-            {{ showWholeMessage ? 'Show less' : 'Show all' }}
-          </AppButton>
-          <dl
-            v-if="jobDetails.length"
-            class="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm"
-          >
-            <template
-              v-for="[label, value] in jobDetails"
-              :key="label"
-            >
-              <dt class="text-muted">
-                {{ label }}
-              </dt>
-              <dd class="min-w-0 [overflow-wrap:anywhere]">
-                {{ value }}
-              </dd>
-            </template>
-          </dl>
-        </section>
+        <LeadAskedFor :lead="lead" />
         <div>
           <div
             v-if="lead.phone || mailtoHref(lead.email)"
@@ -559,6 +518,7 @@ function companyName(accountId: number | null) {
       <AppButton
         v-if="lead && !converted && !deleted && canManage"
         :loading="converting"
+        aria-describedby="lead-convert-summary"
         @click="convert"
       >
         Convert Lead
@@ -578,6 +538,13 @@ function companyName(accountId: number | null) {
       >
         Delete
       </AppButton>
+      <p
+        v-if="lead && !converted && !deleted && canManage"
+        id="lead-convert-summary"
+        class="w-full text-sm text-muted [overflow-wrap:anywhere] lg:text-right"
+      >
+        {{ convertSummary }}
+      </p>
     </template>
     <AppAlert v-if="error || formError">
       {{ formError || 'Could not load this lead.' }}

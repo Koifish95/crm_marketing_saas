@@ -727,6 +727,27 @@ export async function convertLead(db: Database, id: number, actorUserId: number)
       throw new DomainError('This Lead is already converted.')
     }
 
+    // Open work goes with the opportunity. leadId stays, so the lead still lists it. Work that
+    // already belongs to another opportunity is left there.
+    const moved = await writer.update(salesActivities).set({
+      opportunityId: opportunity.id,
+      accountId: account.id,
+      updatedAt: convertedAt,
+    }).where(and(
+      eq(salesActivities.leadId, id),
+      eq(salesActivities.status, 'open'),
+      isNull(salesActivities.opportunityId),
+    )).returning({ description: salesActivities.description })
+    if (moved.length) {
+      await writeLeadHistory(
+        writer,
+        id,
+        `Moved to the opportunity when converted: ${moved.map(row => row.description).join('; ')}`,
+        actorUserId,
+        convertedAt,
+      )
+    }
+
     return {
       lead: await getLead(writer, id),
       company: account,
