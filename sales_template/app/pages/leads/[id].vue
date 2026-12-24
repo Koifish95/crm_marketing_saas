@@ -14,6 +14,8 @@ import { lastLeadContact, leadDateText, leadWaitingText, mailtoHref, shortMessag
 definePageMeta({
   layout: 'internal',
   middleware: ['auth', 'sales'],
+  // Another lead (the duplicate link) starts a fresh page: no opened message, form edits or call result carry over.
+  key: route => `lead-${String(route.params.id)}`,
 })
 
 const route = useRoute()

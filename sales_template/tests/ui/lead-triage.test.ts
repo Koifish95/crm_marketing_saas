@@ -165,6 +165,10 @@ describe('lead detail triage', () => {
     expect(panel).toContain(':class="{ \'max-lg:hidden\': !detailsOpen && !dirty }"')
   })
 
+  it('starts a fresh page for each lead, so nothing from the previous one stays on screen', () => {
+    expect(detail).toContain('key: route => `lead-${String(route.params.id)}`')
+  })
+
   it('shows reach-out actions and the first-response prompt for new leads', () => {
     expect(detail).toContain(':href="mailtoHref(lead.email)"')
     expect(detail).not.toContain('`mailto:${')
