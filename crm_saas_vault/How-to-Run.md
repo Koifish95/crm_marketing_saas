@@ -135,11 +135,13 @@ The public site is **not live yet**. These commands put `marketing_site/` on the
 
 **First-time setup** (once, on the VPS as root):
 
-1. Add `MARKETING_SITE_HOSTNAMES=nuxxion.com,www.nuxxion.com` (first name is canonical) and optionally `MARKETING_SITE_PORT=52050` to `/etc/sic/control-plane.env`. Restart `sic-control-plane` so it reads them. A blank hostname list leaves the generated nginx file unchanged.
-2. Copy `deploy/hosting-node/env.marketing-site.example` to `/etc/sic/marketing-site.env`, fill every setting (including the Strategic Insights Sales intake URL and key), and `chmod 0600` the file.
-3. `pnpm vps deploy` so the VPS has this Control Plane and helper, then `pnpm vps site-deploy`.
+1. Copy `deploy/hosting-node/env.marketing-site.example` to `/etc/sic/marketing-site.env`, fill every setting (including the Strategic Insights Sales intake URL and key), and `chmod 0600` the file.
+2. `pnpm vps deploy` so the VPS has this Control Plane and helper.
+3. DNS, by the owner: point the `A` record of every listed name at the VPS and check that it resolves there. The certificate is issued over HTTP to that name, so this comes before the first `site-deploy`. Write the old records down first; they are the way back.
+4. Add `MARKETING_SITE_HOSTNAMES=nuxxion.com,www.nuxxion.com` (first name is canonical) and optionally `MARKETING_SITE_PORT=52050` to `/etc/sic/control-plane.env`, and check that `EDGE_AUTO_CERT=true` is there. Restart `sic-control-plane` so it reads them. A blank hostname list leaves the generated nginx file unchanged.
+5. `pnpm vps site-deploy`. It issues the certificates. If one fails or is missing the command fails, although the container is already up: fix the cause and run it again.
 
-**Normal release:** push the commit to `origin/working`, then `pnpm vps site-deploy` (or `site-deploy <sha>`). The helper asks first unless `--yes`. The host pulls `ghcr.io/koifish95/nuxxion-marketing:<12-char commit>` when that image exists, otherwise it builds the image on the host. It checks the new image on a spare loopback port, then swaps the `nuxxion-marketing` container bound to `127.0.0.1` only. If the lead intake URL or key is blank, it stops unless you pass `--without-intake`. It never prints the key. After the swap it regenerates the edge through the loopback-only Control Plane action; a blank hostname list, a failed nginx reload, or a failed certificate makes the command fail.
+**Normal release:** push the commit to `origin/working`, then `pnpm vps site-deploy` (or `site-deploy <sha>`). The helper asks first unless `--yes`. The host pulls `ghcr.io/koifish95/nuxxion-marketing:<12-char commit>` when that image exists, otherwise it builds the image on the host. It checks the new image on a spare loopback port, then swaps the `nuxxion-marketing` container bound to `127.0.0.1` only. If the lead intake URL or key is blank, it stops unless you pass `--without-intake`. It never prints the key. After the swap it regenerates the edge through the loopback-only Control Plane action; a blank hostname list, a failed nginx reload, or a failed or missing certificate makes the command fail.
 
 **What is live:** `pnpm vps site-status` prints the running commit and whether `GET /api/health` answers.
 
