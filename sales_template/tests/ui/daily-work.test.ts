@@ -52,6 +52,18 @@ describe('Dashboard prioritizes daily work', () => {
     expect(src).toContain('Nothing due today.')
   })
 
+  it('puts waiting new leads first, with Call and Text when a phone is on file', () => {
+    expect(src.indexOf('New leads waiting')).toBeLessThan(src.indexOf('Overdue activities'))
+    expect(src.indexOf('No new leads waiting for a first call.')).toBeLessThan(src.indexOf('title="Work today"'))
+    expect(src).toContain('waitingLeadsPath')
+    expect(src).toContain('/leads?stage=new&screening=real')
+    expect(src).toContain('telHref(lead.phone)')
+    expect(src).toContain('smsHref(lead.phone)')
+    expect(src).toContain('canSeeLeads && data.waitingLeads')
+    expect(src).toContain('minute: \'2-digit\'')
+    expect(src).not.toContain('toLocaleString()')
+  })
+
   it('links work items to the related record and keeps queue URLs', () => {
     expect(src).toContain('/activities?queue=overdue')
     expect(src).toContain('/activities?queue=due_today')
@@ -65,8 +77,12 @@ describe('Dashboard prioritizes daily work', () => {
     expect(src).toContain('Custom range')
     expect(src).toContain('type="date"')
     expect(src).toContain('Open pipeline (one-time)')
-    expect(src).toContain('Open pipeline MRR')
-    expect(src).toContain('Source performance (current attribution)')
+    expect(src).toContain('Open pipeline (one-time)')
+    expect(src).toContain('Open pipeline per month')
+    expect(src).toContain('Where the work came from')
+    expect(src).toContain('showMonthly')
+    expect(src).not.toContain('Won MRR')
+    expect(src).not.toContain('Open pipeline MRR')
     expect(src).toContain('Campaign performance')
     expect(src).toContain('Opportunities')
     expect(src).toContain('stat-grid')
