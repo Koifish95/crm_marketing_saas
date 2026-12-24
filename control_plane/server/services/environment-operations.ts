@@ -20,8 +20,14 @@ export async function trackEnvironmentOperation<T>(id: string, work: () => T | P
   // The next one starts after this one, whether it worked or not.
   const over = turn.catch(() => undefined)
   lastInLine.set(id, over)
+  let refused = false
   try {
     return await turn
+  } catch (error) {
+    // A 4xx is a request that was turned down, such as a missing confirmation: the app is as it was.
+    const status = (error as { statusCode?: unknown } | null)?.statusCode
+    refused = typeof status === 'number' && status >= 400 && status < 500
+    throw error
   } finally {
     if (lastInLine.get(id) === over) {
       lastInLine.delete(id)
@@ -32,7 +38,9 @@ export async function trackEnvironmentOperation<T>(id: string, work: () => T | P
     } else {
       running.delete(id)
     }
-    settlingUntil.set(id, Date.now() + OPERATION_SETTLE_MS)
+    if (!refused) {
+      settlingUntil.set(id, Date.now() + OPERATION_SETTLE_MS)
+    }
   }
 }
 

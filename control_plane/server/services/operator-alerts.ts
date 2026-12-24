@@ -5,13 +5,12 @@ import { operatorAlerts, type FleetEnvironment, type OperatorAlert } from '../..
 import { createStableId } from '../../shared/utils/ids'
 import { ALERT_CHECK_STALE_MS, isWatchedProduction, type OperatorAlertingStatus } from '../../shared/utils/operator-alerts'
 import { certificateAlerts, hasPublicEdge } from './certificate-alerts'
-import { observeRequestedStop } from './docker-runtime'
 import { environmentsInOperation } from './environment-operations'
 import { controlPlaneDisk } from './host-disk'
 import { observeRegisteredEnvironments } from './observe'
 import { isCopiedNightly, nightlyOffhostAlert } from './offhost-status'
 import { operatorEmailConfig, sendOperatorEmail, type OperatorEmail, type OperatorEmailConfig, type SendOperatorEmail } from './operator-email'
-import { adoptEarlierStops, clearOperatorStop } from './operator-stop'
+import { clearOperatorStop } from './operator-stop'
 import { probePublicAddress, type PublicAddressProbe } from './public-address'
 
 export const REMINDER_MS = 24 * 60 * 60 * 1000
@@ -36,8 +35,6 @@ const LOOK_FIRST: Record<ProblemKind, string> = {
 export type AlertCheckDeps = {
   now: () => number
   observe: () => Promise<FleetEnvironment[]>
-  /** When Docker shows that a stopped container was stopped on purpose, else null. */
-  requestedStop: (env: FleetEnvironment) => string | null | Promise<string | null>
   /** Null when this machine serves no public addresses. */
   probePublic: ((hostname: string) => Promise<PublicAddressProbe>) | null
   certificates: (environments: readonly FleetEnvironment[], now: number) => OperatorAlert[]
@@ -52,7 +49,6 @@ export function liveAlertCheckDeps(db: Database): AlertCheckDeps {
   return {
     now: Date.now,
     observe: () => observeRegisteredEnvironments(db),
-    requestedStop: env => observeRequestedStop(env.containerName, [env.containerName]),
     probePublic: hasPublicEdge() ? probePublicAddress : null,
     certificates: (environments, now) => certificateAlerts(environments, { now }),
     nightlyOffhost: (environments, now) => nightlyOffhostAlert(environments, { now }),
@@ -243,7 +239,7 @@ async function deleteRow(db: Database, id: string) {
 export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAlertCheckDeps(db)) {
   const busyBefore = deps.inOperation()
   const state = await alertState(db)
-  const all = await adoptEarlierStops(db, await deps.observe(), state?.operatorStopsSince, deps.requestedStop)
+  const all = await deps.observe()
   const watched = all.filter(isWatchedProduction)
   // The nightly job also copies stopped environments. When only those are left, a failed copy stays on the page.
   const found = await findProblems(watched, deps.nightlyOffhost(watched, deps.now()), deps, deps.now())

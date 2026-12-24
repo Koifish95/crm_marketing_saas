@@ -1,7 +1,8 @@
 import type { Database } from '../database'
-import { observeRegisteredContainer, observeRegisteredImage, type RuntimeState } from './docker-runtime'
+import { observeRegisteredContainer, observeRegisteredImage, observeRequestedStop, type RuntimeState } from './docker-runtime'
 import { latestBackupsByEnvironment, summarizeBackup } from './fleet-backup'
 import { combineStatus, probeRegisteredHealth } from './health'
+import { adoptEarlierStops, stopsStoredSince } from './operator-stop'
 import { environmentHeadline, listRegisteredEnvironments } from './registry'
 
 export async function observeRegisteredEnvironments(db: Database) {
@@ -34,7 +35,8 @@ export async function observeRegisteredEnvironments(db: Database) {
       runningImage,
     }))
   }
-  return views
+  // Here, so that no page or check ever reports such a stop as an outage, also right after the update.
+  return await adoptEarlierStops(db, views, await stopsStoredSince(db), env => observeRequestedStop(env.containerName, registeredNames))
 }
 
 export function toEnvironmentView(

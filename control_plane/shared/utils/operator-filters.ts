@@ -170,6 +170,11 @@ export type AttentionKind
     | 'disk'
     | 'certificate'
 
+/** Stopped on purpose, also when Docker does not answer or the container is gone. An app that answers is not stopped. */
+export function isOperatorStopped(env: Pick<FleetEnvironment, 'status' | 'operatorStoppedAt'>) {
+  return Boolean(env.operatorStoppedAt) && ['stopped', 'missing', 'unknown'].includes(env.status)
+}
+
 export function environmentAttention(
   env: FleetEnvironment,
   instanceEnvs: readonly FleetEnvironment[] = [],
@@ -185,14 +190,14 @@ export function environmentAttention(
       environmentId: env.id,
       message: `${env.headline} provisioning failed.`,
     })
-  } else if (env.lifecycleStatus !== 'decommissioned' && env.lifecycleStatus !== 'provisioning') {
+  } else if (env.lifecycleStatus !== 'decommissioned' && env.lifecycleStatus !== 'provisioning' && !isOperatorStopped(env)) {
     if (env.status === 'unhealthy' || env.status === 'unknown' || env.status === 'missing') {
       alerts.push({
         kind: 'outage',
         environmentId: env.id,
         message: `${env.headline} is ${env.status}.`,
       })
-    } else if (env.status === 'stopped' && !env.operatorStoppedAt) {
+    } else if (env.status === 'stopped') {
       alerts.push({
         kind: 'outage',
         environmentId: env.id,

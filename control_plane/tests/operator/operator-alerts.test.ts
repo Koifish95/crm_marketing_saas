@@ -7,6 +7,7 @@ import { createDb } from '../../server/database'
 import { migrateDatabase } from '../../server/database/migrate'
 import { operatorAlertEmails, operatorAlertProblems } from '../../server/database/schema'
 import { environmentsInOperation, OPERATION_SETTLE_MS, trackEnvironmentOperation } from '../../server/services/environment-operations'
+import { FleetBackupError } from '../../server/services/fleet-backup'
 import { nightlyOffhostAlert } from '../../server/services/offhost-status'
 import { lasted, needsAttentionAlerts, operatorAlertingStatus, runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
 import { operatorEmailConfig, sendOperatorEmail, sendOperatorTestEmail, type OperatorEmail } from '../../server/services/operator-email'
@@ -112,7 +113,6 @@ function deps(): AlertCheckDeps {
   return {
     now: () => clock,
     observe: async () => environments,
-    requestedStop: () => null,
     probePublic: async () => publicProbe,
     certificates: () => certificates,
     nightlyOffhost: (rows, now) => nightlyOffhostAlert(rows, { statusDir: statusDir(), now, nightlyJob: true }),
@@ -266,6 +266,22 @@ describe('operator alert emails', () => {
     let calls = 0
     await runAlertCheck(connection.db, { ...deps(), inOperation: () => new Set(calls++ ? ['env-prod'] : []) })
     expect(mails).toEqual([])
+  })
+
+  it('raises nothing for a stopped environment when Docker does not answer or the container is gone', async () => {
+    const operatorStoppedAt = new Date(START).toISOString()
+    for (const status of ['unknown', 'missing'] as const) {
+      environments = [environment({ status, runtime: status, healthOk: false, operatorStoppedAt })]
+      await later()
+      await later()
+      expect(mails).toEqual([])
+      expect((await needsAttentionAlerts(connection.db, environments)).alerts).toEqual([])
+    }
+    // An app that answers is not stopped any more, so its next outage counts.
+    environments = [environment({ status: 'unhealthy', healthOk: false, operatorStoppedAt })]
+    await later()
+    await later()
+    expect(mails).toHaveLength(1)
   })
 
   it('raises nothing for stopped, retired, provisioning, inactive or DEV environments', async () => {
@@ -528,6 +544,18 @@ describe('alert sources', () => {
     })).rejects.toThrow('boom')
     expect(environmentsInOperation().has(id)).toBe(true)
     expect(environmentsInOperation(Date.now() + OPERATION_SETTLE_MS + 1).has(id)).toBe(false)
+  })
+
+  it('does not hold alerts back for a request that was turned down before it touched the app', async () => {
+    const id = randomUUID()
+    await expect(trackEnvironmentOperation(id, () => {
+      throw new FleetBackupError('Type confirm to replace this environment’s data.', 400)
+    })).rejects.toThrow('Type confirm')
+    expect(environmentsInOperation().has(id)).toBe(false)
+    await expect(trackEnvironmentOperation(id, () => {
+      throw new FleetBackupError('Restore compose up failed.', 500)
+    })).rejects.toThrow('compose up failed')
+    expect(environmentsInOperation().has(id)).toBe(true)
   })
 
   it('writes a duration in words', () => {

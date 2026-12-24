@@ -11,12 +11,21 @@ import { seedRegistry } from '../../server/database/seed'
 import { deactivateProductInstance } from '../../server/services/account-lifecycle'
 import { backupRegisteredEnvironment } from '../../server/services/fleet-backup'
 import { environmentsInOperation } from '../../server/services/environment-operations'
+import { observeRegisteredEnvironments } from '../../server/services/observe'
 import { alertState, runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
-import { adoptEarlierStops, clearOperatorStop, startByOperator, stopByOperator } from '../../server/services/operator-stop'
+import { adoptEarlierStops, clearOperatorStop, startByOperator, stopByOperator, stopsStoredSince } from '../../server/services/operator-stop'
 import { listRegisteredEnvironments } from '../../server/services/registry'
 import type { FleetEnvironment } from '../../shared/utils/fleet'
+import { environmentAttention } from '../../shared/utils/operator-filters'
 
-const { stop, inspect, snapshot, writeZip } = vi.hoisted(() => ({ stop: vi.fn(), inspect: vi.fn(), snapshot: vi.fn(), writeZip: vi.fn() }))
+const { stop, inspect, observeContainer, observeStop, snapshot, writeZip } = vi.hoisted(() => ({
+  stop: vi.fn(),
+  inspect: vi.fn(),
+  observeContainer: vi.fn(),
+  observeStop: vi.fn(),
+  snapshot: vi.fn(),
+  writeZip: vi.fn(),
+}))
 
 vi.mock('../../server/services/docker-relaunch', async importOriginal => ({
   ...await importOriginal<typeof import('../../server/services/docker-relaunch')>(),
@@ -25,6 +34,8 @@ vi.mock('../../server/services/docker-relaunch', async importOriginal => ({
 vi.mock('../../server/services/docker-runtime', async importOriginal => ({
   ...await importOriginal<typeof import('../../server/services/docker-runtime')>(),
   inspectRegisteredContainer: inspect,
+  observeRegisteredContainer: observeContainer,
+  observeRequestedStop: observeStop,
 }))
 vi.mock('../../server/services/fleet-backup-snapshot', () => ({
   snapshotRegisteredEnvironment: snapshot,
@@ -145,7 +156,6 @@ describe('operator stop', () => {
     const deps = (runtime: string) => ({
       now: () => Date.parse(at),
       observe: async () => [{ ...await read(), runtime, status: runtime === 'running' ? 'healthy' : 'stopped' }],
-      requestedStop: () => null,
       probePublic: null,
       certificates: () => [],
       nightlyOffhost: () => null,
@@ -170,8 +180,12 @@ describe('operator stop', () => {
       for (const minutes of [5, 10]) {
         await runAlertCheck(connection.db, {
           now: () => since + minutes * 60_000,
-          observe: async () => [{ ...await stored(), lifecycleStatus: 'provisioned', headline: 'x', runtime: 'stopped', status: 'stopped' }],
-          requestedStop: () => stoppedAt,
+          observe: async () => adoptEarlierStops(
+            connection.db,
+            [{ ...await stored(), lifecycleStatus: 'provisioned', headline: 'x', runtime: 'stopped', status: 'stopped' as const }],
+            await stopsStoredSince(connection.db),
+            () => stoppedAt,
+          ),
           probePublic: null,
           certificates: () => [],
           nightlyOffhost: () => null,
@@ -196,6 +210,17 @@ describe('operator stop', () => {
       expect((await stored()).operatorStoppedAt).toBeNull()
       expect(sent).toHaveBeenCalledOnce()
     }
+  })
+
+  it('is taken from Docker by every page that shows the environments, also before the first check', async () => {
+    const since = Date.parse((await alertState(connection.db))!.operatorStopsSince!)
+    const before = new Date(since - 86_400_000).toISOString()
+    observeContainer.mockResolvedValue('stopped')
+    observeStop.mockResolvedValue(before)
+    const seen = (await observeRegisteredEnvironments(connection.db)).find(item => item.id === row.id)!
+    expect(seen).toMatchObject({ status: 'stopped', operatorStoppedAt: before })
+    expect((await read()).operatorStoppedAt).toBe(before)
+    expect(environmentAttention(seen as FleetEnvironment).filter(alert => alert.kind === 'outage')).toEqual([])
   })
 
   it('is not guessed from the event log by the migration, so a crash after a later restore or upgrade is an outage', async () => {

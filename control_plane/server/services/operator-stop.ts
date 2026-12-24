@@ -1,6 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Database } from '../database'
-import { environments } from '../database/schema'
+import { environments, operatorAlertState } from '../database/schema'
 import type { FleetEnvironment } from '../../shared/utils/fleet'
 import { stopRegisteredEnvironment } from './docker-relaunch'
 import { inspectRegisteredContainer } from './docker-runtime'
@@ -69,18 +69,24 @@ async function replaceStop(db: Database, id: string, seen: string, next: string 
     .where(and(eq(environments.id, id), eq(environments.operatorStoppedAt, seen)))
 }
 
+/** Since when stops are stored, or null in a database that has not been told. */
+export async function stopsStoredSince(db: Database) {
+  const [state] = await db.select({ since: operatorAlertState.operatorStopsSince }).from(operatorAlertState).limit(1)
+  return state?.since ?? null
+}
+
 /**
  * For stops from before they were stored (`since`) Docker is asked. The event log cannot tell: bulk stops were
  * not in it, and neither was every action that starts the app again.
  * A later stop without a mark did not come from the Control Plane and stays an outage.
  */
-export async function adoptEarlierStops(
+export async function adoptEarlierStops<T extends Pick<FleetEnvironment, 'id' | 'status' | 'operatorStoppedAt'>>(
   db: Database,
-  rows: readonly FleetEnvironment[],
+  rows: readonly T[],
   since: string | null | undefined,
-  requestedStop: (env: FleetEnvironment) => string | null | Promise<string | null>,
+  requestedStop: (env: T) => string | null | Promise<string | null>,
 ) {
-  const adopted: FleetEnvironment[] = []
+  const adopted: T[] = []
   for (const env of rows) {
     const stoppedAt = since && env.status === 'stopped' && !env.operatorStoppedAt ? await requestedStop(env) : null
     if (!since || !stoppedAt || Date.parse(stoppedAt) >= Date.parse(since)) {
