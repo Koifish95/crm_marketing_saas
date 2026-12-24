@@ -1,5 +1,6 @@
 import { createError, defineEventHandler } from 'h3'
-import { getLead } from '../../services/sales'
+import { leadWebsiteMessage } from '../../services/public-intake'
+import { getLeadDetail } from '../../services/sales'
 import { useDb } from '../../database'
 import { throwDomain } from '../../utils/api'
 import { requireSalesAccess } from '../../utils/auth'
@@ -11,7 +12,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'Invalid lead id.' })
   }
   try {
-    return await getLead(useDb(), id)
+    const lead = await getLeadDetail(useDb(), id)
+    return { ...lead, websiteMessage: await leadWebsiteMessage(useDb(), id) }
   } catch (error) {
     throwDomain(error)
   }

@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
   await requireSalesAccess(event, 'VIEW_SALES')
   try {
     const db = useDb()
-    const summary = await prospectDeskSummary(db)
+    const summary = await prospectDeskSummary(db, undefined, String(useRuntimeConfig().public.timezone || ''))
     if (!summary.config.enabled) {
       throw createError({ statusCode: 404, message: 'Prospect desk is off.' })
     }

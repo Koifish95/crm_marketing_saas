@@ -2,6 +2,7 @@
 const props = defineProps<{
   recordKind: 'lead' | 'company' | 'contact' | 'opportunity'
   recordId: number
+  locked?: boolean
 }>()
 
 type HistoryNote = {
@@ -9,6 +10,10 @@ type HistoryNote = {
   body: string
   createdAt: string | Date | number
 }
+
+// Lets the page show a note it just caused without losing a half-typed one.
+let reload = async () => {}
+defineExpose({ refresh: () => reload() })
 
 const body = ref('')
 const saving = ref(false)
@@ -18,6 +23,7 @@ const query = computed(() => ({
   recordId: String(props.recordId),
 }))
 const { data: notes, error, pending, refresh } = await useFetch<HistoryNote[]>('/api/notes', { query })
+reload = refresh
 
 function when(value: string | Date | number) {
   return new Date(value).toLocaleString()
@@ -55,7 +61,14 @@ async function addNote() {
         Retry
       </button>
     </AppAlert>
+    <p
+      v-if="locked"
+      class="text-sm text-muted"
+    >
+      Restore this lead before adding a note.
+    </p>
     <form
+      v-else
       class="space-y-3"
       @submit.prevent="addNote"
     >

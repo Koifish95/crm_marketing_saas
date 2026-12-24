@@ -6,8 +6,11 @@ import {
   leadDateText,
   leadFiltersFromQuery,
   leadFiltersToQuery,
+  lastLeadContact,
+  leadContactStatusText,
   leadWaitingText,
   mailtoHref,
+  shortMessage,
   smsHref,
   telHref,
 } from '../../shared/utils/lead-triage'
@@ -36,7 +39,7 @@ async function ownerId() {
 describe('lead list filters in the URL', () => {
   it('a plain /leads has no filters and keeps the default screening', () => {
     const filters = leadFiltersFromQuery({})
-    expect(filters).toEqual({ search: '', stage: '', screening: 'visible', mine: false })
+    expect(filters).toEqual({ search: '', stage: '', screening: 'visible', mine: false, deleted: 'hide' })
     expect(leadFiltersToQuery(filters)).toEqual({})
     expect(hasLeadFilters(filters)).toBe(false)
   })
@@ -44,16 +47,18 @@ describe('lead list filters in the URL', () => {
   it('round-trips search, stage, screening and Mine so Back returns to the same results', () => {
     const query = { search: 'Avery', stage: 'contacted', screening: 'all', mine: 'true' }
     const filters = leadFiltersFromQuery(query)
-    expect(filters).toEqual({ search: 'Avery', stage: 'contacted', screening: 'all', mine: true })
+    expect(filters).toEqual({ search: 'Avery', stage: 'contacted', screening: 'all', mine: true, deleted: 'hide' })
     expect(leadFiltersToQuery(filters)).toEqual(query)
     expect(hasLeadFilters(filters)).toBe(true)
   })
 
   it('ignores unknown or malformed values instead of sending them to the API', () => {
     const filters = leadFiltersFromQuery({ stage: 'won', screening: 'everything', mine: 'yes', search: ['a', 'b'] })
-    expect(filters).toEqual({ search: 'a', stage: '', screening: 'visible', mine: false })
+    expect(filters).toEqual({ search: 'a', stage: '', screening: 'visible', mine: false, deleted: 'hide' })
     expect(leadFiltersFromQuery({ search: 'x'.repeat(500) }).search).toHaveLength(200)
-    expect(leadFiltersToQuery({ search: '   ', stage: '', screening: 'visible', mine: false })).toEqual({})
+    expect(leadFiltersToQuery({ search: '   ', stage: '', screening: 'visible', mine: false, deleted: 'hide' })).toEqual({})
+    expect(leadFiltersFromQuery({ deleted: 'only' }).deleted).toBe('only')
+    expect(leadFiltersToQuery({ search: '', stage: '', screening: 'visible', mine: false, deleted: 'include' })).toEqual({ deleted: 'include' })
   })
 
   it('the list page reads and writes the route query and remembers it for the detail Back link', () => {
@@ -123,6 +128,8 @@ describe('lead list states and creation', () => {
     expect(list).toContain('leadStageLabel(lead.stage)')
     expect(list).toContain('v-if="lead.screening !== \'real\'"')
     expect(list).toContain('v-if="lead.possibleDuplicateLeadId"')
+    expect(list).toContain('Deleted leads')
+    expect(list).toContain('v-if="lead.deletedAt"')
     expect(list).toContain('ownerName(lead.ownerUserId)')
     expect(list).toContain(':href="mailtoHref(lead.email)"')
     expect(list).not.toContain('`mailto:${')
@@ -134,7 +141,7 @@ describe('lead list states and creation', () => {
 describe('lead detail triage', () => {
   it('keeps Convert, stage, screening, save and history actions', () => {
     expect(detail).toMatch(/@click="convert"\s*>\s*Convert Lead/)
-    expect(detail).toContain('v-if="lead && !converted"')
+    expect(detail).toContain('Convert Lead')
     expect(detail).toContain('@click="setStage(stage)"')
     expect(detail).toContain('@click="moveScreening(tier)"')
     expect(detail).toContain('@submit.prevent="save"')
@@ -142,11 +149,37 @@ describe('lead detail triage', () => {
     expect(detail).toContain('await navigateTo(`/opportunities/${result.opportunity.id}`)')
   })
 
+  it('puts name, waiting time, the request, contact links and call results in that order at the top', () => {
+    const template = detail.slice(detail.indexOf('<template>'))
+    const order = [
+      'record-identity-name', 'data-testid="lead-contact-status"', '<LeadAskedFor',
+      ':href="telHref(lead.phone)"', ':href="smsHref(lead.phone)"', ':href="mailtoHref(lead.email)"',
+      'data-testid="lead-call-result"', 'title="Stage"', 'title="Screening"', 'title="Details and assignment"', '<SalesHistory',
+    ].map(part => template.indexOf(part))
+    expect(order.every(index => index > 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(read('app/components/LeadAskedFor.vue')).toContain('v-if="lead.websiteMessage || jobDetails.length"')
+    expect(detail).toContain('Converting creates ${makes}, and moves any open activities to the opportunity.')
+    expect(detail).toContain('v-if="canManage"')
+  })
+
+  it('collapses the details form below desktop width and still shows unsaved changes', () => {
+    const panel = detail.slice(detail.indexOf('title="Details and assignment"'))
+    expect(detail).toContain('const detailsOpen = ref(false)')
+    expect(panel).toContain(':class="{ \'max-lg:hidden\': !detailsOpen }"')
+    expect(panel).toMatch(/v-if="dirty"\s+tone="warning"\s*>\s*Not saved/)
+    expect(panel).toContain(':class="{ \'max-lg:hidden\': !detailsOpen && !dirty }"')
+  })
+
+  it('starts a fresh page for each lead, so nothing from the previous one stays on screen', () => {
+    expect(detail).toContain('key: route => `lead-${String(route.params.id)}`')
+  })
+
   it('shows reach-out actions and the first-response prompt for new leads', () => {
     expect(detail).toContain(':href="mailtoHref(lead.email)"')
     expect(detail).not.toContain('`mailto:${')
     expect(detail).toContain(':href="telHref(lead.phone)"')
-    expect(detail).toContain('After you reach out, mark it Contacted.')
+    expect(detail).toContain('This also moves the lead to Contacted.')
     expect(detail).toContain(':aria-pressed="lead.stage === stage"')
   })
 
@@ -163,6 +196,33 @@ describe('lead detail triage', () => {
     expect(detail).toContain('title="Converted"')
     expect(detail).toContain('`/opportunities/${lead.convertedOpportunityId}`')
     expect(detail).toContain('Converted leads stay Converted.')
+    expect(detail).toContain('v-if="lead && !converted && !deleted && canManage"')
+    expect(detail).toContain('became an opportunity')
+    expect(detail).toContain('Open the opportunity')
+    expect(detail).toContain('if (formError.value.includes(\'became an opportunity\'))')
+    expect(detail).toContain('v-if="lead?.convertedOpportunityId && formError.includes(\'became an opportunity\')"')
+  })
+
+  it('a converted lead can still correct owner, company, source, campaign and source detail', () => {
+    const details = detail.slice(detail.indexOf('title="Details and assignment"'), detail.indexOf('Original captured:'))
+    const field = (label: string) => {
+      const start = details.indexOf(`label="${label}"`)
+      const next = details.indexOf('<AppField', start + 1)
+      return details.slice(start, next === -1 ? undefined : next)
+    }
+    for (const label of ['Owner', 'Submitted company name', 'Current source', 'Current campaign', 'Source detail']) {
+      expect(field(label), label).toContain(':disabled="deleted"')
+      expect(field(label), label).not.toContain('converted')
+    }
+    for (const label of ['Display name', 'Email', 'Phone', 'Reachability note']) {
+      expect(field(label), label).toContain(':disabled="converted || deleted"')
+    }
+  })
+
+  it('a deleted lead says Deleted, offers Restore, and locks history notes', () => {
+    expect(detail).toContain('data-testid="lead-deleted-status"')
+    expect(detail).toContain('Restore')
+    expect(detail).toContain(':locked="deleted"')
   })
 
   it('the Owner select never shows blank, for unassigned or deactivated owners', () => {
@@ -208,6 +268,35 @@ describe('lead triage helpers', () => {
   it('builds a dialable tel: link', () => {
     expect(telHref('(801) 555-0100 ext')).toBe('tel:8015550100')
     expect(telHref('+1 801 555 0100')).toBe('tel:+18015550100')
+  })
+
+  it('shortens only long messages, at a word', () => {
+    expect(shortMessage('')).toBeNull()
+    expect(shortMessage('Two yards of gravel, please.')).toBeNull()
+    expect(shortMessage('one two three four', 12)).toBe('one two…')
+    expect(shortMessage('a\nb\nc', 240, 2)).toBe('a\nb…')
+    expect(shortMessage('x'.repeat(300))).toBe(`${'x'.repeat(240)}…`)
+  })
+
+  it('finds the latest completed contact and ignores open work and tasks', () => {
+    const row = (type: string, status: string, completedAt: string | null) => ({ type, status, outcome: null, completedAt })
+    const older = row('call', 'completed', '2026-12-20T12:00:00Z')
+    const newer = row('email', 'completed', '2026-12-22T12:00:00Z')
+    expect(lastLeadContact([older, newer, row('call', 'open', null), row('task', 'completed', '2026-12-23T12:00:00Z')])).toBe(newer)
+    expect(lastLeadContact([])).toBeNull()
+    expect(lastLeadContact(null)).toBeNull()
+  })
+
+  it('always has a waiting or last-contact line, whatever the stage', () => {
+    const now = Date.parse('2026-12-24T12:00:00Z')
+    const createdAt = '2026-12-21T12:00:00Z'
+    const call = { type: 'call', status: 'completed', outcome: 'no_answer', completedAt: '2026-12-22T12:00:00Z' }
+    expect(leadContactStatusText({ stage: 'new', createdAt }, [], now)).toBe('Waiting 3 d for a first response')
+    for (const stage of ['contacted', 'qualified', 'converted']) {
+      expect(leadContactStatusText({ stage, createdAt }, [], now)).toBe('Came in 3 d ago. No contact recorded.')
+      expect(leadContactStatusText({ stage, createdAt }, [call], now)).toBe('Last contacted Dec 22, 2026 (Call: No Answer)')
+    }
+    expect(leadContactStatusText({ stage: 'contacted', createdAt }, null, now)).toBe('Came in 3 d ago.')
   })
 
   it('builds a text sms: link', () => {

@@ -183,7 +183,7 @@ pnpm test
 pnpm build
 ```
 
-Root helper tests: `pnpm test:tools`.
+Root helper tests: `node --test tools/` or `pnpm test:tools`.
 
 Laptop Docker labs and provisioned laptop environments: [[S3-Control-Plane-Runbook]], [[S4-Provision-Runbook]]. Martial Arts laptop Docker (`pnpm env:*` on :5000/:5010/:5020, `pnpm lab:docker` for `lab-acme-*`) is described in `martial_arts_template/AGENTS.md`.
 

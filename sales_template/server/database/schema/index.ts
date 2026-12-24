@@ -141,6 +141,9 @@ export const salesLeads = sqliteTable('sales_leads', {
   jobTimeline: text('job_timeline'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+  /** Set when the lead is deleted. Null means the lead is not deleted. The row is never removed. */
+  deletedAt: integer('deleted_at', { mode: 'timestamp_ms' }),
+  deletedByUserId: integer('deleted_by_user_id').references(() => users.id),
 }, table => [
   index('sales_leads_stage_idx').on(table.stage),
   index('sales_leads_screening_idx').on(table.screening),
@@ -149,6 +152,7 @@ export const salesLeads = sqliteTable('sales_leads', {
   index('sales_leads_source_id_idx').on(table.sourceId),
   index('sales_leads_campaign_id_idx').on(table.campaignId),
   index('sales_leads_captured_tracking_link_id_idx').on(table.capturedTrackingLinkId),
+  index('sales_leads_deleted_at_idx').on(table.deletedAt),
 ])
 
 export const salesOpportunities = sqliteTable('sales_opportunities', {
@@ -433,4 +437,29 @@ export const salesProspectLookups = sqliteTable('sales_prospect_lookups', {
   lookedUpAt: integer('looked_up_at', { mode: 'timestamp_ms' }).notNull(),
 }, table => [
   uniqueIndex('sales_prospect_lookups_homepage_url_unique').on(table.homepageUrl),
+])
+
+// Emails to the owner about the prospect desk. One row per alert: the unique key is what stops a repeat.
+export const salesProspectAlerts = sqliteTable('sales_prospect_alerts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  alertKey: text('alert_key').notNull(),
+  // Sent to the email provider as the idempotency key, so a retry after a timeout is not a second email.
+  sendToken: text('send_token').notNull(),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+  lastAttemptAt: integer('last_attempt_at', { mode: 'timestamp_ms' }),
+  sentAt: integer('sent_at', { mode: 'timestamp_ms' }),
+}, table => [
+  uniqueIndex('sales_prospect_alerts_alert_key_unique').on(table.alertKey),
+])
+
+// Each inbound mail the desk has applied, as a hash. A mail read again (it could not be marked read) is skipped.
+export const salesProspectInbound = sqliteTable('sales_prospect_inbound', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  inboundKey: text('inbound_key').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+}, table => [
+  uniqueIndex('sales_prospect_inbound_inbound_key_unique').on(table.inboundKey),
 ])

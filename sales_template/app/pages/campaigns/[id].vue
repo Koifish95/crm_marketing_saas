@@ -43,6 +43,7 @@ type TrackingLink = {
 type DashboardPayload = {
   campaigns: CampaignPerformance[]
   trackingLinks: TrackingOutcome[]
+  period?: { deletedLeadsCounted?: boolean }
 }
 
 const { data: sources, error: sourcesError, pending: sourcesPending, refresh: refreshSources } = await useFetch<Source[]>('/api/sources')
@@ -269,6 +270,12 @@ function dateLabel(value: string | Date | null) {
         :pending="outcomesPending"
         :error="Boolean(outcomesError)"
       />
+      <p
+        v-if="dashboard?.period?.deletedLeadsCounted"
+        class="mt-3 text-xs text-muted"
+      >
+        Deleted leads in this period are still counted. An inquiry that never answered was still an inquiry.
+      </p>
     </AppPanel>
     <div
       v-if="campaign"

@@ -68,7 +68,7 @@ describe('lead arrival: unsaved edits are not erased by a stage change', () => {
   })
 
   it('blocks stage buttons and setStage while the form has unsaved edits', () => {
-    expect(src).toMatch(/:disabled="converted \|\| lead\.stage === stage \|\| saving \|\| dirty"/)
+    expect(src).toMatch(/:disabled="converted \|\| deleted \|\| lead\.stage === stage \|\| saving \|\| dirty"/)
     expect(src).toMatch(/async function setStage[^{]*\{\s*if \(dirty\.value\) \{\s*return/)
     expect(src).toContain('Save changes before changing stage.')
   })

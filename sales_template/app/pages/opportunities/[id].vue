@@ -65,6 +65,15 @@ type Opportunity = {
   capturedTrackingLinkLabel: string | null
   wonAt: string | Date | null
   lostAt: string | Date | null
+  /** Read from the source lead on every load. Null without a source lead. */
+  sourceLead: {
+    id: number
+    websiteMessage: string | null
+    jobService: string | null
+    jobAddress: string | null
+    jobZip: string | null
+    jobTimeline: string | null
+  } | null
 }
 type Line = {
   id: number
@@ -652,6 +661,12 @@ function when(value: string | Date | null) {
           </template>
         </section>
       </div>
+      <LeadAskedFor
+        v-if="opportunity?.sourceLead"
+        :key="opportunity.sourceLead.id"
+        :lead="opportunity.sourceLead"
+        class="mt-4 max-w-3xl border-t border-line pt-4"
+      />
     </template>
 
     <SalesLoading
