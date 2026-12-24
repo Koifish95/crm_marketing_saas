@@ -11,6 +11,7 @@ import {
 } from '../database/schema'
 import { lineMrrCents, lineOneTimeCents } from '../../shared/utils/catalog'
 import {
+  CURRENT_PRICE_WORDING,
   formatProposalLabel,
   isPastValidThrough,
   type ProposalStatus,
@@ -423,6 +424,7 @@ async function buildDocument(
       lines: documentLinesFromOpportunity(liveLines),
       amountCents: liveLines.reduce((sum, line) => sum + line.oneTimeCents, 0),
       mrrCents: liveLines.reduce((sum, line) => sum + line.mrrCents, 0),
+      priceWording: CURRENT_PRICE_WORDING,
       pastValidThrough: isPastValidThrough(revision.validThrough, today),
     }
   }
@@ -461,6 +463,7 @@ async function buildDocument(
     lines: documentLinesFromProposal(lines),
     amountCents: revision.amountCents,
     mrrCents: revision.mrrCents,
+    priceWording: revision.priceWording,
     pastValidThrough: isPastValidThrough(revision.validThrough, today),
   }
 }
@@ -499,6 +502,7 @@ export async function issueProposal(db: Database, proposalId: number, actorUserI
     ...letterheadSnap,
     amountCents,
     mrrCents,
+    priceWording: CURRENT_PRICE_WORDING,
     updatedAt: issuedAt,
   }).where(eq(salesProposalRevisions.id, current.id))
   const previous = await listRevisions(db, proposal.id)

@@ -153,7 +153,7 @@ function setFilter(next: ProposalListFilter) {
               </div>
               <div>
                 <dt class="sr-only">
-                  Monthly
+                  Monthly recurring
                 </dt>
                 <dd class="text-muted">
                   {{ formatUsdGrouped(row.mrrCents) }} per month

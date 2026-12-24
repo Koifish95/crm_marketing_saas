@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import PDFDocument from 'pdfkit'
 import { formatUsdFromCents } from '../../shared/utils/money'
 import { offerPricingTypeLabel } from '../../shared/utils/catalog'
-import { SIGNATURE_ACCEPTANCE_COPY, proposalFooterToPrint } from '../../shared/utils/proposals'
+import { SIGNATURE_ACCEPTANCE_COPY, proposalFooterToPrint, proposalMonthlyWords } from '../../shared/utils/proposals'
 
 export type ProposalDocumentLine = {
   description: string
@@ -42,6 +42,7 @@ export type ProposalDocument = {
   lines: ProposalDocumentLine[]
   amountCents: number
   mrrCents: number
+  priceWording: string
   pastValidThrough: boolean
 }
 
@@ -111,9 +112,10 @@ export async function renderProposalPdf(document: ProposalDocument): Promise<Buf
   pdf.font('Helvetica-Bold').text('Commercial offer')
   pdf.moveDown(0.3)
   pdf.font('Helvetica').fontSize(9)
+  const monthly = proposalMonthlyWords(document)
   for (const item of document.lines) {
     const priceLabel = item.pricingType === 'monthly'
-      ? `${formatUsdFromCents(item.mrrCents)} per month`
+      ? `${formatUsdFromCents(item.mrrCents)} ${monthly.suffix}`
       : formatUsdFromCents(item.oneTimeCents)
     const offer = item.offerName ? ` (${item.offerName})` : ''
     pdf.text(
@@ -127,8 +129,8 @@ export async function renderProposalPdf(document: ProposalDocument): Promise<Buf
   pdf.moveDown()
   pdf.fontSize(11).font('Helvetica-Bold')
   pdf.text(`One-time total  ${formatUsdFromCents(document.amountCents)}`)
-  if (document.mrrCents) {
-    pdf.text(`Total per month  ${formatUsdFromCents(document.mrrCents)}`)
+  if (monthly.showTotal) {
+    pdf.text(`${monthly.totalLabel}  ${formatUsdFromCents(document.mrrCents)}`)
   }
   pdf.moveDown()
   pdf.fontSize(10).font('Helvetica')

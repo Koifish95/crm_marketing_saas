@@ -457,7 +457,7 @@ defineExpose({ draftDirty })
               rows="3"
             />
           </AppField>
-          <AppField label="Terms / legal">
+          <AppField label="Terms / legal (override default)">
             <textarea
               v-model="proposalTerms"
               class="control"
@@ -503,11 +503,11 @@ defineExpose({ draftDirty })
           </p>
           <dl class="opp-money mt-3">
             <div>
-              <dt>One-time total</dt>
+              <dt>Snapshot one-time</dt>
               <dd>{{ formatUsdGrouped(selected.amountCents) }}</dd>
             </div>
             <div>
-              <dt>Total per month</dt>
+              <dt>Snapshot per month</dt>
               <dd>{{ formatUsdGrouped(selected.mrrCents) }}/mo</dd>
             </div>
           </dl>

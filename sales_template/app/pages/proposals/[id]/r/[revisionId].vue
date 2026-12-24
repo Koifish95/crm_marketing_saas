@@ -55,6 +55,7 @@ type Document = {
   }>
   amountCents: number
   mrrCents: number
+  priceWording: string
   pastValidThrough: boolean
 }
 
@@ -246,7 +247,7 @@ function printDocument() {
         >
           <section class="proposal-review-card">
             <h2 class="proposal-review-card-title">
-              Totals and dates
+              Snapshot
             </h2>
             <dl class="proposal-review-facts">
               <div>
@@ -254,7 +255,7 @@ function printDocument() {
                 <dd>{{ formatUsdFromCents(document.amountCents) }}</dd>
               </div>
               <div>
-                <dt>Per month</dt>
+                <dt>Monthly</dt>
                 <dd>{{ formatUsdFromCents(document.mrrCents) }}</dd>
               </div>
               <div v-if="document.validThrough">

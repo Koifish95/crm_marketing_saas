@@ -858,7 +858,7 @@ function when(value: string | Date | null) {
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="text-sm">
-            Closed as: <span class="font-semibold">{{ opportunityStageLabel(opportunity.stage) }}</span>
+            Terminal: <span class="font-semibold">{{ opportunityStageLabel(opportunity.stage) }}</span>
             <span v-if="opportunity.lossReason">
               · {{ lossReasonLabel(opportunity.lossReason) }}
             </span>

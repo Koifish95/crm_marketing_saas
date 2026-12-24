@@ -309,6 +309,8 @@ export const salesProposalRevisions = sqliteTable('sales_proposal_revisions', {
   letterheadLogoPath: text('letterhead_logo_path'),
   amountCents: integer('amount_cents').notNull().default(0),
   mrrCents: integer('mrr_cents').notNull().default(0),
+  /** Words the revision was issued with, so a sent proposal keeps them. Set at issue. */
+  priceWording: text('price_wording').notNull().default('mrr'),
   generatedPdfPath: text('generated_pdf_path'),
   signedPdfPath: text('signed_pdf_path'),
   signedPdfOriginalName: text('signed_pdf_original_name'),
