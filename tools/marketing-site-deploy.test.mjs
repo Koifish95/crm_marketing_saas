@@ -388,6 +388,13 @@ test('deploy fails when a marketing hostname has no certificate', () => {
   assert.equal(other.status, 0, other.output)
 })
 
+test('deploy accepts a site name written with capitals, spaces or a trailing dot', () => {
+  for (const names of ['Nuxxion.com,www.nuxxion.com', ' nuxxion.com. , www.nuxxion.com', ',NUXXION.COM']) {
+    const result = runSite(sandbox({ cpEnv: `MARKETING_SITE_HOSTNAMES=${names}\nMARKETING_SITE_PORT=52050\n` }), ['deploy', SHA])
+    assert.equal(result.status, 0, result.output)
+  }
+})
+
 test('deploy fails when edge sync reports only a customer name under the same domain', () => {
   const result = runSite(sandbox(), ['deploy', SHA], {
     SYNC_BODY: '{"edge":{"written":true,"reloaded":true,"hostnames":[{"hostname":"academy.nuxxion.com","role":"environment","certificate":{"status":"present"}}]}}',

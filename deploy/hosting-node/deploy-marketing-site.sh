@@ -257,8 +257,10 @@ sync_edge() {
     rm -f "$body"
     return 1
   fi
-  local canonical=${hostnames%%,*}
-  canonical=${canonical//[[:space:]]/}
+  # The first name, written the way the Control Plane reports it: lowercase, without a trailing dot.
+  local canonical
+  canonical=$(awk -F, '{ for (i = 1; i <= NF; i++) { gsub(/^[ \t]+|[ \t]+$/, "", $i); if ($i != "") { print tolower($i); exit } } }' <<< "$hostnames")
+  canonical=${canonical%.}
   if [[ -n $canonical ]] && ! grep -Fq "\"hostname\":\"${canonical}\",\"role\":\"marketing-canonical\"" "$body"; then
     echo "Production edge sync did not report the marketing hostname ${canonical}." >&2
     cat "$body" >&2
