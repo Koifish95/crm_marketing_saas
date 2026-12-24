@@ -1033,7 +1033,7 @@ async function refreshWorkspace() {
         aria-labelledby="tab-network"
       >
         <p class="muted">
-          On the VPS, provisioning gives PROD <code>{customer-slug}.{base domain}</code> and Save hostname issues its Let's Encrypt certificate (EDGE_AUTO_CERT). DNS must already point here; the wildcard does that for the base domain. This page does not probe certificate expiry.
+          On the VPS, provisioning gives PROD <code>{customer-slug}.{base domain}</code> and Save hostname issues its Let's Encrypt certificate (EDGE_AUTO_CERT). DNS must already point here; the wildcard does that for the base domain. The dashboard warns under Needs attention when the installed certificate is close to expiring.
         </p>
         <dl class="dl">
           <dt>Access URL</dt>
