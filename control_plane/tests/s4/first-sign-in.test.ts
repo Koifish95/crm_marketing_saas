@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { eq } from 'drizzle-orm'
 import * as h3 from 'h3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SHARED_BOOTSTRAP_PASSWORD_REFUSED } from '../../../packages/crm-core/lib/bootstrap-password'
 import { isPermanentPasswordCompliant } from '../../../packages/crm-core/lib/password-policy'
 import { createDb, setUseDbForTests } from '../../server/database'
 import { migrateDatabase } from '../../server/database/migrate'
@@ -220,6 +221,43 @@ describe('environment made before this change', () => {
     await setLifecycleStatus(fleet.db, env.id, 'ready')
     await fleet.db.update(environments).set({ firstSignIn: 'shared' }).where(eq(environments.id, env.id))
     await expect(readFirstPassword(fleet.db, env.id)).rejects.toThrow(/earlier shared first sign-in/)
+  })
+
+  it('that never finished setting up fails with what to do, and is provisioned once it has an own password', async () => {
+    const fleet = await openFleet()
+    const prod = (await fleet.add('sales')).environments.find(env => env.type === 'PROD')!
+    const { path, contents } = await fleet.envFile(prod.id)
+    writeFileSync(path, patchEnvFileContents(contents, { NUXT_AUTH_PASSWORD: 'setup' }))
+    await fleet.db.update(environments).set({ firstSignIn: 'shared', lifecycleStatus: 'failed' }).where(eq(environments.id, prod.id))
+    const password = async () => readEnvValue((await fleet.envFile(prod.id)).contents, 'NUXT_AUTH_PASSWORD')
+    const sha = 'c'.repeat(12)
+    docker((args) => {
+      if (args.includes('rev-parse')) {
+        return { stdout: sha }
+      }
+      if (args[0] === 'image') {
+        return { stdout: args.some(arg => arg.includes('.Config.Env')) ? `RELEASE_ID=${sha}` : OLD_IMAGE }
+      }
+      return args[0] === 'logs' ? { stderr: `[sales] startup initialization failed\n${SHARED_BOOTSTRAP_PASSWORD_REFUSED}\n` } : {}
+    })
+    // The container is up only when its startup had an own password to seed.
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (await password() === 'setup') {
+        throw new Error('connection refused')
+      }
+      return Response.json({ ok: true, database: 'reachable' })
+    }))
+    const retry = () => provisionCustomerEnvironments(fleet.db, fleet.customer.customerId, fleet.root, [prod.id])
+
+    expect((await retry())[0]?.status).toBe('failed')
+    const error = (await getRegisteredEnvironment(fleet.db, prod.id))?.provisionError
+    expect(error).toContain('Set NUXT_AUTH_PASSWORD in the settings file of this environment to an own first password')
+    expect(error).toContain(path)
+    expect(await password()).toBe('setup')
+
+    writeFileSync(path, patchEnvFileContents((await fleet.envFile(prod.id)).contents, { NUXT_AUTH_PASSWORD: 'OwnFirstPass1!' }))
+    expect((await retry())[0]?.status).toBe('ready')
+    expect(await password()).toBe('OwnFirstPass1!')
   })
 
   it('keeps its sign-in settings through an address change, relaunch, upgrade, and restore', async () => {

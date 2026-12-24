@@ -119,6 +119,38 @@ describe('M10A production bootstrap safety', () => {
     })).rejects.toThrow(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
   })
 
+  it('tells an older environment that never finished setting up what to do, and seeds it after that', async () => {
+    const unfinished = {
+      APP_ENV: 'production',
+      NODE_ENV: 'production',
+      NUXT_AUTH_USERNAME: 'admin',
+      NUXT_AUTH_PASSWORD: 'setup',
+      NUXT_AUTH_MUST_CHANGE_PASSWORD: 'true',
+      NUXT_AUTH_RESET_PASSWORD: 'false',
+    }
+    const file = join(tmpdir(), `ma-m10-${randomUUID()}.sqlite`)
+    const url = `file:${file}`
+    applyEnv(unfinished)
+    await migrateDatabase(url)
+    await expect(seedDatabase(url))
+      .rejects.toThrow('Set NUXT_AUTH_PASSWORD in the settings file of this environment to an own first password')
+    applyEnv({ ...unfinished, NUXT_AUTH_PASSWORD: 'OwnFirstPass1!' })
+    await seedDatabase(url)
+    const { client, db } = createDb(url)
+    try {
+      const [admin] = await db.select().from(users)
+      expect(await verifyStaffPassword(admin!.passwordHash!, 'OwnFirstPass1!')).toBe(true)
+      expect(admin!.mustChangePassword).toBe(true)
+    } finally {
+      client.close()
+      try {
+        unlinkSync(file)
+      } catch {
+        // Windows may keep a lock briefly.
+      }
+    }
+  })
+
   it('still starts an existing environment that has setup in its settings, and never writes it again', async () => {
     const existing = {
       NODE_ENV: 'production',

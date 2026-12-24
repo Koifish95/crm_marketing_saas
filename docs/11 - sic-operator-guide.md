@@ -288,6 +288,8 @@ The password is read from the environment's settings file on each Show. Never st
 
 Environments made before 2026-12-24 started with the earlier shared first sign-in. Their section shows no password. Confirm with the customer that it was changed.
 
+**An older PROD that never finished setting up** has no user yet, and its settings file still holds the shared password. Retry fails with "Refusing to seed production with the shared bootstrap password" and names the settings file. In that file, set `NUXT_AUTH_PASSWORD` to an own first password that no other environment uses (at least 8 characters, with an uppercase letter and a special character such as `!`; no quotes, backslash or `$`), then press **Retry**. Note the password for the hand-over: the Control Plane does not show it for an older environment. An older environment that already has a user keeps starting as before; leave its settings file alone.
+
 ---
 
 ## Secrets / configuration

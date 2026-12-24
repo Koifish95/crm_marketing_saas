@@ -37,7 +37,7 @@ Decision:
 - The operator sees and copies it under **First sign-in** on the environment page, and on the customer page after provisioning. It is read from the environment's settings file when **Show** is pressed, and is not stored in the Control Plane database, events, logs, or lists. **Mark as handed over** only hides the section.
 - Production seeding refuses to write `setup`, also with the forced change on. The seed runs on every container start and existing environments still have `setup` in their settings file, so on a database that already has a user with a password it starts normally and leaves the sign-ins alone.
 - Existing environments keep their passwords, settings files, and sign-ins. Their section shows no password and asks the operator to confirm that the shared one was changed. `environments.first_sign_in` (`shared` / `generated`, migration `0010_first_sign_in`) tells them apart.
-- A PROD environment from before this change that never finished provisioning has no user yet, so a retry with a new image is refused. Give it an own `NUXT_AUTH_PASSWORD` in its settings file first.
+- A PROD environment from before this change that never finished provisioning has no user yet, so seeding it would write the shared value. Refusing is right there (clarified in issue #88 on 2026-12-24). The retry fails with a message in the Control Plane that says to set an own first password (`NUXT_AUTH_PASSWORD`) in its settings file. This is the one exception to "existing environments keep starting as before".
 - Local development and test sign-ins are unchanged.
 
 ---

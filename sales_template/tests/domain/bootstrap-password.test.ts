@@ -55,6 +55,16 @@ describe('production first password', () => {
     expect(await readUsers(url)).toHaveLength(0)
   })
 
+  it('tells an older environment that never finished setting up what to do, and seeds it after that', async () => {
+    const url = await freshDatabase()
+    await expect(seedDatabase(url, production))
+      .rejects.toThrow('Set NUXT_AUTH_PASSWORD in the settings file of this environment to an own first password')
+    await seedDatabase(url, { ...production, NUXT_AUTH_PASSWORD: 'OwnFirstPass1!' })
+    const [admin] = await readUsers(url)
+    expect(await verifyStaffPassword(admin!.passwordHash!, 'OwnFirstPass1!')).toBe(true)
+    expect(admin?.mustChangePassword).toBe(true)
+  })
+
   it('seeds an own password and forces the change', async () => {
     const url = await freshDatabase()
     await seedDatabase(url, { ...production, NUXT_AUTH_PASSWORD: 'UniquePass1!' })

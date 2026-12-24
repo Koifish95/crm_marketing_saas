@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { eq } from 'drizzle-orm'
 import type { Database } from '../database'
 import { environments } from '../database/schema'
 import { MARTIAL_ARTS_PRODUCT, requireProduct } from '../products/catalog'
+import { isForbiddenBootstrapPassword, SHARED_BOOTSTRAP_PASSWORD_REFUSED } from '../../../packages/crm-core/lib/bootstrap-password'
 import {
   digestImageRef,
   imageRepository,
@@ -22,7 +23,7 @@ import {
 import { probeRegisteredHealth } from './health'
 import { localHostingNodeSpec } from './hosting-node'
 import { redactLeadIntakeKey } from './lead-intake-key'
-import { patchProvisionedEnvFile, provisionedEnvAbsolutePath } from './provision-env'
+import { patchProvisionedEnvFile, provisionedEnvAbsolutePath, readEnvValue } from './provision-env'
 import { listRegisteredEnvironments } from './registry'
 import { autoAssignPublicHostname } from './public-hostname'
 import { recordOperatorEvent } from './operator-events'
@@ -226,11 +227,35 @@ export function runProvisionUp(input: Parameters<typeof provisionUpCommand>[0]) 
   return { args: command.args, stdout: result.stdout }
 }
 
-export async function waitUntilHealthy(healthUrl: string, attempts = 60, delayMs = 3000) {
+/**
+ * An environment from before per-environment first passwords that never finished setting up has no user yet, and its
+ * settings file still holds the shared value. Its startup refuses that value; return the reason for the operator.
+ */
+export function sharedPasswordRefusal(row: { envFileLocal: string, containerName: string }, filesRoot?: string) {
+  const path = provisionedEnvAbsolutePath(row.envFileLocal, filesRoot)
+  if (!existsSync(path) || !isForbiddenBootstrapPassword(readEnvValue(readFileSync(path, 'utf8'), 'NUXT_AUTH_PASSWORD'))) {
+    return null
+  }
+  const logs = spawnDocker(['logs', '--tail', '50', row.containerName], repoRoot())
+  return `${logs.stdout || ''}\n${logs.stderr || ''}`.includes(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
+    ? `${SHARED_BOOTSTRAP_PASSWORD_REFUSED} Settings file: ${row.envFileLocal}`
+    : null
+}
+
+export async function waitUntilHealthy(
+  healthUrl: string,
+  attempts = 60,
+  delayMs = 3000,
+  startupRefusal: () => string | null = () => null,
+) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const probe = await probeRegisteredHealth(healthUrl, [healthUrl])
     if (probe.ok) {
       return probe
+    }
+    const refusal = startupRefusal()
+    if (refusal) {
+      throw new Error(refusal)
     }
     await new Promise(resolve => setTimeout(resolve, delayMs))
   }
@@ -390,7 +415,7 @@ export async function provisionCustomerEnvironments(
         filesRoot,
         productInstance: row.productInstance,
       })
-      await waitUntilHealthy(row.healthUrl)
+      await waitUntilHealthy(row.healthUrl, undefined, undefined, () => sharedPasswordRefusal(row, filesRoot))
       await setLifecycleStatus(db, row.id, 'ready')
       results.push({ id: row.id, slug: row.slug, status: 'ready' as const })
     } catch (error) {
