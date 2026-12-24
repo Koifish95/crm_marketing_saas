@@ -909,6 +909,7 @@ function companyName(accountId: number | null) {
           ref="history"
           record-kind="lead"
           :record-id="lead.id"
+          :locked="deleted"
         />
       </div>
     </template>

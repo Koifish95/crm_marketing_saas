@@ -2,6 +2,7 @@
 const props = defineProps<{
   recordKind: 'lead' | 'company' | 'contact' | 'opportunity'
   recordId: number
+  locked?: boolean
 }>()
 
 type HistoryNote = {
@@ -60,7 +61,14 @@ async function addNote() {
         Retry
       </button>
     </AppAlert>
+    <p
+      v-if="locked"
+      class="text-sm text-muted"
+    >
+      Restore this lead before adding a note.
+    </p>
     <form
+      v-else
       class="space-y-3"
       @submit.prevent="addNote"
     >

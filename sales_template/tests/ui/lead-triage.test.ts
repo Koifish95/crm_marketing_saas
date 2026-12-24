@@ -195,6 +195,15 @@ describe('lead detail triage', () => {
     expect(detail).toContain('title="Converted"')
     expect(detail).toContain('`/opportunities/${lead.convertedOpportunityId}`')
     expect(detail).toContain('Converted leads stay Converted.')
+    expect(detail).toContain('v-if="lead && !converted && !deleted && canManage"')
+    expect(detail).toContain('became an opportunity')
+    expect(detail).toContain('Open the opportunity')
+  })
+
+  it('a deleted lead says Deleted, offers Restore, and locks history notes', () => {
+    expect(detail).toContain('data-testid="lead-deleted-status"')
+    expect(detail).toContain('Restore')
+    expect(detail).toContain(':locked="deleted"')
   })
 
   it('the Owner select never shows blank, for unassigned or deactivated owners', () => {

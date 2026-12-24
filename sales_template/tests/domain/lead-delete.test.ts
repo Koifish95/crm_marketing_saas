@@ -176,6 +176,12 @@ describe('delete and restore a lead', () => {
       description: 'Should not save',
       dueAt: Date.now(),
     })).rejects.toThrow(/deleted/)
+    await expect(createNote(dbHandle.db, {
+      recordKind: 'lead',
+      recordId: lead.id,
+      body: 'Should not save',
+      authorUserId: adminId,
+    })).rejects.toThrow(/deleted/)
     await restoreLead(dbHandle.db, lead.id, adminId)
     expect((await updateLead(dbHandle.db, lead.id, { displayName: 'Casey Restored' })).displayName).toBe('Casey Restored')
   })
@@ -259,14 +265,30 @@ describe('delete and restore a lead', () => {
     expect(shared.id).toBeGreaterThan(0)
   })
 
-  it('keeps counting deleted leads in period, source and conversion figures', async () => {
-    const lead = await newLead('Counted Still', 'counted-still@example.com')
+  it('keeps counting deleted leads in period, source, campaign and conversion figures', async () => {
+    const { createCampaign } = await import('../../server/services/acquisition')
+    const campaign = await createCampaign(dbHandle.db, { name: 'Spring gutters', status: 'active' })
+    const kept = await createLead(dbHandle.db, {
+      displayName: 'Counted Still',
+      email: 'counted-still@example.com',
+      campaignId: campaign.id,
+    })
+    const converted = await createLead(dbHandle.db, {
+      displayName: 'Converted Still',
+      email: 'converted-still@example.com',
+      campaignId: campaign.id,
+    })
+    await convertLead(dbHandle.db, converted.id, adminId)
     const before = await salesDashboard(dbHandle.db, { preset: 'this_month' })
-    await deleteLead(dbHandle.db, lead.id, adminId)
+    await deleteLead(dbHandle.db, kept.id, adminId)
     const after = await salesDashboard(dbHandle.db, { preset: 'this_month' })
     expect(after.period.newLeads).toBe(before.period.newLeads)
+    expect(after.period.leadToOpportunity).toBe(before.period.leadToOpportunity)
     expect(after.period.deletedLeadsCounted).toBe(true)
     expect(after.sources.reduce((sum, row) => sum + row.leads, 0)).toBe(before.sources.reduce((sum, row) => sum + row.leads, 0))
+    expect(after.campaigns.find(row => row.id === campaign.id)?.leads).toBe(
+      before.campaigns.find(row => row.id === campaign.id)?.leads,
+    )
   })
 
   it('creates a new lead when a deleted person writes again, points at the earlier lead, and still honours the idempotency key', async () => {
