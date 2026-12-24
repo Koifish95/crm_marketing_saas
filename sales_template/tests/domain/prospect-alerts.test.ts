@@ -212,17 +212,45 @@ describe('a restart around a reply', () => {
     expect(sent.map(mail => mail.subject)).toEqual(['Reply Plumbing replied'])
   })
 
+  /** Saves each mail, then stops before it is marked read. */
+  const stopsBeforeRead = (mailbox: ProspectMailbox): ProspectMailbox => ({
+    ...mailbox,
+    poll: handle => mailbox.poll(async (message) => {
+      await handle(message)
+      throw new Error('stopped')
+    }),
+  })
+
+  it.each([['its own id', '<ooo@example>'], ['no id', null]])('delays the next email by 7 days once when an out-of-office with %s is read again', async (_name, messageId) => {
+    const { id, mailbox, answer } = await emailed()
+    const nextTouch = async () => (await dbHandle.db.select().from(salesProspects).where(eq(salesProspects.id, id)))[0]!.nextTouchAt!.getTime()
+    const before = await nextTouch()
+    answer('Automatic reply', 'I am out of office until Monday', messageId)
+    for (const minute of [1, 2, 3]) {
+      await expect(tick(MON_1000 + minute * MINUTE, stopsBeforeRead(mailbox))).rejects.toThrow('stopped')
+    }
+    await tick(MON_1000 + 4 * MINUTE, mailbox)
+    expect(await nextTouch()).toBe(before + 7 * DAY)
+    // A different out-of-office still counts.
+    answer('Automatic reply', 'I am out of office until Friday', '<ooo2@example>')
+    await tick(MON_1000 + 5 * MINUTE, mailbox)
+    expect(await nextTouch()).toBe(before + 14 * DAY)
+  })
+
+  it('does not count a bounce again when it is read again the next day', async () => {
+    const { id, mailbox, answer } = await emailed()
+    answer('Mail delivery failed', 'Address not found', '<bounce@example>')
+    await expect(tick(MON_1000 + MINUTE, stopsBeforeRead(mailbox))).rejects.toThrow('stopped')
+    await tick(MON_1000 + DAY, mailbox)
+    const [message] = await dbHandle.db.select().from(salesProspectMessages).where(eq(salesProspectMessages.prospectId, id))
+    expect(message!.bouncedAt!.getTime()).toBe(MON_1000 + MINUTE)
+    expect((await readProspectDeskConfig(dbHandle.db)).senderPaused).toBe(false)
+  })
+
   it('emails once when the app stops after saving the reply but before marking it read', async () => {
     const { mailbox, answer } = await emailed()
     answer('Re: hello', 'Call me')
-    const stopsEarly: ProspectMailbox = {
-      ...mailbox,
-      poll: handle => mailbox.poll(async (message) => {
-        await handle(message)
-        throw new Error('stopped')
-      }),
-    }
-    await expect(tick(MON_1000 + MINUTE, stopsEarly)).rejects.toThrow('stopped')
+    await expect(tick(MON_1000 + MINUTE, stopsBeforeRead(mailbox))).rejects.toThrow('stopped')
     expect(await alerts()).toHaveLength(1)
     await tick(MON_1000 + 10 * MINUTE, mailbox)
     expect(await alerts()).toHaveLength(1)
@@ -268,7 +296,7 @@ describe('a restart around a reply', () => {
 describe('pause email', () => {
   it('emails once when the bounce line is reached, and not as a reply', async () => {
     const { mailbox, answer } = await emailed()
-    answer('Mail delivery failed', 'Address not found')
+    answer('Mail delivery failed', 'Address not found', '<bounce@example>')
     await tick(MON_1000 + MINUTE, mailbox)
     await tick(MON_1000 + 10 * MINUTE, mailbox)
     expect(sent.map(mail => mail.subject)).toEqual(['Prospect sending is paused'])
@@ -297,6 +325,33 @@ describe('pause email', () => {
     expect(sent.map(mail => mail.subject)).toEqual(['Prospect sending is paused'])
   })
 
+  it.each(['the bounce line', 'a login refused while reading', 'a login refused while sending'])('saves neither the pause nor its email when the alert cannot be saved, then both on the next tick: %s', async (cause) => {
+    const { mailbox: working, answer } = await emailed()
+    await add('Waiting Plumbing', true)
+    let mailbox: ProspectMailbox = working
+    if (cause === 'the bounce line') {
+      answer('Mail delivery failed', 'Address not found', '<bounce@example>')
+    } else if (cause === 'a login refused while reading') {
+      mailbox = { ...working, poll: () => Promise.reject(new MailboxLoginError()) }
+    } else {
+      mailbox = { ...working, send: () => Promise.reject(new SmtpSendError('not_sent', 'auth', 'SMTP login failed. 535')) }
+    }
+    // Past the gap between two sends, so only the pause can stop one.
+    const later = MON_1000 + 60 * MINUTE
+    await dbHandle.client.execute('CREATE TRIGGER stop_alert BEFORE INSERT ON sales_prospect_alerts BEGIN SELECT RAISE(ABORT, \'stopped\'); END')
+    await tick(later, mailbox).catch(() => {})
+    expect((await readProspectDeskConfig(dbHandle.db)).senderPaused).toBe(false)
+    expect(working.sent).toHaveLength(1)
+    expect(sent).toHaveLength(0)
+
+    await dbHandle.client.execute('DROP TRIGGER stop_alert')
+    await tick(later + MINUTE, mailbox).catch(() => {})
+    await tick(later + 20 * MINUTE, mailbox).catch(() => {})
+    expect((await readProspectDeskConfig(dbHandle.db)).senderPaused).toBe(true)
+    expect(working.sent).toHaveLength(1)
+    expect(sent.map(mail => mail.subject)).toEqual(['Prospect sending is paused'])
+  })
+
   it('tells a refused login from a busy server', () => {
     expect(imapLoginRefused('A1 NO [AUTHENTICATIONFAILED] Invalid credentials')).toBe(true)
     expect(imapLoginRefused('A1 NO LOGIN failed')).toBe(true)
@@ -314,7 +369,7 @@ describe('links', () => {
     const tuesday = MON_0800 + DAY
     answer('Re: hello', 'Call me')
     await tick(tuesday, mailbox, noAddress)
-    answer('Mail delivery failed', 'Address not found')
+    answer('Mail delivery failed', 'Address not found', '<bounce@example>')
     await tick(tuesday + MINUTE, mailbox, noAddress)
     expect(sent).toHaveLength(0)
     expect((await dbHandle.db.select().from(salesProspectAlerts)).map(row => row.sentAt)).toEqual([null, null, null])
@@ -364,7 +419,7 @@ describe('the off switch and recipients', () => {
     await tick(MON_1000 + MINUTE, mailbox)
     const [row] = await dbHandle.db.select().from(salesProspects).where(eq(salesProspects.id, id))
     expect(row?.outreachStatus).toBe('needs_you')
-    answer('Mail delivery failed', 'Address not found')
+    answer('Mail delivery failed', 'Address not found', '<bounce@example>')
     await tick(MON_1000 + 2 * MINUTE, mailbox)
     expect((await readProspectDeskConfig(dbHandle.db)).senderPaused).toBe(true)
     // Turning it back on does not send what was missed.

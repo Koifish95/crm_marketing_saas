@@ -8,7 +8,7 @@
  * Every alert carries a link, so without a valid NUXT_PUBLIC_ORIGIN alerts are stored but held: they go
  * out once the address is set, if they have not expired. Settings, Prospect desk says so meanwhile.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { and, asc, eq, gt, isNull, lte, notInArray, or } from 'drizzle-orm'
 import { readAppSetting, upsertAppSetting } from '@crm/core/server/services/app-settings'
 import type { Database } from '../database'
@@ -46,7 +46,7 @@ export function ownerAlertsNeedAddress(env: NodeJS.ProcessEnv = process.env) {
 
 export type ProspectAlerts = ReturnType<typeof createProspectAlerts>
 
-/** The alerts for one desk tick. Only `reply` can throw; any other failed alert never stops the desk. */
+/** The alerts for one desk tick. `reply` and `paused` are saved with the change they report and can throw; `run` never does. */
 export function createProspectAlerts(db: Database, nowMs: number, options: ProspectAlertOptions = {}) {
   const notify = options.notifyConfig === undefined ? leadNotifyConfigFromEnv() : options.notifyConfig
 
@@ -138,31 +138,34 @@ export function createProspectAlerts(db: Database, nowMs: number, options: Prosp
     /**
      * The alert for a real reply, for the caller to save in the same batch as the reply, so a stored reply
      * always has its alert. Empty when alerts are off. Throws if the desk cannot be read: the reply then
-     * stays unread and is tried again. `messageId` is the reply's own id; without one its text identifies it.
+     * stays unread and is tried again. `inboundKey` identifies the reply.
      */
-    async reply(input: { prospectId: number, outreachMessageId: number, messageId: string | null, subject: string, text: string, excerpt: string }) {
+    async reply(input: { prospectId: number, inboundKey: string, excerpt: string }) {
       if (!notify || !(await readProspectDeskConfig(db)).ownerAlerts) {
         return []
       }
       const [prospect] = await db.select({ name: salesProspects.name }).from(salesProspects)
         .where(eq(salesProspects.id, input.prospectId)).limit(1)
-      const identity = createHash('sha256').update(input.messageId || `${input.subject}\n${input.text}`).digest('hex')
       return [queue(
-        `reply:${input.outreachMessageId}:${identity}`,
+        `reply:${input.inboundKey}`,
         buildReplyAlert({ id: input.prospectId, name: prospect?.name, excerpt: input.excerpt }),
       )]
     },
 
-    /** Call just before the pause is saved. Keyed by the running settings it ends, so each pause alerts once. */
-    paused(reason: string) {
-      return guarded(async (config) => {
-        const row = await readAppSetting(db, PROSPECT_DESK_SETTING_KEY)
-        const desk = await readProspectDeskConfig(db)
-        if (!desk.ownerAlerts || desk.senderPaused) {
-          return
-        }
-        await queue(`pause:${row?.updatedAt?.getTime() ?? 0}`, buildSendingPausedAlert(reason, config))
-      })
+    /**
+     * The alert for a pause, for the caller to save in the same batch as the pause, so a saved pause always
+     * has its alert. Empty when alerts are off. Keyed by the running settings it ends, so each pause alerts once.
+     */
+    async paused(reason: string) {
+      if (!notify) {
+        return []
+      }
+      const row = await readAppSetting(db, PROSPECT_DESK_SETTING_KEY)
+      const desk = await readProspectDeskConfig(db)
+      if (!desk.ownerAlerts || desk.senderPaused) {
+        return []
+      }
+      return [queue(`pause:${row?.updatedAt?.getTime() ?? 0}`, buildSendingPausedAlert(reason, notify))]
     },
 
     /** Queues today's batch email when it is due, then sends whatever is queued. */

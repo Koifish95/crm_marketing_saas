@@ -1,8 +1,8 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { asc, eq } from 'drizzle-orm'
 import { DomainError } from '@crm/core/server/services/errors'
 import type { Database } from '../database'
-import { salesProspectMessages, salesProspects } from '../database/schema'
+import { salesProspectInbound, salesProspectMessages, salesProspects } from '../database/schema'
 import {
   classifyProspectReply,
   mailboxMissing,
@@ -22,7 +22,7 @@ import {
   type SendingHold,
 } from '../../shared/utils/prospect-desk'
 import { denverYmd, utcNowMs } from '../../shared/utils/time'
-import { readProspectDeskConfig, saveProspectDeskInternal } from './prospect-desk-settings'
+import { pauseProspectDeskUpdate, readProspectDeskConfig, saveProspectDeskInternal } from './prospect-desk-settings'
 import { createProspectAlerts, type ProspectAlertOptions, type ProspectAlerts } from './prospect-alerts'
 import { createSmtpImapMailbox, MailboxLoginError, SmtpSendError, type InboundMail, type ProspectMailbox, type SendOutcome } from './prospect-mailbox'
 import { markProspectDoNotContact, requalifyStoredProspects } from './prospects'
@@ -132,8 +132,11 @@ export async function runProspectTick(db: Database, options: {
 }
 
 async function pauseSending(db: Database, config: ProspectDeskConfig, reason: string, alerts: ProspectAlerts) {
-  await alerts.paused(reason)
-  return saveProspectDeskInternal(db, { ...config, senderPaused: true, senderPausedReason: reason }, null)
+  const alert = await alerts.paused(reason)
+  const { next, update } = pauseProspectDeskUpdate(db, config, reason)
+  // One transaction: if the alert cannot be saved, neither is the pause. This tick then stops, and the next one tries both again.
+  await db.batch([update, ...alert])
+  return next
 }
 
 async function deskTick(db: Database, nowMs: number, alerts: ProspectAlerts, givenMailbox?: ProspectMailbox) {
@@ -333,7 +336,10 @@ function nextTouchFor(config: ProspectDeskConfig, sequenceStartedAtMs: number, s
   return null
 }
 
-/** Saves one inbound mail. It can come again if the app stops before the mail is marked read. False when it is not ours. */
+/**
+ * Saves one inbound mail. It can come again if the app stops before the mail is marked read, so each one is
+ * recorded with its changes and applied only once. False when it is not ours or was already applied.
+ */
 async function applyInbound(db: Database, item: InboundMail, nowMs: number, alerts: ProspectAlerts) {
   const messages = await db.select().from(salesProspectMessages)
   // A reply names our Message-ID in its headers; a bounce often only quotes it in the body.
@@ -345,43 +351,59 @@ async function applyInbound(db: Database, item: InboundMail, nowMs: number, aler
   if (!match) {
     return false
   }
+  // The mail's own id; without one its text identifies it.
+  const identity = createHash('sha256').update(item.messageId || `${item.subject}\n${item.text}`).digest('hex')
+  const inboundKey = `${match.id}:${identity}`
+  const [applied] = await db.select({ id: salesProspectInbound.id }).from(salesProspectInbound)
+    .where(eq(salesProspectInbound.inboundKey, inboundKey)).limit(1)
+  if (applied) {
+    return false
+  }
   const kind = classifyProspectReply(item.subject, item.text)
   const stamp = nowDate(nowMs)
+  // Saved in the same transaction as the changes. The unique key undoes the lot if an overlapping tick got there first.
+  const record = db.insert(salesProspectInbound).values({ inboundKey, createdAt: stamp })
   if (kind === 'bounce') {
-    await db.update(salesProspectMessages).set({
-      delivery: 'bounced',
-      bouncedAt: stamp,
-      replyExcerpt: excerpt(item.text),
-    }).where(eq(salesProspectMessages.id, match.id))
-    await db.update(salesProspects).set({
-      outreachStatus: 'bounced',
-      nextTouchAt: null,
-      updatedAt: stamp,
-    }).where(eq(salesProspects.id, match.prospectId))
+    await db.batch([
+      record,
+      db.update(salesProspectMessages).set({
+        delivery: 'bounced',
+        bouncedAt: stamp,
+        replyExcerpt: excerpt(item.text),
+      }).where(eq(salesProspectMessages.id, match.id)),
+      db.update(salesProspects).set({
+        outreachStatus: 'bounced',
+        nextTouchAt: null,
+        updatedAt: stamp,
+      }).where(eq(salesProspects.id, match.prospectId)),
+    ])
   } else if (kind === 'unsubscribe') {
     await db.update(salesProspectMessages).set({
       replyExcerpt: excerpt(item.text),
       replyAt: stamp,
     }).where(eq(salesProspectMessages.id, match.id))
     await markProspectDoNotContact(db, match.prospectId)
+    // Last: stopping before this only repeats the same opt-out.
+    await record
   } else if (kind === 'out_of_office') {
     const [prospect] = await db.select().from(salesProspects).where(eq(salesProspects.id, match.prospectId)).limit(1)
     const base = prospect?.nextTouchAt?.getTime() ?? nowMs
-    await db.update(salesProspects).set({
-      nextTouchAt: new Date(base + 7 * 86_400_000),
-      updatedAt: stamp,
-    }).where(eq(salesProspects.id, match.prospectId))
+    await db.batch([
+      record,
+      db.update(salesProspects).set({
+        nextTouchAt: new Date(base + 7 * 86_400_000),
+        updatedAt: stamp,
+      }).where(eq(salesProspects.id, match.prospectId)),
+    ])
   } else {
     const alert = await alerts.reply({
       prospectId: match.prospectId,
-      outreachMessageId: match.id,
-      messageId: item.messageId,
-      subject: item.subject,
-      text: item.text,
+      inboundKey,
       excerpt: excerpt(item.text),
     })
     // One transaction: a reply is never stored without its alert.
     await db.batch([
+      record,
       db.update(salesProspectMessages).set({
         replyExcerpt: excerpt(item.text),
         replyAt: stamp,
