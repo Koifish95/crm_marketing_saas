@@ -48,6 +48,9 @@ const allDecommissioned = computed(() => (
   hasEnvironments.value
   && !!customer.value?.environments.every(env => env.lifecycleStatus === 'decommissioned')
 ))
+const firstSignIns = computed(() => (customer.value?.environments ?? []).filter(env => (
+  env.lifecycleStatus === 'ready' && env.firstSignIn === 'generated' && !env.firstSignInHandedOverAt
+)))
 const canRetry = computed(() => customerNeedsRetry(customer.value?.environments ?? []))
 const provisioning = computed(() => customerIsProvisioning(customer.value?.environments ?? []))
 
@@ -290,6 +293,13 @@ useHead({ title: computed(() => customer.value ? `Customer · ${customer.value.d
       :error="error || (!pending && !customer)"
       error-message="Customer not found in the current registry."
     >
+      <AppFirstSignIn
+        v-for="env in firstSignIns"
+        :key="env.id"
+        :env="env"
+        :label="`${env.productInstance?.displayName || 'Product'} ${env.displayName}`"
+        @done="refreshWorkspace"
+      />
       <AppWorkspaceTabs
         v-model="tab"
         :tabs="[...CUSTOMER_TABS]"

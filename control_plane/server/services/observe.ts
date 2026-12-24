@@ -98,6 +98,8 @@ export function toEnvironmentView(
     finalExpectedImage: row.finalExpectedImage || null,
     formerPublicHostname: row.formerPublicHostname || null,
     dataRemovedAt: row.dataRemovedAt || null,
+    firstSignIn: row.firstSignIn,
+    firstSignInHandedOverAt: row.firstSignInHandedOverAt || null,
   }
 }
 

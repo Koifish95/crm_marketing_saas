@@ -3,12 +3,15 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { ProductDefinition } from '../products/catalog'
 import { MARTIAL_ARTS_PRODUCT } from '../products/catalog'
+import { INITIAL_ACCESS_USERNAME } from '../../shared/utils/provision'
 import { publicOriginForHostname } from '../../shared/utils/public-hostname'
+import {
+  generateInitialAccessPassword,
+  isForbiddenBootstrapPassword,
+  SHARED_BOOTSTRAP_PASSWORD_REFUSED,
+} from '../../../packages/crm-core/lib/bootstrap-password'
 import { generateLeadIntakeKey } from './lead-intake-key'
 import { transactionalEmailEnv } from './transactional-email'
-
-export const INITIAL_ACCESS_USERNAME = 'admin'
-export const INITIAL_ACCESS_PASSWORD = 'setup'
 
 export function provisionedEnvAbsolutePath(envFileLocal: string, root = process.cwd()) {
   return isAbsolute(envFileLocal) ? envFileLocal : join(root, envFileLocal)
@@ -18,8 +21,13 @@ export function randomSessionPassword() {
   return randomBytes(24).toString('hex')
 }
 
+/** A random first password per environment, unless the caller supplies one. The old shared value is refused. */
 export function resolveInitialAccessPassword(explicit?: string) {
-  return explicit?.trim() || INITIAL_ACCESS_PASSWORD
+  const password = explicit?.trim() || generateInitialAccessPassword()
+  if (isForbiddenBootstrapPassword(password)) {
+    throw new Error(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
+  }
+  return password
 }
 
 function envLine(key: string, value: string | number) {

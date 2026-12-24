@@ -434,3 +434,10 @@ textarea {
 @media (max-width: 48rem) {
   .detail-grid { grid-template-columns: 1fr; }
 }
+.first-sign-in h2 { margin-top: 0; }
+.first-sign-in dd { margin: 0; }
+.first-sign-in code { overflow-wrap: anywhere; }
+.menu { position: relative; }
+.menu summary { display: inline-flex; align-items: center; list-style: none; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu-items { position: absolute; left: 0; z-index: 5; margin-top: 0.25rem; padding: 0.4rem; background: #fff; border: 1px solid #d7dee6; border-radius: 0.35rem; white-space: nowrap; }

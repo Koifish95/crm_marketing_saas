@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { renderProvisionedEnv } from '../../server/services/provision-env'
+import { isPermanentPasswordCompliant } from '../../../packages/crm-core/lib/password-policy'
+import { renderProvisionedEnv, resolveInitialAccessPassword } from '../../server/services/provision-env'
 
 describe('S4 provisioned env and compose', () => {
-  it('writes admin/setup, force-change, and unique volume names without renzo', () => {
+  it('writes the admin sign-in, force-change, and unique volume names without renzo', () => {
     const env = renderProvisionedEnv({
       composeProject: 'strategic-insights-prod',
       containerName: 'strategic-insights-prod-app',
@@ -31,7 +32,7 @@ describe('S4 provisioned env and compose', () => {
     expect(env.authPassword).toBe('UniquePass1!')
   })
 
-  it('uses admin/setup when no password is supplied', () => {
+  it('makes a different password for each environment when none is supplied', () => {
     const first = renderProvisionedEnv({
       composeProject: 'nova-bjj-prod',
       containerName: 'nova-bjj-prod-app',
@@ -58,10 +59,19 @@ describe('S4 provisioned env and compose', () => {
       timezone: 'America/Denver',
       sessionPassword: 'test-session-password-32-characters',
     })
-    expect(first.authPassword).toBe('setup')
-    expect(second.authPassword).toBe('setup')
-    expect(first.contents).toContain('NUXT_AUTH_PASSWORD="setup"')
+    expect(first.authPassword).not.toBe(second.authPassword)
+    for (const env of [first, second]) {
+      expect(isPermanentPasswordCompliant(env.authPassword)).toBe(true)
+      expect(env.contents).toContain(`NUXT_AUTH_PASSWORD="${env.authPassword}"`)
+      expect(env.contents).toContain('NUXT_AUTH_USERNAME="admin"')
+    }
     expect(first.contents).toContain('NUXT_AUTH_MUST_CHANGE_PASSWORD="true"')
+  })
+
+  it('refuses the old shared password', () => {
+    expect(() => resolveInitialAccessPassword('setup')).toThrow(/shared bootstrap password/)
+    expect(() => resolveInitialAccessPassword(' Setup ')).toThrow(/shared bootstrap password/)
+    expect(resolveInitialAccessPassword('')).not.toBe('setup')
   })
 
   it('uses a plain app name and Sales proposal dir for the Sales product', () => {

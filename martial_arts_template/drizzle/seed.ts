@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, isNotNull } from 'drizzle-orm'
 import { createDb, getDatabaseUrl } from '../server/database'
 import { appSettings, leadSources, lostReasons, programs, users } from '../server/database/schema'
 import { seedAccessCatalog } from '../server/services/access-rights'
@@ -13,7 +13,7 @@ import { hashStaffPassword } from '../server/services/password'
 import { utcNowMs } from '../shared/utils/time'
 import { loadLocalEnv } from '../server/utils/load-env'
 import { readAppEnv } from '@crm/core/shared/utils/app-env'
-import { isForbiddenBootstrapPassword } from '@crm/core/shared/utils/bootstrap-password'
+import { isForbiddenBootstrapPassword, SHARED_BOOTSTRAP_PASSWORD_REFUSED } from '@crm/core/shared/utils/bootstrap-password'
 
 export const BOOTSTRAP_PASSWORD_REQUIRED
   = 'NUXT_AUTH_PASSWORD is required to seed an admin user. Seed will not invent a default password.'
@@ -38,7 +38,7 @@ export function getBootstrapAdmin(env: NodeJS.Dict<string | undefined> = process
   const reset = env.NUXT_AUTH_RESET_PASSWORD === 'true'
   const mustChangePassword = env.NUXT_AUTH_MUST_CHANGE_PASSWORD === 'true'
   if (appEnv === 'production' && isForbiddenBootstrapPassword(password) && !mustChangePassword) {
-    throw new Error('Refusing universal bootstrap password "setup" as a permanent production password. Set NUXT_AUTH_MUST_CHANGE_PASSWORD=true for the initial admin/setup login.')
+    throw new Error(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
   }
   return { username, email, password, reset, mustChangePassword, appEnv }
 }
@@ -50,6 +50,16 @@ export async function seedDatabase(databaseUrl = getDatabaseUrl()) {
 
   try {
     await client.execute('PRAGMA foreign_keys = ON')
+
+    // Existing customer environments still carry the shared value in their settings file, and this seed runs on
+    // every container start. It must not stop them, and it must never write that value again.
+    const refuseSharedPassword = admin.appEnv === 'production' && isForbiddenBootstrapPassword(admin.password)
+    if (refuseSharedPassword) {
+      const [established] = await db.select({ id: users.id }).from(users).where(isNotNull(users.passwordHash)).limit(1)
+      if (!established || admin.reset) {
+        throw new Error(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
+      }
+    }
 
     const existingEarlyOutcomeSetting = await db.select().from(appSettings)
       .where(eq(appSettings.key, ALLOW_EARLY_TRIAL_OUTCOMES_KEY))
@@ -142,14 +152,14 @@ export async function seedDatabase(databaseUrl = getDatabaseUrl()) {
       ? [existingAdmin]
       : await db.select().from(users).where(eq(users.username, admin.username)).limit(1)
     const current = existingAdmin ?? existingByUsername
-    const shouldSetPassword = !current || !current.passwordHash || admin.reset
+    const shouldSetPassword = !refuseSharedPassword && (!current || !current.passwordHash || admin.reset)
 
     let passwordHash = current?.passwordHash ?? null
     if (shouldSetPassword) {
       passwordHash = await hashStaffPassword(admin.password)
     }
 
-    if (!current) {
+    if (!current && !refuseSharedPassword) {
       await db.insert(users).values({
         email: admin.email,
         username: admin.username,
@@ -162,7 +172,7 @@ export async function seedDatabase(databaseUrl = getDatabaseUrl()) {
         createdAt: now,
         updatedAt: now,
       })
-    } else {
+    } else if (current) {
       await db.update(users).set({
         username: current.username || admin.username,
         passwordHash: shouldSetPassword ? passwordHash : current.passwordHash,

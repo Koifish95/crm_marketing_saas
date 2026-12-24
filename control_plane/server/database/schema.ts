@@ -74,6 +74,9 @@ export const environments = sqliteTable('environments', {
   finalExpectedImage: text('final_expected_image'),
   formerPublicHostname: text('former_public_hostname'),
   dataRemovedAt: text('data_removed_at'),
+  /** 'generated': own first password, in the settings file only. 'shared': made before 2026-12-24. */
+  firstSignIn: text('first_sign_in').notNull().default('shared'),
+  firstSignInHandedOverAt: text('first_sign_in_handed_over_at'),
   createdAt: text('created_at').notNull(),
 }, table => [
   uniqueIndex('environments_slug_unique').on(table.slug),

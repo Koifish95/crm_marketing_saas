@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { createDb } from '../../server/database'
 import { migrateDatabase } from '../../server/database/migrate'
 import { users } from '../../server/database/schema'
+import { SHARED_BOOTSTRAP_PASSWORD_REFUSED } from '@crm/core/shared/utils/bootstrap-password'
 import { BOOTSTRAP_PASSWORD_REQUIRED, seedDatabase } from '../../drizzle/seed'
 import { verifyStaffPassword } from '../../server/services/password'
 
@@ -83,6 +84,7 @@ async function seedFresh(env: {
   await seedDatabase(url)
   const { client, db } = createDb(url)
   return {
+    url,
     db,
     async close() {
       client.close()
@@ -103,26 +105,55 @@ describe('M10A production bootstrap safety', () => {
       NUXT_AUTH_PASSWORD: 'setup',
       NUXT_AUTH_MUST_CHANGE_PASSWORD: 'false',
       NUXT_AUTH_RESET_PASSWORD: 'false',
-    })).rejects.toThrow(/permanent production password/)
+    })).rejects.toThrow(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
   })
 
-  it('seeds production admin/setup when the first login must change it', async () => {
-    const seeded = await seedFresh({
+  it('refuses setup in production also when the first login must change it', async () => {
+    await expect(seedFresh({
       APP_ENV: 'production',
       NODE_ENV: 'production',
       NUXT_AUTH_USERNAME: 'admin',
       NUXT_AUTH_PASSWORD: 'setup',
       NUXT_AUTH_MUST_CHANGE_PASSWORD: 'true',
       NUXT_AUTH_RESET_PASSWORD: 'false',
-    })
+    })).rejects.toThrow(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
+  })
+
+  it('still starts an existing environment that has setup in its settings, and never writes it again', async () => {
+    const existing = {
+      NODE_ENV: 'production',
+      NUXT_AUTH_USERNAME: 'admin',
+      NUXT_AUTH_EMAIL: 'admin@customer.local',
+      NUXT_AUTH_PASSWORD: 'setup',
+      NUXT_AUTH_MUST_CHANGE_PASSWORD: 'true',
+      NUXT_AUTH_RESET_PASSWORD: 'false',
+    }
+    // How environments made before this change were first seeded.
+    const ctx = await seedFresh({ ...existing, APP_ENV: 'dev' })
     try {
-      const [admin] = await seeded.db.select().from(users).where(eq(users.username, 'admin'))
-      expect(admin?.mustChangePassword).toBe(true)
-      expect(await verifyStaffPassword(admin!.passwordHash!, 'setup')).toBe(true)
+      const [before] = await ctx.db.select().from(users)
+      applyEnv({ ...existing, APP_ENV: 'production' })
+      await seedDatabase(ctx.url)
+      const after = await ctx.db.select().from(users)
+      expect(after).toHaveLength(1)
+      expect(after[0]).toMatchObject({
+        username: before!.username,
+        email: before!.email,
+        passwordHash: before!.passwordHash,
+        mustChangePassword: true,
+      })
+
+      await ctx.db.update(users).set({ username: 'owner', email: 'owner@customer.local' })
+      await seedDatabase(ctx.url)
+      expect((await ctx.db.select().from(users)).map(row => row.username)).toEqual(['owner'])
+
+      applyEnv({ ...existing, APP_ENV: 'production', NUXT_AUTH_RESET_PASSWORD: 'true' })
+      await expect(seedDatabase(ctx.url)).rejects.toThrow(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
     } finally {
-      await seeded.close()
+      await ctx.close()
     }
   })
+
   it('refuses to seed production when no password is configured', async () => {
     await expect(seedFresh({
       APP_ENV: 'production',

@@ -15,7 +15,7 @@ import {
 } from './provision-contract'
 import { listRegisteredEnvironments } from './registry'
 import { markLeadIntakeKeyPending } from './lead-intake-key'
-import { INITIAL_ACCESS_PASSWORD, INITIAL_ACCESS_USERNAME, renderProvisionedEnv, writeProvisionedEnvFile } from './provision-env'
+import { renderProvisionedEnv, writeProvisionedEnvFile } from './provision-env'
 import { requireLocalHostingNode } from './hosting-node'
 
 export class ProvisionError extends Error {
@@ -72,7 +72,6 @@ export async function insertNamedEnvironment(db: Database, input: {
   hostPort: number
   filesRoot?: string
   now?: string
-  authPassword?: string
 }) {
   await assertOneProdPerInstance(db, input.productInstanceId, input.names.type)
   const [slugHit] = await db.select().from(environments).where(eq(environments.slug, input.names.slug)).limit(1)
@@ -105,6 +104,7 @@ export async function insertNamedEnvironment(db: Database, input: {
     isolationMarker: input.names.isolationMarker,
     hostPort: input.hostPort,
     lifecycleStatus: 'provisioning',
+    firstSignIn: 'generated',
     createdAt: now,
   })
   const rendered = renderProvisionedEnv({
@@ -118,7 +118,6 @@ export async function insertNamedEnvironment(db: Database, input: {
     displayName: input.customer.displayName,
     adminEmail: input.customer.adminEmail,
     timezone: input.customer.timezone,
-    authPassword: input.authPassword,
     nodeKind: input.nodeKind,
     product,
   })
@@ -132,8 +131,6 @@ export async function insertNamedEnvironment(db: Database, input: {
     type: input.names.type,
     hostPort: input.hostPort,
     envFileLocal: envFile,
-    initialUsername: rendered.username,
-    initialPassword: rendered.authPassword,
   }
 }
 
@@ -263,8 +260,6 @@ export async function addProductInstance(db: Database, customerId: string, input
     type: string
     hostPort: number
     envFileLocal: string
-    initialUsername: string
-    initialPassword: string
   }[] = []
   for (const names of defaultEnvironmentPair(customer.slug, product.id)) {
     created.push(await insertNamedEnvironment(db, {
@@ -290,8 +285,6 @@ export async function addProductInstance(db: Database, customerId: string, input
     productInstanceId: instanceId,
     productId: product.id,
     displayName,
-    initialUsername: INITIAL_ACCESS_USERNAME,
-    initialPassword: INITIAL_ACCESS_PASSWORD,
     environments: created,
   }
 }

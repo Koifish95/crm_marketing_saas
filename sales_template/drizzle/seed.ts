@@ -1,7 +1,8 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNotNull } from 'drizzle-orm'
 import { seedAccessFramework } from '@crm/core/server/services/access-rights'
 import { hashStaffPassword } from '@crm/core/server/services/password'
 import { isNonProductionAppEnv, readAppEnv } from '@crm/core/shared/utils/app-env'
+import { isForbiddenBootstrapPassword, SHARED_BOOTSTRAP_PASSWORD_REFUSED } from '@crm/core/shared/utils/bootstrap-password'
 import { createDb, getDatabaseUrl } from '../server/database'
 import { salesAccounts, salesActivities, salesContacts, salesLeads, salesOpportunities, salesOpportunityLines, users, userRoles, userTypes, userTypeRoles } from '../server/database/schema'
 import { SEEDED_USER_ROLES, SEEDED_USER_ROLE_RIGHTS } from '../shared/utils/access-rights'
@@ -39,15 +40,25 @@ export async function seedDatabase(
   try {
     await client.execute('PRAGMA foreign_keys = ON')
 
+    // Existing customer environments still carry the shared value in their settings file, and this seed runs on
+    // every container start. It must not stop them, and it must never write that value again.
+    const refuseSharedPassword = admin.appEnv === 'production' && isForbiddenBootstrapPassword(admin.password)
+    if (refuseSharedPassword) {
+      const [established] = await db.select({ id: users.id }).from(users).where(isNotNull(users.passwordHash)).limit(1)
+      if (!established || admin.reset) {
+        throw new Error(SHARED_BOOTSTRAP_PASSWORD_REFUSED)
+      }
+    }
+
     const [existingAdmin] = await db.select().from(users).where(eq(users.email, admin.email)).limit(1)
     const current = existingAdmin
       ?? (await db.select().from(users).where(eq(users.username, admin.username)).limit(1))[0]
-    const shouldSetPassword = !current || !current.passwordHash || admin.reset
+    const shouldSetPassword = !refuseSharedPassword && (!current || !current.passwordHash || admin.reset)
     const passwordHash = shouldSetPassword
       ? await hashStaffPassword(admin.password)
-      : current.passwordHash
+      : current?.passwordHash ?? null
 
-    if (!current) {
+    if (!current && !refuseSharedPassword) {
       await db.insert(users).values({
         email: admin.email,
         username: admin.username,
@@ -60,13 +71,13 @@ export async function seedDatabase(
         createdAt,
         updatedAt: createdAt,
       })
-    } else if (admin.reset) {
+    } else if (current && admin.reset) {
       await db.update(users).set({
         passwordHash,
         mustChangePassword: admin.mustChangePassword,
         updatedAt: createdAt,
       }).where(eq(users.id, current.id))
-    } else {
+    } else if (current) {
       await db.update(users).set({
         username: current.username || admin.username,
         passwordHash: shouldSetPassword ? passwordHash : current.passwordHash,

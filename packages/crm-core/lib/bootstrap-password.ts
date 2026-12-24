@@ -3,6 +3,9 @@ import { isPermanentPasswordCompliant } from './password-policy'
 
 export const FORBIDDEN_BOOTSTRAP_PASSWORDS = ['setup'] as const
 
+export const SHARED_BOOTSTRAP_PASSWORD_REFUSED
+  = 'Refusing to seed production with the shared bootstrap password. Set NUXT_AUTH_PASSWORD to a password that only this environment uses.'
+
 export function normalizeBootstrapPassword(password: string) {
   return password.trim().toLowerCase()
 }

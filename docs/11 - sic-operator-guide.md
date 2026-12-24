@@ -61,7 +61,7 @@ pnpm lab:docker lab-acme-dev up
 
 Never `compose down -v`. Missing image: `pnpm lab:docker lab-acme-prod build` then `up`.
 
-Lab CRM URLs (S3): http://127.0.0.1:52040 (PROD), http://127.0.0.1:52050 (DEV). New environments start as `admin` / `setup` and must change that password on first login.
+Lab CRM URLs (S3): http://127.0.0.1:52040 (PROD), http://127.0.0.1:52050 (DEV). New environments start as `admin` with their own first password, shown under **First sign-in** on the environment page, and must change it on first login.
 
 ### Linux hosting node (live Nuxxion VPS; not official S7)
 
@@ -112,7 +112,7 @@ Customer workspace → **Products** → pick **Martial Arts** or **Sales** → *
 - Compose cwd = product template directory (`docker-compose.provisioned.yml`).
 - Host ports **52200–52999**.
 - New names: `{customer}-{productId}-{type}` (backfilled historical `{customer}-{type}` stay).
-- Initial login is `admin` / `setup` in the gitignored env file, with `NUXT_AUTH_MUST_CHANGE_PASSWORD=true`. First login opens `/account/password`. The Control Plane does not store the password they choose.
+- Initial login is `admin` with a random password made for that environment. When provisioning finishes, the customer page shows **First sign-in** for each new environment: address, user name, and password, each with Copy. Press **Show** for the password. First login opens `/account/password`. The Control Plane does not know the password they choose.
 - Wait until PROD and DEV are **healthy**. Image build can take minutes; you may leave the page.
 
 Retry on Failed/Provisioning **resumes the same rows and remounts the same volumes**. Failed rows keep `provision_error`. Same `(customer, product)` will not create a second instance.
@@ -278,9 +278,15 @@ Template triple on a laptop (`:5000/:5010/:5020`) is **not** the Control Plane f
 
 ## Initial administrator credentials
 
-Returned **once** at provision. Also in gitignored env + sidecar. Unique. First login forces `/account/password`.
+User name `admin`, and a random first password that only this environment has. First login forces `/account/password`.
 
-Never store the living password in Control Plane sqlite. `setup` is only the initial login and must be changed before normal CRM use.
+1. Open the environment (or the customer, right after provisioning) → **First sign-in** → **Show**, then copy the address, user name, and password.
+2. Give them to the customer administrator. The password works only until someone signs in and changes it.
+3. Press **Mark as handed over**. This hides the section and changes nothing in the environment. **More → First sign-in** on the environment page opens it again.
+
+The password is read from the environment's settings file on each Show. Never store it, or the living password, in Control Plane sqlite, tickets, or notes.
+
+Environments made before 2026-12-24 started with the earlier shared first sign-in. Their section shows no password. Confirm with the customer that it was changed.
 
 ---
 

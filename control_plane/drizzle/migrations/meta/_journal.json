@@ -71,6 +71,13 @@
       "when": 1791360000000,
       "tag": "0009_previous_release",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798070400000,
+      "tag": "0010_first_sign_in",
+      "breakpoints": true
     }
   ]
 }

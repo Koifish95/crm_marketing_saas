@@ -47,7 +47,7 @@ Today: no auth. Scott-only Platform Administrator until stated otherwise. Blocks
 
 How are bootstrap CRM credentials delivered to the customer admin?
 
-Today: `admin`/`setup` in a gitignored env file; must-change on new envs. Do not publish a hostname until changed.
+Today: `admin` with a random password per new environment, which the operator copies from **First sign-in** in the Control Plane and hands over; must-change on new envs. Do not publish a hostname until changed.
 
 ### NEAR-06
 
