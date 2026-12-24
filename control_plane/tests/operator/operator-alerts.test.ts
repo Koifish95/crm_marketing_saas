@@ -246,6 +246,21 @@ describe('operator alert emails', () => {
     expect(subjects()[1]).toBe('Fixed: Acme BJJ site down')
   })
 
+  it('holds a queued email and the nightly result until the operation is over', async () => {
+    environments = [environment(down)]
+    await check()
+    mailWorks = false
+    await later()
+    mailWorks = true
+    busy = new Set(['env-prod'])
+    nightly('UPLOAD_FAILED')
+    await later()
+    expect(mails).toEqual([])
+    busy = new Set()
+    await later()
+    expect(subjects()).toEqual(['Acme BJJ site down', 'Nightly off-host copy failed'])
+  })
+
   it('ignores an operation that starts while the check is running', async () => {
     environments = [environment({ lastBackup: null })]
     let calls = 0
@@ -480,15 +495,20 @@ describe('alert sources', () => {
     expect(nightlyOffhostAlert([environment({ lifecycleStatus: 'archived' })], { statusDir: statusDir(), nightlyJob: true })).toBeNull()
   })
 
-  it('reports a failed off-host copy when the only production environment was stopped by the operator', async () => {
-    environments = [environment({ status: 'stopped', runtime: 'stopped', operatorStoppedAt: new Date(START).toISOString() })]
+  it('emails nothing about the off-host copy when the operator stopped every production environment, but keeps it on the page', async () => {
+    const stopped = environment({ status: 'stopped', runtime: 'stopped', operatorStoppedAt: new Date(START).toISOString() })
+    environments = [stopped]
     nightly('UPLOAD_FAILED')
-    await runAlertCheck(connection.db, deps())
-    expect(mails.map(mail => mail.subject)).toEqual([expect.stringContaining('off-host copy failed')])
-    nightly('OK dr:x')
-    clock += 5 * MINUTE
-    await runAlertCheck(connection.db, deps())
-    expect(mails[1]?.text).toContain('Fixed: Nightly off-host copy failed')
+    await check()
+    await later()
+    expect(mails).toEqual([])
+    vi.stubEnv('SIC_BACKUP_STATUS_DIR', statusDir())
+    expect((await needsAttentionAlerts(connection.db, environments)).alerts.map(alert => alert.message))
+      .toEqual([expect.stringContaining('The nightly off-host copy failed')])
+    // One that runs is enough to be told.
+    environments = [stopped, environment({ id: 'env-other' })]
+    await later()
+    expect(subjects()).toEqual(['Nightly off-host copy failed'])
   })
 
   it('probes the public address by status and names only an error code', async () => {

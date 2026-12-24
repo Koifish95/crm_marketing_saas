@@ -5,7 +5,7 @@ import { operatorAlerts, type FleetEnvironment, type OperatorAlert } from '../..
 import { createStableId } from '../../shared/utils/ids'
 import { ALERT_CHECK_STALE_MS, isWatchedProduction, type OperatorAlertingStatus } from '../../shared/utils/operator-alerts'
 import { certificateAlerts, hasPublicEdge } from './certificate-alerts'
-import { inspectRequestedStop } from './docker-runtime'
+import { observeRequestedStop } from './docker-runtime'
 import { environmentsInOperation } from './environment-operations'
 import { controlPlaneDisk } from './host-disk'
 import { observeRegisteredEnvironments } from './observe'
@@ -21,6 +21,7 @@ const STATE_ID = 'operator'
 
 type ProblemKind = 'outage' | 'public' | 'backup' | 'offhost' | 'certificate' | 'disk'
 type ProblemRow = typeof operatorAlertProblems.$inferSelect
+type OnHold = (row: { environmentId: string | null, kind: string }) => boolean
 export type Problem = { key: string, environmentId: string | null, kind: ProblemKind, title: string, detail: string }
 
 const LOOK_FIRST: Record<ProblemKind, string> = {
@@ -36,7 +37,7 @@ export type AlertCheckDeps = {
   now: () => number
   observe: () => Promise<FleetEnvironment[]>
   /** When Docker shows that a stopped container was stopped on purpose, else null. */
-  requestedStop: (env: FleetEnvironment) => string | null
+  requestedStop: (env: FleetEnvironment) => string | null | Promise<string | null>
   /** Null when this machine serves no public addresses. */
   probePublic: ((hostname: string) => Promise<PublicAddressProbe>) | null
   certificates: (environments: readonly FleetEnvironment[], now: number) => OperatorAlert[]
@@ -51,7 +52,7 @@ export function liveAlertCheckDeps(db: Database): AlertCheckDeps {
   return {
     now: Date.now,
     observe: () => observeRegisteredEnvironments(db),
-    requestedStop: env => inspectRequestedStop(env.containerName, [env.containerName]),
+    requestedStop: env => observeRequestedStop(env.containerName, [env.containerName]),
     probePublic: hasPublicEdge() ? probePublicAddress : null,
     certificates: (environments, now) => certificateAlerts(environments, { now }),
     nightlyOffhost: (environments, now) => nightlyOffhostAlert(environments, { now }),
@@ -244,8 +245,8 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
   const state = await alertState(db)
   const all = await adoptEarlierStops(db, await deps.observe(), state?.operatorStopsSince, deps.requestedStop)
   const watched = all.filter(isWatchedProduction)
-  // The nightly job also copies stopped environments, so its result counts even when none is watched.
-  const found = await findProblems(watched, deps.nightlyOffhost(all, deps.now()), deps, deps.now())
+  // The nightly job also copies stopped environments. When only those are left, a failed copy stays on the page.
+  const found = await findProblems(watched, deps.nightlyOffhost(watched, deps.now()), deps, deps.now())
   // Read again: an operation may have started, or finished, while the checks were running.
   const busy = new Set([...busyBefore, ...deps.inOperation()])
   for (const env of watched) {
@@ -259,6 +260,10 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
       await clearOperatorStop(db, env.id, env.operatorStoppedAt)
     }
   }
+  const copied = watched.filter(isCopiedNightly)
+  const copiesHeld = copied.length > 0 && copied.every(env => busy.has(env.id))
+  /** News about an environment waits for its operation; news about the nightly copy when that is true for all it copies. */
+  const onHold: OnHold = row => row.environmentId ? busy.has(row.environmentId) : row.kind === 'offhost' && copiesHeld
   const failedProvision = new Set(watched.filter(env => env.lifecycleStatus === 'failed').map(env => env.id))
   const watchedIds = new Set(watched.map(env => env.id))
   const now = deps.now()
@@ -270,7 +275,7 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
     const problem = found.get(row.problemKey)
     found.delete(row.problemKey)
     const told = Boolean(row.attemptedAt)
-    if (row.environmentId && busy.has(row.environmentId)) {
+    if (onHold(row)) {
       // An announced problem waits for the operation to finish. A half-counted outage starts over.
       if (!told && isOutage(row.kind)) {
         await deleteRow(db, row.id)
@@ -296,11 +301,11 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
       await deleteRow(db, row.id)
       continue
     }
-    const stillWatched = row.environmentId ? watchedIds.has(row.environmentId) : row.kind !== 'offhost' || all.some(isCopiedNightly)
+    const stillWatched = row.environmentId ? watchedIds.has(row.environmentId) : row.kind !== 'offhost' || copied.length > 0
     await updateRow(db, row.id, { endedAt: iso(now), endReason: stillWatched ? 'fixed' : 'not_watched' })
   }
   for (const problem of found.values()) {
-    if (problem.environmentId && (busy.has(problem.environmentId) || failedProvision.has(problem.environmentId))) {
+    if (onHold(problem) || (problem.environmentId && failedProvision.has(problem.environmentId))) {
       continue
     }
     const { key, ...rest } = problem
@@ -313,7 +318,7 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
     })
   }
   await saveState(db, { lastCheckAt: iso(now) })
-  return await sendDueEmail(db, deps, now, busy)
+  return await sendDueEmail(db, deps, now, onHold)
 }
 
 type StoredEmail = typeof operatorAlertEmails.$inferSelect
@@ -322,7 +327,7 @@ function reported(email: StoredEmail) {
   return JSON.parse(email.problems) as { id: string, phase: Phase }[]
 }
 
-async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, busy: ReadonlySet<string>) {
+async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, onHold: OnHold) {
   const { config } = operatorEmailConfig(deps.env)
   const [unsent] = await db.select().from(operatorAlertEmails).limit(1)
   if (!config) {
@@ -335,11 +340,17 @@ async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, bus
     }
     return { sent: false }
   }
+  if (unsent) {
+    const ids = reported(unsent).map(item => item.id)
+    if ((await db.select().from(operatorAlertProblems).where(inArray(operatorAlertProblems.id, ids))).some(onHold)) {
+      return { sent: false }
+    }
+  }
   // An email that may have arrived is finished first, unchanged. Newer news goes in the next one.
   if (unsent && !await deliver(db, deps, unsent, config, now)) {
     return { sent: false }
   }
-  const messages = dueMessages(await db.select().from(operatorAlertProblems), now, busy)
+  const messages = dueMessages(await db.select().from(operatorAlertProblems), now, onHold)
   if (messages.length === 0) {
     return { sent: Boolean(unsent) }
   }
@@ -359,12 +370,12 @@ async function sendDueEmail(db: Database, deps: AlertCheckDeps, now: number, bus
   return { sent: await deliver(db, deps, email, config, now) }
 }
 
-function dueMessages(rows: readonly ProblemRow[], now: number, busy: ReadonlySet<string>) {
+function dueMessages(rows: readonly ProblemRow[], now: number, onHold: OnHold) {
   const messages: Message[] = []
   for (const row of rows) {
     if (row.endedAt) {
       messages.push({ row, phase: 'end' })
-    } else if (row.environmentId && busy.has(row.environmentId)) {
+    } else if (onHold(row)) {
       continue
     } else if (!row.announcedAt) {
       if (isConfirmed(row)) {

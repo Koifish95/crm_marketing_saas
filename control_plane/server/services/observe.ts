@@ -1,5 +1,5 @@
 import type { Database } from '../database'
-import { INSPECT_TIMEOUT_MS, inspectRegisteredContainer, inspectRegisteredImage, type RuntimeState } from './docker-runtime'
+import { observeRegisteredContainer, observeRegisteredImage, type RuntimeState } from './docker-runtime'
 import { latestBackupsByEnvironment, summarizeBackup } from './fleet-backup'
 import { combineStatus, probeRegisteredHealth } from './health'
 import { environmentHeadline, listRegisteredEnvironments } from './registry'
@@ -19,13 +19,13 @@ export async function observeRegisteredEnvironments(db: Database) {
       }))
       continue
     }
-    const runtime = inspectRegisteredContainer(row.containerName, registeredNames, INSPECT_TIMEOUT_MS)
+    const runtime = await observeRegisteredContainer(row.containerName, registeredNames)
     const health = runtime === 'running' || runtime === 'unknown'
       ? await probeRegisteredHealth(row.healthUrl, registeredHealth)
       : { ok: false as const, error: 'not running' }
     const last = backups.get(row.id)
     const runningImage = runtime === 'running'
-      ? inspectRegisteredImage(row.containerName, registeredNames)
+      ? await observeRegisteredImage(row.containerName, registeredNames)
       : null
     views.push(toEnvironmentView(row, runtime, health.ok, health.error, last ? summarizeBackup(last) : null, {
       warnings: health.warnings,

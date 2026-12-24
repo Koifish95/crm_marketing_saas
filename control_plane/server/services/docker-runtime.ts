@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 
 const CONTAINER_NAME = /^[a-z0-9][a-z0-9-]{2,62}$/
 
-/** For looking only: the alert check inspects every 5 minutes, and a hung Docker must not block the Control Plane. */
-export const INSPECT_TIMEOUT_MS = 10_000
+/** For looking only: a Docker that hangs is given up on. */
+const LOOK_TIMEOUT_MS = 10_000
 
 export type RuntimeState = 'running' | 'stopped' | 'missing' | 'unknown'
 
@@ -31,15 +31,31 @@ export function runtimeFromInspect(status: number, stdout: string, stderr: strin
   return 'unknown'
 }
 
-/** Without `timeout` it waits for Docker's answer. Work that changes or copies data must not act on a guess. */
-export function inspectRegisteredContainer(containerName: string, registered: readonly string[], timeout?: number): RuntimeState {
+/** Waits for Docker's answer: work that changes or copies data must not act on a guess. */
+export function inspectRegisteredContainer(containerName: string, registered: readonly string[]): RuntimeState {
   assertRegisteredContainerName(containerName, registered)
   const result = spawnSync('docker', ['inspect', '-f', '{{.State.Running}}', containerName], {
     encoding: 'utf8',
     windowsHide: true,
-    timeout,
   })
   return runtimeFromInspect(result.status ?? 1, result.stdout ?? '', result.stderr ?? '')
+}
+
+/** For looking: the Control Plane keeps answering while Docker does, because the alert check does this by itself. */
+function inspectForLooking(containerName: string, registered: readonly string[], format: string) {
+  assertRegisteredContainerName(containerName, registered)
+  return new Promise<{ status: number, stdout: string, stderr: string }>((resolve) => {
+    execFile('docker', ['inspect', '-f', format, containerName], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: LOOK_TIMEOUT_MS,
+    }, (error, stdout, stderr) => resolve({ status: error ? 1 : 0, stdout, stderr }))
+  })
+}
+
+export async function observeRegisteredContainer(containerName: string, registered: readonly string[]): Promise<RuntimeState> {
+  const result = await inspectForLooking(containerName, registered, '{{.State.Running}}')
+  return runtimeFromInspect(result.status, result.stdout, result.stderr)
 }
 
 /**
@@ -56,28 +72,18 @@ export function requestedStopFromInspect(stdout: string) {
   return new Date(stoppedAt).toISOString()
 }
 
-export function inspectRequestedStop(containerName: string, registered: readonly string[]) {
-  assertRegisteredContainerName(containerName, registered)
+export async function observeRequestedStop(containerName: string, registered: readonly string[]) {
   const format = '{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}|{{.State.FinishedAt}}|{{.State.Error}}'
-  const result = spawnSync('docker', ['inspect', '-f', format, containerName], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: INSPECT_TIMEOUT_MS,
-  })
-  return result.status === 0 ? requestedStopFromInspect(result.stdout || '') : null
+  const result = await inspectForLooking(containerName, registered, format)
+  return result.status === 0 ? requestedStopFromInspect(result.stdout) : null
 }
 
-export function inspectRegisteredImage(containerName: string, registered: readonly string[]) {
-  assertRegisteredContainerName(containerName, registered)
-  const result = spawnSync('docker', ['inspect', '-f', '{{.Image}} {{.Config.Image}}', containerName], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: INSPECT_TIMEOUT_MS,
-  })
+export async function observeRegisteredImage(containerName: string, registered: readonly string[]) {
+  const result = await inspectForLooking(containerName, registered, '{{.Image}} {{.Config.Image}}')
   if (result.status !== 0) {
     return null
   }
-  const [imageId, imageName] = (result.stdout || '').trim().split(/\s+/, 2)
+  const [imageId, imageName] = result.stdout.trim().split(/\s+/, 2)
   if (!imageId) {
     return null
   }

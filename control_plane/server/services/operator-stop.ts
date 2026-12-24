@@ -78,11 +78,11 @@ export async function adoptEarlierStops(
   db: Database,
   rows: readonly FleetEnvironment[],
   since: string | null | undefined,
-  requestedStop: (env: FleetEnvironment) => string | null,
+  requestedStop: (env: FleetEnvironment) => string | null | Promise<string | null>,
 ) {
   const adopted: FleetEnvironment[] = []
   for (const env of rows) {
-    const stoppedAt = since && env.status === 'stopped' && !env.operatorStoppedAt ? requestedStop(env) : null
+    const stoppedAt = since && env.status === 'stopped' && !env.operatorStoppedAt ? await requestedStop(env) : null
     if (!since || !stoppedAt || Date.parse(stoppedAt) >= Date.parse(since)) {
       adopted.push(env)
       continue

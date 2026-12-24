@@ -173,7 +173,7 @@ To turn it off, remove the line and restart. Without a recipient or a sender not
 - Only on the page, never emailed: DEV and other non-PROD environments, release differences, failed provisioning, and a manual backup that has no off-host copy yet.
 - Only a stop from the Control Plane (Stop, bulk Stop, Deactivate, Archive) counts as stopped on purpose. A container that crashed, or that you stopped with Docker on the host, is reported as down. To clear that for one you want stopped: **Start** it, then **Stop** it here.
 - Stops made before this update are recognised too. The event log is not complete enough to tell, so the first check asks Docker: Docker restarts a crashed app by itself, so an app that stayed stopped was stopped by someone. One that Docker could not start is still reported.
-- Nothing is raised for a stopped, archived or decommissioned environment, for an inactive customer, or during a provision, upgrade, restore, rollback, relaunch, release pin or key rotation (and 2 minutes after it). The nightly off-host copy is the exception: it still copies a stopped production environment, so a failed copy is reported.
+- Nothing is raised for a stopped, archived or decommissioned environment, for an inactive customer, or during a provision, upgrade, restore, rollback, relaunch, release pin or key rotation (and 2 minutes after it). An email that waits to be sent again also waits for that. The nightly off-host copy also copies stopped production environments; when you stopped all of them, a failed copy shows on the page and is not emailed.
 - If no check has run for 15 minutes, the dashboard says so. Check `journalctl -u sic-control-plane -n 80`.
 
 ---
