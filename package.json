@@ -7,7 +7,7 @@
   },
   "scripts": {
     "vps": "node tools/vps.mjs",
-    "test:tools": "node --test tools/vps.test.mjs"
+    "test:tools": "node --test \"tools/*.test.mjs\""
   },
   "dependencies": {
     "tslib": "^2.8.1"
