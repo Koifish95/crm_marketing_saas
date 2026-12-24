@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { companyName, productName } from '~~/shared/site'
+import { companyName, legalRobotsContent, productName } from '~~/shared/site'
 
 usePageMeta(
   'Terms',
   'Draft terms for the Nuxxion marketing site. Requesting a demo is not a customer agreement.',
 )
+
+const robots = legalRobotsContent()
+if (robots) {
+  useHead({ meta: [{ name: 'robots', content: robots }] })
+}
 </script>
 
 <template>
