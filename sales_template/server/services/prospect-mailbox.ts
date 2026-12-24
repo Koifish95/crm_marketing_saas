@@ -12,6 +12,8 @@ export type OutboundMail = {
 }
 
 export type InboundMail = {
+  /** The mailbox's own number for this mail: the same each time it is read, different for every mail. */
+  uid?: string
   messageId: string | null
   inReplyTo: string | null
   subject: string
@@ -384,6 +386,7 @@ export async function readUnseenOutreach(
       const headers = splitAt >= 0 ? raw.slice(0, splitAt) : raw
       const text = splitAt >= 0 ? raw.slice(splitAt).trim() : ''
       await handle({
+        uid,
         messageId: headerValue(headers, 'message-id'),
         inReplyTo: headerValue(headers, 'in-reply-to') ?? headerValue(headers, 'references'),
         subject: headerValue(headers, 'subject') ?? '',

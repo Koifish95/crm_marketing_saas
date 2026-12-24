@@ -78,8 +78,8 @@ async function emailed(name = 'Reply Plumbing') {
   const id = await add(name, true)
   const mailbox = createFixtureMailbox()
   expect((await tick(MON_1000, mailbox)).sent).toBe(1)
-  const answer = (subject: string, text: string, messageId: string | null = '<r1@example>') =>
-    mailbox.pushInbound({ messageId, inReplyTo: mailbox.sent[0]!.messageId, subject, text })
+  const answer = (subject: string, text: string, messageId: string | null = '<r1@example>', uid?: string) =>
+    mailbox.pushInbound({ uid, messageId, inReplyTo: mailbox.sent[0]!.messageId, subject, text })
   return { id, mailbox, answer }
 }
 
@@ -237,6 +237,18 @@ describe('a restart around a reply', () => {
     expect(await nextTouch()).toBe(before + 14 * DAY)
   })
 
+  it('keeps two mails apart when they say the same and have no id of their own', async () => {
+    const { mailbox, answer } = await emailed()
+    answer('Re: hello', 'Call me', null, '7')
+    await expect(tick(MON_1000 + MINUTE, stopsBeforeRead(mailbox))).rejects.toThrow('stopped')
+    // The first one again, then a second mail with the same words.
+    await tick(MON_1000 + 2 * MINUTE, mailbox)
+    expect(sent).toHaveLength(1)
+    answer('Re: hello', 'Call me', null, '8')
+    await tick(MON_1000 + 20 * MINUTE, mailbox)
+    expect(sent).toHaveLength(2)
+  })
+
   it('does not count a bounce again when it is read again the next day', async () => {
     const { id, mailbox, answer } = await emailed()
     answer('Mail delivery failed', 'Address not found', '<bounce@example>')
@@ -284,9 +296,9 @@ describe('a restart around a reply', () => {
       expect(log).toEqual([])
       await read(async (message) => {
         await new Promise(resolve => setTimeout(resolve, 20))
-        log.push(`saved ${message.messageId}`)
+        log.push(`saved ${message.uid} ${message.messageId}`)
       })
-      expect(log).toEqual(['saved <r1@example>', 'A5 UID STORE 7 +FLAGS (\\Seen)'])
+      expect(log).toEqual(['saved 7 <r1@example>', 'A5 UID STORE 7 +FLAGS (\\Seen)'])
     } finally {
       server.close()
     }

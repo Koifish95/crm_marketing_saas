@@ -351,8 +351,8 @@ async function applyInbound(db: Database, item: InboundMail, nowMs: number, aler
   if (!match) {
     return false
   }
-  // The mail's own id; without one its text identifies it.
-  const identity = createHash('sha256').update(item.messageId || `${item.subject}\n${item.text}`).digest('hex')
+  // The mail's own id. Without one, its number in the mailbox tells two mails with the same words apart.
+  const identity = createHash('sha256').update(item.messageId || `${item.uid ?? ''}\n${item.subject}\n${item.text}`).digest('hex')
   const inboundKey = `${match.id}:${identity}`
   const [applied] = await db.select({ id: salesProspectInbound.id }).from(salesProspectInbound)
     .where(eq(salesProspectInbound.inboundKey, inboundKey)).limit(1)
