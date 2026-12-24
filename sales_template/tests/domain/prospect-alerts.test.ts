@@ -337,6 +337,34 @@ describe('pause email', () => {
     expect(sent.map(mail => mail.subject)).toEqual(['Prospect sending is paused'])
   })
 
+  /** Runs `save` while the desk is waiting for the mail server, which then refuses the login. */
+  const refusedAfter = (stage: string, save: () => Promise<unknown>): ProspectMailbox => ({
+    ...createFixtureMailbox(),
+    ...(stage === 'reading'
+      ? { poll: async () => {
+          await save()
+          throw new MailboxLoginError()
+        } }
+      : { send: async () => {
+          await save()
+          throw new SmtpSendError('not_sent', 'auth', 'SMTP login failed. 535')
+        } }),
+  })
+
+  it.each(['reading', 'sending'])('keeps settings saved while a login is being refused, when %s', async (stage) => {
+    await add('Waiting Plumbing', true)
+    await tick(MON_1000, refusedAfter(stage, () => writeProspectDeskConfig(dbHandle.db, { postalAddress: '2 New St, Ogden, UT 84401' }, null))).catch(() => {})
+    expect(await readProspectDeskConfig(dbHandle.db)).toMatchObject({ senderPaused: true, postalAddress: '2 New St, Ogden, UT 84401' })
+    expect(sent.map(mail => mail.subject)).toEqual(['Prospect sending is paused'])
+  })
+
+  it.each(['reading', 'sending'])('does not pause for an old password when a new one was just saved, when %s', async (stage) => {
+    await add('Waiting Plumbing', true)
+    await tick(MON_1000, refusedAfter(stage, () => writeProspectDeskConfig(dbHandle.db, { mailboxPassword: 'the-new-one' }, null))).catch(() => {})
+    expect(await readProspectDeskConfig(dbHandle.db)).toMatchObject({ senderPaused: false, mailboxPassword: 'the-new-one' })
+    expect(sent).toHaveLength(0)
+  })
+
   it.each(['the bounce line', 'a login refused while reading', 'a login refused while sending'])('saves neither the pause nor its email when the alert cannot be saved, then both on the next tick: %s', async (cause) => {
     const { mailbox: working, answer } = await emailed()
     await add('Waiting Plumbing', true)

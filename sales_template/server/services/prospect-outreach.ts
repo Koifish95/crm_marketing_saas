@@ -139,6 +139,15 @@ async function pauseSending(db: Database, config: ProspectDeskConfig, reason: st
   return next
 }
 
+/** Pauses after the mail server refused the login in `tried`. One saved since then has not failed yet: the next tick tries it. */
+async function pauseForLogin(db: Database, tried: ProspectDeskConfig, alerts: ProspectAlerts) {
+  const latest = await readProspectDeskConfig(db)
+  const sameLogin = latest.mailboxUsername === tried.mailboxUsername && latest.mailboxPassword === tried.mailboxPassword
+  if (sameLogin && !latest.senderPaused) {
+    await pauseSending(db, latest, LOGIN_FAILED_REASON, alerts)
+  }
+}
+
 async function deskTick(db: Database, nowMs: number, alerts: ProspectAlerts, givenMailbox?: ProspectMailbox) {
   const config = await readProspectDeskConfig(db)
   if (!config.enabled) {
@@ -152,8 +161,8 @@ async function deskTick(db: Database, nowMs: number, alerts: ProspectAlerts, giv
     })
   } catch (error) {
     // Reading replies logs in before sending does, so a wrong password shows up here first.
-    if (error instanceof MailboxLoginError && !config.senderPaused) {
-      await pauseSending(db, config, LOGIN_FAILED_REASON, alerts)
+    if (error instanceof MailboxLoginError) {
+      await pauseForLogin(db, config, alerts)
     }
     throw error
   }
@@ -299,7 +308,7 @@ async function sendTouch(
       await db.delete(salesProspectMessages).where(eq(salesProspectMessages.providerMessageId, providerMessageId))
       if (error instanceof SmtpSendError && error.stage === 'auth') {
         // Retrying a wrong password every tick can get the mailbox locked.
-        await pauseSending(db, config, LOGIN_FAILED_REASON, alerts)
+        await pauseForLogin(db, config, alerts)
       }
     } else {
       await db.update(salesProspectMessages).set({
