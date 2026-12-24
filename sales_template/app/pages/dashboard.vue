@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { NuxtLink } from '#components'
 import { REPORT_RANGE_PRESETS } from '#shared/utils/catalog'
-import { activityTypeLabel, leadStageLabel, opportunityStageLabel } from '#shared/utils/pipeline'
+import { leadWaitingText, smsHref, telHref } from '#shared/utils/lead-triage'
+import { activityTypeLabel, opportunityStageLabel } from '#shared/utils/pipeline'
 
 definePageMeta({
   layout: 'internal',
@@ -59,7 +60,20 @@ type Dashboard = {
       nextActivity: { description: string, type: string, dueAt: string | Date | null, bucket: string } | null
     }>
   }
+  waitingLeads?: {
+    total: number
+    items: Array<{
+      id: number
+      displayName: string
+      askedAbout: string
+      createdAt: string | Date | null
+      phone: string | null
+    }>
+  }
 }
+
+const { user } = useUserSession()
+const canSeeLeads = computed(() => user.value?.role === 'ADMIN' || user.value?.role === 'STAFF')
 
 const preset = ref('this_month')
 const start = ref('')
@@ -86,8 +100,37 @@ function dueLabel(value: string | Date | null) {
   if (!value) {
     return 'No due date'
   }
-  return new Date(value).toLocaleString()
+  return new Date(value).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
 }
+
+const nowMs = ref<number | null>(null)
+onMounted(() => {
+  nowMs.value = Date.now()
+})
+
+function waitingLabel(createdAt: string | Date | null) {
+  if (nowMs.value === null) {
+    return ''
+  }
+  const waiting = leadWaitingText(createdAt, nowMs.value)
+  return waiting ? `Waiting ${waiting}` : ''
+}
+
+const showMonthly = computed(() => {
+  const d = data.value
+  if (!d) {
+    return false
+  }
+  return d.current.openPipelineMrrCents !== 0 || d.period.wonMrrCents !== 0
+})
+
+const waitingLeadsPath = '/leads?stage=new&screening=real'
 
 function recordLink(activity: WorkActivity) {
   if (activity.opportunityId) {
@@ -121,7 +164,7 @@ const metricGroups = computed(() => {
   }
   return [
     {
-      title: 'Leads (current)',
+      title: 'Leads now',
       to: '/leads',
       rows: [
         { label: 'New', value: d.current.leadsByStage.new },
@@ -149,12 +192,12 @@ const metricGroups = computed(() => {
         { label: 'Won / Lost', value: `${d.period.wonCount} / ${d.period.lostCount}` },
         { label: 'Win rate', value: pct(d.period.winRate) },
         { label: 'Won one-time', value: usd(d.period.wonOneTimeCents) },
-        { label: 'Won MRR', value: usd(d.period.wonMrrCents) },
+        ...(showMonthly.value ? [{ label: 'Won per month', value: usd(d.period.wonMrrCents) }] : []),
       ],
-      note: `Lead → Opportunity ${pct(d.period.leadToOpportunity)} (simple operational metric, not a cohort funnel)`,
+      note: `Lead to job ${pct(d.period.leadToOpportunity)}`,
     },
     {
-      title: 'Proposals (current)',
+      title: 'Proposals now',
       to: '/proposals',
       span: 'sm:col-span-3',
       wide: true,
@@ -184,7 +227,7 @@ const presetLabel: Record<string, string> = {
   <section class="space-y-6">
     <AppPageHeader
       title="Dashboard"
-      description="Start with overdue and due-today work. Reporting below is operational, not ROI. Outbound work starts as Company → Contacts → Opportunity."
+      description="New website requests come first. Then overdue work and what is due today."
     />
     <AppAlert v-if="error">
       Could not load the dashboard. Check the reporting period below, or refresh and try again.
@@ -194,6 +237,78 @@ const presetLabel: Record<string, string> = {
       label="Loading dashboard"
     />
     <template v-else-if="data">
+      <template v-if="canSeeLeads && data.waitingLeads">
+        <p
+          v-if="!data.waitingLeads.total"
+          class="text-sm text-muted"
+        >
+          No new leads waiting for a first call.
+        </p>
+        <AppPanel
+          v-else
+          title="New leads waiting"
+        >
+          <template #actions>
+            <NuxtLink
+              :to="waitingLeadsPath"
+              class="text-sm font-medium text-brand-700"
+            >
+              See waiting leads
+            </NuxtLink>
+          </template>
+          <SalesRowGroup
+            as="ul"
+            title="Waiting for a first call"
+            :count="data.waitingLeads.total"
+          >
+            <li
+              v-for="lead in data.waitingLeads.items"
+              :key="lead.id"
+              class="sales-row"
+            >
+              <div class="w-full min-w-0 space-y-1.5">
+                <NuxtLink
+                  :to="`/leads/${lead.id}`"
+                  class="sales-row-title [overflow-wrap:anywhere] hover:underline"
+                >
+                  {{ lead.displayName }}
+                </NuxtLink>
+                <p class="sales-row-meta [overflow-wrap:anywhere]">
+                  {{ lead.askedAbout }}
+                  <span v-if="waitingLabel(lead.createdAt)"> · {{ waitingLabel(lead.createdAt) }}</span>
+                </p>
+                <div
+                  v-if="lead.phone"
+                  class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+                >
+                  <a
+                    :href="telHref(lead.phone)"
+                    class="inline-flex min-h-11 items-center text-brand-700 underline-offset-2 hover:underline sm:min-h-0"
+                    :aria-label="`Call ${lead.displayName}`"
+                  >Call</a>
+                  <a
+                    :href="smsHref(lead.phone)"
+                    class="inline-flex min-h-11 items-center text-brand-700 underline-offset-2 hover:underline sm:min-h-0"
+                    :aria-label="`Text ${lead.displayName}`"
+                  >Text</a>
+                </div>
+              </div>
+            </li>
+          </SalesRowGroup>
+          <p
+            v-if="data.waitingLeads.total > data.waitingLeads.items.length"
+            class="mt-3 text-sm"
+          >
+            <NuxtLink
+              :to="waitingLeadsPath"
+              class="font-medium text-brand-700"
+            >
+              {{ data.waitingLeads.total - data.waitingLeads.items.length }} more waiting
+            </NuxtLink>
+          </p>
+        </AppPanel>
+      </template>
+
       <div class="stat-grid">
         <NuxtLink
           to="/activities?queue=overdue"
@@ -369,7 +484,7 @@ const presetLabel: Record<string, string> = {
 
     <AppPanel
       title="Reporting"
-      description="Date range applies to period outcomes, source wins, and campaign wins. Pipeline and current-state counts stay live."
+      description="These dates apply to new leads, new jobs, and wins. Open work stays as it is now."
     >
       <div class="flex flex-wrap items-end gap-3">
         <AppField label="Period">
@@ -423,11 +538,12 @@ const presetLabel: Record<string, string> = {
           </p>
         </NuxtLink>
         <NuxtLink
+          v-if="showMonthly"
           to="/opportunities"
           class="stat-cell stat-link"
         >
           <p class="text-sm text-muted">
-            Open pipeline MRR
+            Open pipeline per month
           </p>
           <p class="mt-1 font-display text-2xl font-semibold tabular-nums">
             {{ usd(data.current.openPipelineMrrCents) }}
@@ -469,7 +585,7 @@ const presetLabel: Record<string, string> = {
           </p>
         </component>
       </div>
-      <AppPanel title="Source performance (current attribution)">
+      <AppPanel title="Where the work came from">
         <div class="table-wrap table-flush">
           <table class="data-table">
             <thead>
@@ -487,8 +603,11 @@ const presetLabel: Record<string, string> = {
                 <th class="num">
                   One-time
                 </th>
-                <th class="num">
-                  MRR
+                <th
+                  v-if="showMonthly"
+                  class="num"
+                >
+                  Per month
                 </th>
               </tr>
             </thead>
@@ -510,7 +629,10 @@ const presetLabel: Record<string, string> = {
                 <td class="num">
                   {{ usd(source.wonOneTimeCents) }}
                 </td>
-                <td class="num">
+                <td
+                  v-if="showMonthly"
+                  class="num"
+                >
                   {{ usd(source.wonMrrCents) }}
                 </td>
               </tr>
@@ -628,7 +750,7 @@ const presetLabel: Record<string, string> = {
       </AppPanel>
     </template>
     <p class="text-xs text-muted">
-      {{ leadStageLabel('new') }} through converted remain current-state counts. Budget on campaigns is a planning number, not ROI.
+      Lead counts from New through Converted are current. Campaign budget is a planning number.
     </p>
   </section>
 </template>
