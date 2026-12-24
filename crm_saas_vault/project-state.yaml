@@ -195,6 +195,8 @@ notes:
   strategic_insights_sales_envs: "PROD 52204 https://strategic-insights.nuxxion.com on crm-sales@sha256:bbad201505b1 (303132529387@bbad201505b1, schema 0007, upgraded 2026-10-18 by the owner after backup 5cc14b56, pinned to the DEV digest; prospect desk enabled, the 18 TX prospects back in awaiting_approval, no mailbox or postal address so nothing sends) / DEV 52205 https://dev-strategic-insights.nuxxion.com on crm-sales@sha256:bbad201505b1 (303132529387@bbad201505b1, schema 0007, approve-before-send + outreach-only mailbox reads); new-lead email on in both (dogfood: SIC sells Nuxxion)"
   public_hostnames: "S8 in progress: PUBLIC_BASE_DOMAIN=nuxxion.com wildcard; provisioning assigns {customer-slug}.nuxxion.com to PROD and dev-{customer-slug}.nuxxion.com to DEV + EDGE_AUTO_CERT Let's Encrypt; unknown names refused on 443 (ssl_reject_handshake)"
   ci_cd: "ci_checks_live + images pushed to ghcr.io/koifish95/<product>:<commit> on green pushes; provision/upgrade pull them, else build on host; deploy and PROD promotion manual"
+  cp_certificate_alerts: code_shipped  # not deployed; Production-Edge-Runbook.md
+  cp_certificate_alerts_date: 2026-12-24
   vps_control_plane_service: sic-control-plane_systemd_enabled
   vps_ssh: "root@157.245.136.47 key ~/.ssh/id_ed25519_sic_prod"
   vps_tls_live_check: "2026-10-15 acme.nuxxion.com 200, Let's Encrypt until 2026-12-24"
