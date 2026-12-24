@@ -24,7 +24,8 @@ export async function clearOperatorStop(db: Database, id: string, seen?: string)
 }
 
 /**
- * Bulk Stop and Stop all left no record before stops were stored (`since`), so for those Docker is asked.
+ * For stops from before they were stored (`since`) Docker is asked. The event log cannot tell: bulk stops were
+ * not in it, and neither was every action that starts the app again.
  * A later stop without a mark did not come from the Control Plane and stays an outage.
  */
 export async function adoptEarlierStops(

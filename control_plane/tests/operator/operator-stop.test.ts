@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDb } from '../../server/database'
-import { migrateDatabase, migrationsFolder } from '../../server/database/migrate'
+import { migrateDatabase } from '../../server/database/migrate'
 import { environmentBackups, environments, operatorAlertProblems, operatorEvents } from '../../server/database/schema'
 import { seedRegistry } from '../../server/database/seed'
 import { deactivateProductInstance } from '../../server/services/account-lifecycle'
 import { backupRegisteredEnvironment } from '../../server/services/fleet-backup'
 import { alertState, runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
-import { clearOperatorStop, stopByOperator } from '../../server/services/operator-stop'
+import { adoptEarlierStops, clearOperatorStop, stopByOperator } from '../../server/services/operator-stop'
 import { listRegisteredEnvironments } from '../../server/services/registry'
+import type { FleetEnvironment } from '../../shared/utils/fleet'
 
 const { stop, snapshot, writeZip } = vi.hoisted(() => ({ stop: vi.fn(), snapshot: vi.fn(), writeZip: vi.fn() }))
 
@@ -30,6 +31,7 @@ vi.mock('../../server/services/fleet-backup-zip', async importOriginal => ({
 }))
 
 let root = ''
+let url = ''
 let connection: ReturnType<typeof createDb>
 let row: Awaited<ReturnType<typeof listRegisteredEnvironments>>[number]
 const read = async () => (await listRegisteredEnvironments(connection.db)).find(item => item.id === row.id)!
@@ -37,7 +39,7 @@ const read = async () => (await listRegisteredEnvironments(connection.db)).find(
 beforeEach(async () => {
   root = join(tmpdir(), `cp-operator-stop-${randomUUID()}`)
   mkdirSync(root, { recursive: true })
-  const url = `file:${join(root, 'cp.sqlite').replaceAll('\\', '/')}`
+  url = `file:${join(root, 'cp.sqlite').replaceAll('\\', '/')}`
   await migrateDatabase(url)
   await seedRegistry(url)
   connection = createDb(url)
@@ -128,17 +130,43 @@ describe('operator stop', () => {
     }
   })
 
-  it('is taken from the event log for stops made before the migration', async () => {
-    const sql = readFileSync(join(migrationsFolder(), '0011_operator_alert_delivery.sql'), 'utf8')
-      .split('--> statement-breakpoint').find(part => part.includes('UPDATE `environments`'))!
-    const event = (action: string, createdAt: string) => connection.db.insert(operatorEvents)
-      .values({ id: randomUUID(), action, createdAt, environmentId: row.id, summary: action })
-    await event('environment.stop', '2026-12-01T00:00:00.000Z')
-    await connection.client.execute(sql)
-    expect((await read()).operatorStoppedAt).toBe('2026-12-01T00:00:00.000Z')
-    await event('environment.start', '2026-12-02T00:00:00.000Z')
-    await connection.client.execute(sql)
-    expect((await read()).operatorStoppedAt).toBeNull()
+  it('is not guessed from the event log by the migration, so a crash after a later restore or upgrade is an outage', async () => {
+    const prod = (await listRegisteredEnvironments(connection.db)).find(item => item.type === 'PROD')!
+    // Back to the database as it was before migration 0011.
+    for (const statement of [
+      'DROP TABLE operator_alert_emails',
+      'ALTER TABLE environments DROP COLUMN operator_stopped_at',
+      'ALTER TABLE environments DROP COLUMN backup_failed_at',
+      'ALTER TABLE operator_alert_state DROP COLUMN operator_stops_since',
+      'DELETE FROM operator_alert_state',
+      'DELETE FROM __drizzle_migrations WHERE created_at > 1798070400000',
+    ]) {
+      await connection.client.execute(statement)
+    }
+    // A restore and a hostname relaunch started the app again without an event.
+    for (const action of ['environment.stop', 'product.deactivate']) {
+      await connection.db.insert(operatorEvents).values({
+        id: randomUUID(),
+        action,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        environmentId: prod.id,
+        productInstanceId: prod.productInstance.id,
+        summary: action,
+      })
+    }
+    connection.client.close()
+    await migrateDatabase(url)
+    connection = createDb(url)
+
+    const stored = (await listRegisteredEnvironments(connection.db)).find(item => item.id === prod.id)!
+    expect(stored.operatorStoppedAt).toBeNull()
+    expect((await alertState(connection.db))!.operatorStopsSince).toBeTruthy()
+    const stopped = { ...stored, status: 'stopped' } as unknown as FleetEnvironment
+    const since = '2026-12-24T00:00:00.000Z'
+    const [crashed] = await adoptEarlierStops(connection.db, [stopped], since, () => null)
+    expect(crashed!.operatorStoppedAt).toBeNull()
+    const [requested] = await adoptEarlierStops(connection.db, [stopped], since, () => '2026-12-01T00:00:00.000Z')
+    expect(requested!.operatorStoppedAt).toBe('2026-12-01T00:00:00.000Z')
   })
 })
 
