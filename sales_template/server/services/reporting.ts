@@ -10,7 +10,7 @@ import {
 import { activityQueueBucket } from '../../shared/utils/queue'
 import { inUtcRange, reportingRange, utcNowMs } from '../../shared/utils/time'
 import { listProposalSummaries, proposalDashboardCounts } from './proposals'
-import { listOpportunities, listWaitingNewLeads } from './sales'
+import { activityHiddenByDeletedLead, deletedLeadIds, leadIsDeleted, listOpportunities, listWaitingNewLeads } from './sales'
 
 function ms(value: Date | number | null | undefined) {
   if (value == null) {
@@ -31,9 +31,13 @@ export async function salesDashboard(db: Database, input: {
   const preset = input.preset || 'this_month'
   const range = reportingRange(preset, nowMs, input.startYmd, input.endYmd)
   // Spam is kept for the record but never counts as a lead in reports.
+  // Deleted leads stay in period, source and campaign figures. They leave current stage counts.
   const leads = (await db.select().from(salesLeads)).filter(row => row.screening !== 'spam')
+  const liveLeads = leads.filter(row => !leadIsDeleted(row))
+  const hiddenLeadIds = await deletedLeadIds(db)
   const opportunities = await db.select().from(salesOpportunities)
-  const activities = await db.select().from(salesActivities)
+  const activities = (await db.select().from(salesActivities))
+    .filter(activity => !activityHiddenByDeletedLead(activity, hiddenLeadIds))
   const sources = await db.select().from(salesSources)
   const campaigns = await db.select().from(salesCampaigns)
   const links = await db.select().from(salesTrackingLinks)
@@ -42,6 +46,7 @@ export async function salesDashboard(db: Database, input: {
   const wonInRange = opportunities.filter(row => row.stage === 'won' && inUtcRange(row.wonAt, range.startMs, range.endMs))
   const lostInRange = opportunities.filter(row => row.stage === 'lost' && inUtcRange(row.lostAt, range.startMs, range.endMs))
   const newLeads = leads.filter(row => inUtcRange(row.createdAt, range.startMs, range.endMs))
+  const deletedLeadsInPeriod = newLeads.some(row => leadIsDeleted(row))
   const newOpps = opportunities.filter(row => inUtcRange(row.createdAt, range.startMs, range.endMs))
   const convertedFromLeads = newOpps.filter(row => row.sourceLeadId != null)
   const closedCount = wonInRange.length + lostInRange.length
@@ -49,10 +54,10 @@ export async function salesDashboard(db: Database, input: {
   const leadConversion = newLeads.length === 0 ? null : convertedFromLeads.length / newLeads.length
 
   const leadCounts = {
-    new: leads.filter(row => row.stage === 'new').length,
-    contacted: leads.filter(row => row.stage === 'contacted').length,
-    qualified: leads.filter(row => row.stage === 'qualified').length,
-    converted: leads.filter(row => row.stage === 'converted').length,
+    new: liveLeads.filter(row => row.stage === 'new').length,
+    contacted: liveLeads.filter(row => row.stage === 'contacted').length,
+    qualified: liveLeads.filter(row => row.stage === 'qualified').length,
+    converted: liveLeads.filter(row => row.stage === 'converted').length,
   }
 
   const activityCounts = {
@@ -196,6 +201,7 @@ export async function salesDashboard(db: Database, input: {
       wonMrrCents: wonInRange.reduce((sum, row) => sum + (row.mrrCents ?? 0), 0),
       winRate,
       leadToOpportunity: leadConversion,
+      deletedLeadsCounted: deletedLeadsInPeriod,
     },
     sources: [
       ...sources.map(source => sourcePerformance(source.id, source.name)),

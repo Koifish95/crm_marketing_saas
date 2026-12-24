@@ -2,7 +2,7 @@
 type: reference
 status: current
 area: sales
-updated: 2026-12-18
+updated: 2026-12-24
 aliases:
   - Sales UI
   - Sales route inventory
@@ -128,8 +128,8 @@ Layout: `internal` is the Sales staff shell (UI-1 shadows core's); `auth` and `d
 
 | Route | File | Layout | Guard | Roles | As built | Narrow layout | Merged in |
 |---|---|---|---|---|---|---|---|
-| `/leads` | `leads/index.vue` | internal | auth, sales | ADMIN, STAFF | Search, stage, screening and Mine filters round-trip in the URL (unknown values ignored; Back from a lead returns to the same results); New lead in a drawer from the header (needs a way to reach the person before the API call); rows show stage, screening, duplicate flag, owner and contact actions | Drawer full width; rows wrap | #25, #43 |
-| `/leads/[id]` | `leads/[id].vue` | internal | auth, sales | ADMIN, STAFF | Top block (issue #76): name, waiting time or last contact (past New with none saved: how long ago they came in and "No contact recorded"), what they asked for (website message with **Show all**, job details), Call / Text / Email, then one-press call results **Reached them** / **Left a message** / **No answer** (`POST /api/leads/{id}/call`, MANAGE_SALES; hidden without it); received date in browser time; Details and assignment starts collapsed below 1024 px, with the Not saved badge and save bar still shown; assignment first in the details form (Owner never blank for unassigned or deactivated owners); stage buttons blocked while edits are unsaved; screening move (Real / Suspicious / Spam); Convert → opportunity; a converted lead links to its records and offers no Convert; original capture shown; history | One column | #25 |
+| `/leads` | `leads/index.vue` | internal | auth, sales | ADMIN, STAFF | Search, stage, screening, Deleted leads (Hide / Show only / Include) and Mine filters round-trip in the URL (unknown values ignored; Back from a lead returns to the same results); deleted leads are hidden by default and carry a Deleted badge when shown; New lead in a drawer from the header (needs a way to reach the person before the API call); rows show stage, screening, duplicate flag, owner and contact actions | Drawer full width; rows wrap | #25, #43 |
+| `/leads/[id]` | `leads/[id].vue` | internal | auth, sales | ADMIN, STAFF | Top block (issue #76): name, waiting time or last contact (past New with none saved: how long ago they came in and "No contact recorded"), what they asked for (website message with **Show all**, job details), Call / Text / Email, then one-press call results **Reached them** / **Left a message** / **No answer** (`POST /api/leads/{id}/call`, MANAGE_SALES; hidden without it); received date in browser time; Details and assignment starts collapsed below 1024 px, with the Not saved badge and save bar still shown; assignment first in the details form (Owner never blank for unassigned or deactivated owners); stage buttons blocked while edits are unsaved; screening move (Real / Suspicious / Spam); Convert → opportunity; Delete (MANAGE_SALES, no confirm; the following message offers Undo); a deleted lead says Deleted, when and by whom, offers Restore, and refuses edits until restored; a converted lead links to its records, offers no Convert or Delete, and can still correct owner, submitted company, source, campaign and source detail; original capture shown; history. Retention plan: [[Sales-Lead-Retention]] | One column | #25 |
 | `/settings/screening` | `settings/screening.vue` | internal | auth, admin | ADMIN | Who gets lead emails (add, lowercased, max 10; remove asks first; test delivery per address); service area (ZIP prefixes, states validated so the saved area matches what was typed); daily Suspicious digest hour and time zone; shared save bar | Panels stack | #46 |
 
 ### UI-7 Opportunities and activities

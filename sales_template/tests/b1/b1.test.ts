@@ -164,6 +164,52 @@ describe('B1 commercial model and acquisition', () => {
     expect(result.opportunity.capturedSourceId).toBe(organic.id)
   })
 
+  it('still corrects owner, company, source, campaign and source detail after convert', async () => {
+    dbHandle = await openTestDatabase()
+    const owner = await ownerId()
+    const stamp = new Date()
+    const [other] = await dbHandle.db.insert(users).values({
+      email: 'other-owner@local',
+      username: 'other-owner',
+      displayName: 'Other Owner',
+      role: 'STAFF',
+      createdAt: stamp,
+      updatedAt: stamp,
+    }).returning()
+    const sources = await listSources(dbHandle.db, { active: true })
+    const facebook = sources.find(row => row.code === 'facebook')!
+    const referral = sources.find(row => row.code === 'referral')!
+    const campaign = await createCampaign(dbHandle.db, { name: 'Launch' })
+    const later = await createCampaign(dbHandle.db, { name: 'Follow-up' })
+    const lead = await createLead(dbHandle.db, {
+      displayName: 'Jordan Convert',
+      email: 'jordan-convert@example.com',
+      ownerUserId: owner,
+      sourceId: facebook.id,
+      campaignId: campaign.id,
+      intakeCompanyName: 'Convert Co',
+    })
+    const converted = await convertLead(dbHandle.db, lead.id, owner)
+    const corrected = await updateLead(dbHandle.db, lead.id, {
+      ownerUserId: other!.id,
+      intakeCompanyName: 'Corrected Co',
+      sourceId: referral.id,
+      campaignId: later.id,
+      sourceDetail: 'Called back',
+    }, owner)
+    expect(corrected.stage).toBe('converted')
+    expect(corrected.ownerUserId).toBe(other!.id)
+    expect(corrected.intakeCompanyName).toBe('Corrected Co')
+    expect(corrected.sourceId).toBe(referral.id)
+    expect(corrected.campaignId).toBe(later.id)
+    expect(corrected.sourceDetail).toBe('Called back')
+    expect(corrected.capturedSourceId).toBe(facebook.id)
+    const opportunity = await getOpportunity(dbHandle.db, converted.opportunity.id)
+    expect(opportunity.sourceId).toBe(referral.id)
+    expect(opportunity.campaignId).toBe(later.id)
+    expect(opportunity.sourceDetail).toBe('Called back')
+  })
+
   it('replays public double-submit and warns staff on a genuine repeat', async () => {
     dbHandle = await openTestDatabase()
     await writePublicIntakeConfig(dbHandle.db, { enabled: true }, await ownerId())

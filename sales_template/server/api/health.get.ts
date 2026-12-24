@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { coreHealthBody } from '@crm/core/shared/utils/health'
 import { useDb } from '../database'
 
-export const SALES_SCHEMA_VERSION = '0011_sales_lead_job_details'
+export const SALES_SCHEMA_VERSION = '0014_sales_lead_deleted'
 
 export default defineEventHandler(async () => {
   const config = useRuntimeConfig()

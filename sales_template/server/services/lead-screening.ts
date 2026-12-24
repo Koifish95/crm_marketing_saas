@@ -5,7 +5,7 @@
  * The rules are plain code on purpose (WO-2026-12-04-top-tier-lead-screening). Staff can move
  * a lead between tiers, and a lead moved to spam makes later leads from the same sender spam.
  */
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { DomainError } from '@crm/core/server/services/errors'
 import { readAppSetting, upsertAppSetting } from '@crm/core/server/services/app-settings'
 import type { Database } from '../database'
@@ -340,6 +340,9 @@ export async function setLeadScreening(db: Database, leadId: number, tier: strin
   if (!current) {
     throw new DomainError('Lead not found.', 404)
   }
+  if (current.deletedAt != null) {
+    throw new DomainError('This lead is deleted. Restore it before changing it.')
+  }
   if (current.screening === tier) {
     return current
   }
@@ -369,6 +372,7 @@ export async function pendingDigestLeads(db: Database) {
       eq(salesLeads.screening, 'suspicious'),
       sql`${salesLeads.screeningSetByUserId} is null`,
       sql`${salesLeads.digestedAt} is null`,
+      isNull(salesLeads.deletedAt),
     ))
     .orderBy(salesLeads.createdAt)
 }

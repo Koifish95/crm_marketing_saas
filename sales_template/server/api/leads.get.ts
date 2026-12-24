@@ -14,6 +14,8 @@ const querySchema = z.object({
   mine: z.enum(['true', 'false']).optional(),
   // Default 'visible': spam is kept but hidden unless asked for.
   screening: z.enum(['visible', 'all', ...LEAD_SCREENING_TIERS]).optional(),
+  // Default 'hide': deleted leads stay in the database but leave the list unless asked for.
+  deleted: z.enum(['hide', 'only', 'include']).optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -28,6 +30,7 @@ export default defineEventHandler(async (event) => {
       stage: parsed.data.stage,
       ownerUserId: parsed.data.mine === 'true' ? user.id : parsed.data.ownerUserId,
       screening: parsed.data.screening ?? 'visible',
+      deleted: parsed.data.deleted ?? 'hide',
     })
   } catch (error) {
     throwDomain(error)

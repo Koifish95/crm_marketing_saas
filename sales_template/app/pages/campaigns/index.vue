@@ -24,7 +24,7 @@ useHead({
 })
 
 type IntakeConfig = { enabled: boolean, unavailableText: string }
-type DashboardCampaigns = { campaigns: CampaignPerformance[] }
+type DashboardCampaigns = { campaigns: CampaignPerformance[], period?: { deletedLeadsCounted?: boolean } }
 
 const route = useRoute()
 const search = ref(typeof route.query.search === 'string' ? route.query.search : '')
@@ -236,6 +236,12 @@ watch([search, status], () => {
         </div>
       </li>
     </ul>
+    <p
+      v-if="dashboard?.period?.deletedLeadsCounted"
+      class="text-xs text-muted"
+    >
+      Deleted leads in this period are still counted. An inquiry that never answered was still an inquiry.
+    </p>
     <AppAlert
       v-if="outcomesError"
       tone="warning"
