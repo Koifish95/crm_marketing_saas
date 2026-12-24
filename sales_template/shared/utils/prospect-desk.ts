@@ -85,6 +85,8 @@ export type ProspectDeskConfig = {
 }
 
 export type PublicProspectDeskConfig = Omit<ProspectDeskConfig, 'mailboxPassword'> & {
+  // Read only: owner alerts are held because the app's web address is not set on the server.
+  ownerAlertsNeedAddress?: boolean
   passwordSet: boolean
 }
 

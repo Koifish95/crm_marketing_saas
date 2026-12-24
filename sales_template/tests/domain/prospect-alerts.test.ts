@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { salesProspectAlerts, salesProspects, users } from '../../server/database/schema'
 import { leadNotifyConfigFromEnv, type LeadNotifyConfig } from '../../server/services/lead-notify'
+import { ownerAlertsNeedAddress } from '../../server/services/prospect-alerts'
 import { readProspectDeskConfig, writeProspectDeskConfig } from '../../server/services/prospect-desk-settings'
 import { createFixtureMailbox, imapLoginRefused, MailboxLoginError, SmtpSendError, type ProspectMailbox } from '../../server/services/prospect-mailbox'
 import { resumeProspectSending, runProspectTick, startProspectSending } from '../../server/services/prospect-outreach'
@@ -225,6 +226,55 @@ describe('pause email', () => {
     expect(imapLoginRefused('A1 NO LOGIN failed')).toBe(true)
     expect(imapLoginRefused('A1 NO [UNAVAILABLE] Temporary problem')).toBe(false)
     expect(imapLoginRefused('A1 BAD syntax')).toBe(false)
+  })
+})
+
+describe('links', () => {
+  const noAddress = { ...notifyConfig, origin: null }
+
+  it('holds all three alerts without a web address, then sends each once with its link', async () => {
+    const { id, mailbox, answer } = await emailed()
+    await add('Held Roofing')
+    const tuesday = MON_0800 + DAY
+    answer('Re: hello', 'Call me')
+    await tick(tuesday, mailbox, noAddress)
+    answer('Mail delivery failed', 'Address not found')
+    await tick(tuesday + MINUTE, mailbox, noAddress)
+    expect(sent).toHaveLength(0)
+    expect((await dbHandle.db.select().from(salesProspectAlerts)).map(row => row.sentAt)).toEqual([null, null, null])
+
+    await tick(tuesday + 2 * MINUTE, mailbox)
+    await tick(tuesday + 20 * MINUTE, mailbox)
+    expect(sent).toHaveLength(3)
+    const text = (subject: string) => sent.find(mail => mail.subject === subject)?.text
+    expect(text('1 business is awaiting your OK')).toContain('Review the batch: https://crm.example.com/prospects?view=awaiting_approval\n')
+    expect(text('Reply Plumbing replied')).toContain(`Open the prospect: https://crm.example.com/prospects/${id}\n`)
+    expect(text('Prospect sending is paused')).toContain('Resume sending: https://crm.example.com/prospects\n')
+  })
+
+  it('does not send a held batch email the next day', async () => {
+    await add('Stale Roofing')
+    await tick(MON_0800, createFixtureMailbox(), noAddress)
+    await tick(MON_0759 + DAY)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('keeps the same text and key when a retry follows a change of address', async () => {
+    await add('Moved Roofing')
+    respond = () => new Response('down', { status: 500 })
+    await tick(MON_0800)
+    await tick(MON_0800 + 5 * MINUTE, createFixtureMailbox(), { ...notifyConfig, origin: 'https://new.example.com' })
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+  })
+
+  it('reports a missing or invalid address only when email is otherwise set up', () => {
+    const env = { APP_ENV: 'production', RESEND_API_KEY: 'k', NUXT_AUTH_EMAIL: 'admin@example.com' }
+    for (const NUXT_PUBLIC_ORIGIN of [undefined, '', 'crm.example.com', 'https://', 'https://bad host']) {
+      expect(ownerAlertsNeedAddress({ ...env, NUXT_PUBLIC_ORIGIN })).toBe(true)
+    }
+    expect(ownerAlertsNeedAddress({ ...env, NUXT_PUBLIC_ORIGIN: 'https://crm.example.com/' })).toBe(false)
+    expect(ownerAlertsNeedAddress({ APP_ENV: 'production' })).toBe(false)
   })
 })
 

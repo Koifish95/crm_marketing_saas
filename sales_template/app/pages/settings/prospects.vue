@@ -223,6 +223,13 @@ function errorClass(key: string) {
         <p class="mt-2 text-sm text-muted">
           One email each weekday at 8:00 AM Denver time if businesses are awaiting your OK, and one right away when a business replies or sending pauses.
         </p>
+        <p
+          v-if="draft.form.ownerAlerts && config?.ownerAlertsNeedAddress"
+          class="mt-2 text-sm text-warning-800"
+          data-testid="prospect-owner-alerts-held"
+        >
+          These emails are on hold: this app’s web address is not set, so they could not link back here. Set NUXT_PUBLIC_ORIGIN on the server to a full address such as https://crm.example.com, then restart the app.
+        </p>
       </AppPanel>
 
       <AppPanel

@@ -4,6 +4,9 @@
  * An alert is first stored under a unique key, then sent. The key stops a repeat (after a restart, or
  * when two ticks overlap); a failed send is tried again until the alert expires. Prospects are never
  * emailed from here: the recipients come only from the environment (see lead-notify.ts).
+ *
+ * Every alert carries a link, so without a valid NUXT_PUBLIC_ORIGIN alerts are stored but held: they go
+ * out once the address is set, if they have not expired. Settings, Prospect desk says so meanwhile.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, eq, gt, isNull, lte, notInArray, or } from 'drizzle-orm'
@@ -16,6 +19,7 @@ import {
   buildBatchWaitingAlert,
   buildReplyAlert,
   buildSendingPausedAlert,
+  fillAlertLinks,
   leadNotifyConfigFromEnv,
   sendNotifyEmail,
   type LeadNotifyConfig,
@@ -32,6 +36,12 @@ export type ProspectAlertOptions = {
   /** Null sends nothing. Undefined reads the environment. */
   notifyConfig?: LeadNotifyConfig | null
   fetchImpl?: typeof fetch
+}
+
+/** True when alerts could be emailed except that the app's web address, needed for their links, is not set. */
+export function ownerAlertsNeedAddress(env: NodeJS.ProcessEnv = process.env) {
+  const notify = leadNotifyConfigFromEnv(env)
+  return Boolean(notify && !notify.origin)
 }
 
 export type ProspectAlerts = ReturnType<typeof createProspectAlerts>
@@ -91,6 +101,10 @@ export function createProspectAlerts(db: Database, nowMs: number, options: Prosp
   }
 
   async function sendQueued(config: LeadNotifyConfig) {
+    const { origin } = config
+    if (!origin) {
+      return
+    }
     const due = and(
       isNull(salesProspectAlerts.sentAt),
       gt(salesProspectAlerts.expiresAt, new Date(nowMs)),
@@ -98,15 +112,17 @@ export function createProspectAlerts(db: Database, nowMs: number, options: Prosp
     )
     const rows = await db.select().from(salesProspectAlerts).where(due).orderBy(asc(salesProspectAlerts.id))
     for (const row of rows) {
-      // Claimed in one statement, so an overlapping tick skips it.
-      const claimed = await db.update(salesProspectAlerts).set({ lastAttemptAt: new Date(nowMs) })
+      // Claimed in one statement, so an overlapping tick skips it. The filled text is kept: a retry
+      // under the same idempotency key must be the same email.
+      const body = fillAlertLinks(row.body, origin)
+      const claimed = await db.update(salesProspectAlerts).set({ body, lastAttemptAt: new Date(nowMs) })
         .where(and(eq(salesProspectAlerts.id, row.id), due))
         .returning({ id: salesProspectAlerts.id })
       if (!claimed.length) {
         continue
       }
       const result = await sendNotifyEmail(
-        { from: config.from, to: config.to, subject: row.subject, text: row.body },
+        { from: config.from, to: config.to, subject: row.subject, text: body },
         `prospect alert ${row.id}`,
         config,
         { fetchImpl: options.fetchImpl, idempotencyKey: row.sendToken },
@@ -120,7 +136,7 @@ export function createProspectAlerts(db: Database, nowMs: number, options: Prosp
   return {
     /** A real reply was stored. `messageId` is the reply's own id; without one its text identifies it. */
     reply(input: { prospectId: number, outreachMessageId: number, messageId: string | null, subject: string, text: string, excerpt: string }) {
-      return guarded(async (config) => {
+      return guarded(async () => {
         if (!(await readProspectDeskConfig(db)).ownerAlerts) {
           return
         }
@@ -129,7 +145,7 @@ export function createProspectAlerts(db: Database, nowMs: number, options: Prosp
         const identity = createHash('sha256').update(input.messageId || `${input.subject}\n${input.text}`).digest('hex')
         await queue(
           `reply:${input.outreachMessageId}:${identity}`,
-          buildReplyAlert({ id: input.prospectId, name: prospect?.name, excerpt: input.excerpt }, config),
+          buildReplyAlert({ id: input.prospectId, name: prospect?.name, excerpt: input.excerpt }),
         )
       })
     },
