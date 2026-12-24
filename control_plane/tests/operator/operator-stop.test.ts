@@ -11,7 +11,7 @@ import { seedRegistry } from '../../server/database/seed'
 import { deactivateProductInstance } from '../../server/services/account-lifecycle'
 import { backupRegisteredEnvironment } from '../../server/services/fleet-backup'
 import { alertState, runAlertCheck, type AlertCheckDeps } from '../../server/services/operator-alerts'
-import { adoptEarlierStops, clearOperatorStop, stopByOperator } from '../../server/services/operator-stop'
+import { adoptEarlierStops, clearOperatorStop, startByOperator, stopByOperator } from '../../server/services/operator-stop'
 import { listRegisteredEnvironments } from '../../server/services/registry'
 import type { FleetEnvironment } from '../../shared/utils/fleet'
 
@@ -65,10 +65,40 @@ describe('operator stop', () => {
     expect(operatorStoppedAt).toBeTruthy()
     await clearOperatorStop(connection.db, row.id, 'an older stop')
     expect((await read()).operatorStoppedAt).toBe(operatorStoppedAt)
-    await clearOperatorStop(connection.db, row.id)
+    await startByOperator(connection.db, row.id, () => undefined)
     expect((await read()).operatorStoppedAt).toBeNull()
     await deactivateProductInstance(connection.db, row.productInstance.id)
     expect((await read()).operatorStoppedAt).toBeTruthy()
+  })
+
+  it('stays stored when Stop is pressed while the app is being started again', async () => {
+    for (const before of ['2026-12-20T03:00:00.000Z', null]) {
+      await connection.db.update(environments).set({ operatorStoppedAt: before }).where(eq(environments.id, row.id))
+      await startByOperator(connection.db, row.id, () => stopByOperator(connection.db, row))
+      const { operatorStoppedAt } = await read()
+      expect(operatorStoppedAt).toBeTruthy()
+      expect(operatorStoppedAt).not.toBe(before)
+    }
+  })
+
+  it('is kept when the app could not be started again', async () => {
+    const at = '2026-12-20T03:00:00.000Z'
+    await connection.db.update(environments).set({ operatorStoppedAt: at }).where(eq(environments.id, row.id))
+    await expect(startByOperator(connection.db, row.id, () => {
+      throw new Error('compose up failed')
+    })).rejects.toThrow('compose up failed')
+    expect((await read()).operatorStoppedAt).toBe(at)
+  })
+
+  it('is not left behind by a stop that failed, so a later crash is an outage', async () => {
+    for (const before of [null, '2026-12-20T03:00:00.000Z']) {
+      await connection.db.update(environments).set({ operatorStoppedAt: before }).where(eq(environments.id, row.id))
+      stop.mockImplementationOnce(() => {
+        throw new Error('Docker did not answer')
+      })
+      await expect(stopByOperator(connection.db, row)).rejects.toThrow('Docker did not answer')
+      expect((await read()).operatorStoppedAt).toBe(before)
+    }
   })
 
   it('is cleared by the check once the container runs again', async () => {
@@ -121,7 +151,7 @@ describe('operator stop', () => {
 
     // Stopped on the host after the migration, and a stop Docker cannot explain: both are outages.
     for (const stoppedAt of [new Date(since + 60_000).toISOString(), null]) {
-      await clearOperatorStop(connection.db, prod.id)
+      await connection.db.update(environments).set({ operatorStoppedAt: null }).where(eq(environments.id, prod.id))
       await connection.db.delete(operatorAlertProblems)
       sent.mockClear()
       await twoChecks(stoppedAt)

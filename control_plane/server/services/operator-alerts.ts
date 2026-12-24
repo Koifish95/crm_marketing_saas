@@ -9,7 +9,7 @@ import { inspectRequestedStop } from './docker-runtime'
 import { environmentsInOperation } from './environment-operations'
 import { controlPlaneDisk } from './host-disk'
 import { observeRegisteredEnvironments } from './observe'
-import { nightlyOffhostAlert } from './offhost-status'
+import { isCopiedNightly, nightlyOffhostAlert } from './offhost-status'
 import { operatorEmailConfig, sendOperatorEmail, type OperatorEmail, type OperatorEmailConfig, type SendOperatorEmail } from './operator-email'
 import { adoptEarlierStops, clearOperatorStop } from './operator-stop'
 import { probePublicAddress, type PublicAddressProbe } from './public-address'
@@ -130,9 +130,8 @@ function toProblem(alert: OperatorAlert, env: FleetEnvironment | undefined): Pro
 }
 
 /** The problems worth an email right now, by the same rules as "Needs attention". One per key. */
-async function findProblems(environments: readonly FleetEnvironment[], deps: AlertCheckDeps, now: number) {
+async function findProblems(environments: readonly FleetEnvironment[], nightly: OperatorAlert | null, deps: AlertCheckDeps, now: number) {
   const disk = await deps.disk()
-  const nightly = deps.nightlyOffhost(environments, now)
   const alerts = operatorAlerts(environments, disk.low ? disk.warning : null, [
     ...deps.certificates(environments, now),
     ...(nightly ? [nightly] : []),
@@ -245,7 +244,8 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
   const state = await alertState(db)
   const all = await adoptEarlierStops(db, await deps.observe(), state?.operatorStopsSince, deps.requestedStop)
   const watched = all.filter(isWatchedProduction)
-  const found = await findProblems(watched, deps, deps.now())
+  // The nightly job also copies stopped environments, so its result counts even when none is watched.
+  const found = await findProblems(watched, deps.nightlyOffhost(all, deps.now()), deps, deps.now())
   // Read again: an operation may have started, or finished, while the checks were running.
   const busy = new Set([...busyBefore, ...deps.inOperation()])
   for (const env of watched) {
@@ -296,7 +296,7 @@ export async function runAlertCheck(db: Database, deps: AlertCheckDeps = liveAle
       await deleteRow(db, row.id)
       continue
     }
-    const stillWatched = row.environmentId ? watchedIds.has(row.environmentId) : row.kind !== 'offhost' || watched.length > 0
+    const stillWatched = row.environmentId ? watchedIds.has(row.environmentId) : row.kind !== 'offhost' || all.some(isCopiedNightly)
     await updateRow(db, row.id, { endedAt: iso(now), endReason: stillWatched ? 'fixed' : 'not_watched' })
   }
   for (const problem of found.values()) {

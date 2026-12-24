@@ -8,7 +8,7 @@ import {
 import { startRegisteredEnvironment } from './docker-relaunch'
 import { observeRegisteredEnvironments } from './observe'
 import { recordOperatorEvent } from './operator-events'
-import { clearOperatorStop, stopByOperator } from './operator-stop'
+import { startByOperator, stopByOperator } from './operator-stop'
 import { listRegisteredEnvironments } from './registry'
 
 export type BulkLifecycleResult = {
@@ -55,8 +55,7 @@ export async function runBulkLifecycle(
     }
     try {
       if (action === 'start') {
-        startRegisteredEnvironment(row)
-        await clearOperatorStop(db, row.id)
+        await startByOperator(db, row.id, () => startRegisteredEnvironment(row))
       } else {
         await stopByOperator(db, row)
       }

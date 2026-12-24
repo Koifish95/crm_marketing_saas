@@ -477,6 +477,18 @@ describe('alert sources', () => {
     expect(read()?.message).toContain('never written')
     expect(nightlyOffhostAlert([environment()], { statusDir: statusDir(), nightlyJob: false })).toBeNull()
     expect(nightlyOffhostAlert([environment({ type: 'DEV' })], { statusDir: statusDir(), nightlyJob: true })).toBeNull()
+    expect(nightlyOffhostAlert([environment({ lifecycleStatus: 'archived' })], { statusDir: statusDir(), nightlyJob: true })).toBeNull()
+  })
+
+  it('reports a failed off-host copy when the only production environment was stopped by the operator', async () => {
+    environments = [environment({ status: 'stopped', runtime: 'stopped', operatorStoppedAt: new Date(START).toISOString() })]
+    nightly('UPLOAD_FAILED')
+    await runAlertCheck(connection.db, deps())
+    expect(mails.map(mail => mail.subject)).toEqual([expect.stringContaining('off-host copy failed')])
+    nightly('OK dr:x')
+    clock += 5 * MINUTE
+    await runAlertCheck(connection.db, deps())
+    expect(mails[1]?.text).toContain('Fixed: Nightly off-host copy failed')
   })
 
   it('probes the public address by status and names only an error code', async () => {

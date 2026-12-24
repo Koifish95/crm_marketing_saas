@@ -12,15 +12,45 @@ import { trackEnvironmentOperation } from './environment-operations'
 export function stopByOperator(db: Database, row: { id: string } & Parameters<typeof stopRegisteredEnvironment>[0]) {
   return trackEnvironmentOperation(row.id, async () => {
     // Stored first: a restart in between must not turn the stop into an outage.
-    await db.update(environments).set({ operatorStoppedAt: new Date().toISOString() }).where(eq(environments.id, row.id))
-    return stopRegisteredEnvironment(row)
+    const before = await storedStop(db, row.id)
+    const stoppedAt = new Date().toISOString()
+    await db.update(environments).set({ operatorStoppedAt: stoppedAt }).where(eq(environments.id, row.id))
+    try {
+      return stopRegisteredEnvironment(row)
+    } catch (error) {
+      // It may still run, and a crash after this must be reported.
+      await replaceStop(db, row.id, stoppedAt, before)
+      throw error
+    }
   })
 }
 
-/** The environment is meant to run again. With `seen`, only that stop is cleared, not a newer one. */
-export async function clearOperatorStop(db: Database, id: string, seen?: string) {
-  await db.update(environments).set({ operatorStoppedAt: null })
-    .where(and(eq(environments.id, id), seen ? eq(environments.operatorStoppedAt, seen) : undefined))
+/**
+ * Runs work that starts the app again, then clears the stop that it ended.
+ * A Stop pressed while the work was running is newer and stays stored.
+ */
+export async function startByOperator<T>(db: Database, id: string, work: () => T | Promise<T>): Promise<T> {
+  const before = await storedStop(db, id)
+  const result = await trackEnvironmentOperation(id, work)
+  if (before) {
+    await clearOperatorStop(db, id, before)
+  }
+  return result
+}
+
+/** Clears only the stop that was `seen`, not a newer one. */
+export async function clearOperatorStop(db: Database, id: string, seen: string) {
+  await replaceStop(db, id, seen, null)
+}
+
+async function storedStop(db: Database, id: string) {
+  const [row] = await db.select({ at: environments.operatorStoppedAt }).from(environments).where(eq(environments.id, id)).limit(1)
+  return row?.at ?? null
+}
+
+async function replaceStop(db: Database, id: string, seen: string, next: string | null) {
+  await db.update(environments).set({ operatorStoppedAt: next })
+    .where(and(eq(environments.id, id), eq(environments.operatorStoppedAt, seen)))
 }
 
 /**

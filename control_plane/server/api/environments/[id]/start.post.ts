@@ -2,7 +2,7 @@ import { useDb } from '../../../database'
 import { startRegisteredEnvironment } from '../../../services/docker-relaunch'
 import { observeRegisteredEnvironments } from '../../../services/observe'
 import { recordOperatorEvent } from '../../../services/operator-events'
-import { clearOperatorStop } from '../../../services/operator-stop'
+import { startByOperator } from '../../../services/operator-stop'
 import { getRegisteredEnvironment } from '../../../services/registry'
 import { isRetryableLifecycle } from '../../../../shared/utils/provision'
 import { inactiveAccountMessage, retiredRuntimeMessage } from '../../../../shared/utils/lifecycle'
@@ -27,8 +27,7 @@ export default defineEventHandler(async (event) => {
   if (inactive) {
     throw createError({ statusCode: 409, statusMessage: inactive })
   }
-  const start = startRegisteredEnvironment(row)
-  await clearOperatorStop(useDb(), id)
+  const start = await startByOperator(useDb(), id, () => startRegisteredEnvironment(row))
   await recordOperatorEvent(useDb(), {
     action: 'environment.start',
     summary: `Started ${row.slug}.`,

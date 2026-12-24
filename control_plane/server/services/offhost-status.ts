@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { localHostingNodeSpec } from './hosting-node'
-import { isWatchedProduction } from '../../shared/utils/operator-alerts'
 import type { FleetEnvironment, OperatorAlert } from '../../shared/utils/fleet'
 
 /** The job runs every 24 hours; two more hours cover a slow upload. */
@@ -24,11 +23,16 @@ export function hasNightlyOffhostJob() {
   return localHostingNodeSpec().kind === 'vps' || Boolean(process.env.SIC_BACKUP_STATUS_DIR?.trim())
 }
 
+/** The same environments that offhost-backup.sh copies. A stopped one is still copied, so its copy can still fail. */
+export function isCopiedNightly(env: FleetEnvironment) {
+  return env.type === 'PROD' && !['decommissioned', 'archived', 'failed'].includes(env.lifecycleStatus || '')
+}
+
 export function nightlyOffhostAlert(
   environments: readonly FleetEnvironment[],
   input: { statusDir?: string, now?: number, nightlyJob?: boolean } = {},
 ): OperatorAlert | null {
-  if (!(input.nightlyJob ?? hasNightlyOffhostJob()) || !environments.some(isWatchedProduction)) {
+  if (!(input.nightlyJob ?? hasNightlyOffhostJob()) || !environments.some(isCopiedNightly)) {
     return null
   }
   const alert = (message: string): OperatorAlert => ({ kind: 'offhost', message })

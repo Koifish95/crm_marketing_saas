@@ -1,8 +1,7 @@
 import { z } from 'zod'
 import { useDb } from '../../../database'
-import { trackEnvironmentOperation } from '../../../services/environment-operations'
 import { FleetBackupError, restoreRegisteredEnvironment } from '../../../services/fleet-backup'
-import { clearOperatorStop } from '../../../services/operator-stop'
+import { startByOperator } from '../../../services/operator-stop'
 
 const Body = z.object({
   confirm: z.boolean(),
@@ -19,9 +18,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Confirm and backupId are required to restore.' })
   }
   try {
-    const result = await trackEnvironmentOperation(id, () => restoreRegisteredEnvironment(useDb(), id, parsed.data.confirm, parsed.data.backupId))
-    await clearOperatorStop(useDb(), id)
-    return result
+    return await startByOperator(useDb(), id, () => restoreRegisteredEnvironment(useDb(), id, parsed.data.confirm, parsed.data.backupId))
   } catch (error) {
     if (error instanceof FleetBackupError) {
       throw createError({ statusCode: error.statusCode, statusMessage: error.message })
