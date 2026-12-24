@@ -2,7 +2,7 @@
 type: note
 status: current
 area: process
-updated: 2026-11-11
+updated: 2026-12-24
 aliases:
   - CURRENT_STATE
   - Current state
@@ -105,12 +105,12 @@ crm_marketing_saas/
 ├── marketing_site/              # Nuxxion public site; local :5050; not a customer image; not deployed
 ├── control_plane/               # NOT in the workspace; http://127.0.0.1:52100
 ├── deploy/                      # hosting-node bootstrap + systemd unit, edge nginx/ACME, Customer #1 edge templates
-├── tools/                       # `pnpm vps` — VPS Control Plane helper (SSH test, status, start/stop/restart, tunnel)
+├── tools/                       # `pnpm vps` — VPS Control Plane helper; `outside-check.mjs` — off-server down check
 ├── docs/                        # customer/staff/operator docs (derived; not this map)
 └── crm_saas_vault/              # this vault
 ```
 
-**Runtime:** Martial Arts, Sales, and Control Plane run on a **laptop lab node** (`kind=laptop`) or a **Linux hosting node** (`kind=vps`, same local Docker). Laptop `pnpm dev` remains MA :5030 and Sales :5040. Control Plane is always `127.0.0.1:52100`. On the Nuxxion VPS it is systemd `sic-control-plane`, always running; the operator reaches it with an SSH tunnel. From the repo root, `pnpm vps` tests SSH, reports status, starts/stops/restarts that one service, and opens the tunnel ([[How-to-Run]]). Never `docker compose down -v`, never prune, never attach `webhosting_renzo_*` / leftover `renzo-*` volumes. Do not copy laptop sqlite onto the Pi. Do not touch `Projects/renzo_crm` or Koi-Pi PRODUCTION.
+**Runtime:** Martial Arts, Sales, and Control Plane run on a **laptop lab node** (`kind=laptop`) or a **Linux hosting node** (`kind=vps`, same local Docker). Laptop `pnpm dev` remains MA :5030 and Sales :5040. Control Plane is always `127.0.0.1:52100`. On the Nuxxion VPS it is systemd `sic-control-plane`, always running; the operator reaches it with an SSH tunnel. From the repo root, `pnpm vps` tests SSH, reports status, starts/stops/restarts that one service, and opens the tunnel ([[How-to-Run]]). An optional off-server check, `tools/outside-check.mjs`, runs on another machine and emails when HTTPS addresses stop answering; it is not installed on any host by this repo ([[How-to-Run#Outside check (another machine)]]). Never `docker compose down -v`, never prune, never attach `webhosting_renzo_*` / leftover `renzo-*` volumes. Do not copy laptop sqlite onto the Pi. Do not touch `Projects/renzo_crm` or Koi-Pi PRODUCTION.
 
 **Marketing site:** `marketing_site/` (`nuxxion-marketing`) is the public Nuxxion site for Website + Sales and Nuxxion Martial Arts. Local `pnpm dev` is http://localhost:5050. It is not a customer product image, does not write Sales or Martial Arts databases, and is not deployed. The home-page call form and the Martial Arts demo form both forward to the Strategic Insights Sales keyed lead intake when `NUXT_LEAD_INTAKE_URL` and `NUXT_LEAD_INTAKE_KEY` are set; with those blank, each form validates and acknowledges locally. Sales public intake still requires separate first and last names, and its `website` field remains a honeypot. Terms and Privacy stay unlinked, out of the sitemap, and `noindex` until `legalTextApproved` in `shared/site.ts` is turned on.
 
