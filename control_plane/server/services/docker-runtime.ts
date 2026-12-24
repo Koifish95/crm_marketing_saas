@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process'
 
 const CONTAINER_NAME = /^[a-z0-9][a-z0-9-]{2,62}$/
 
-/** The alert check inspects every 5 minutes; a hung Docker must not block the Control Plane. */
-const INSPECT_TIMEOUT_MS = 10_000
+/** For looking only: the alert check inspects every 5 minutes, and a hung Docker must not block the Control Plane. */
+export const INSPECT_TIMEOUT_MS = 10_000
 
 export type RuntimeState = 'running' | 'stopped' | 'missing' | 'unknown'
 
@@ -31,12 +31,13 @@ export function runtimeFromInspect(status: number, stdout: string, stderr: strin
   return 'unknown'
 }
 
-export function inspectRegisteredContainer(containerName: string, registered: readonly string[]): RuntimeState {
+/** Without `timeout` it waits for Docker's answer. Work that changes or copies data must not act on a guess. */
+export function inspectRegisteredContainer(containerName: string, registered: readonly string[], timeout?: number): RuntimeState {
   assertRegisteredContainerName(containerName, registered)
   const result = spawnSync('docker', ['inspect', '-f', '{{.State.Running}}', containerName], {
     encoding: 'utf8',
     windowsHide: true,
-    timeout: INSPECT_TIMEOUT_MS,
+    timeout,
   })
   return runtimeFromInspect(result.status ?? 1, result.stdout ?? '', result.stderr ?? '')
 }

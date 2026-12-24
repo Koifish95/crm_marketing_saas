@@ -25,6 +25,7 @@ import { extractFleetBackupZip, extractedSqliteDir, extractedUploadsDir } from '
 import { readFleetBackupManifest, writeFleetBackupZip } from './fleet-backup-zip'
 import { composeArgs, composeRootForEnvironment, dockerSpawnOptions, repoRoot, resolveComposeEnvFile } from './docker-relaunch'
 import { inspectRegisteredContainer } from './docker-runtime'
+import { startByOperator } from './operator-stop'
 import { currentReleaseId, productImageSpec, type ProvisionImage, resolveProvisionImage, waitUntilHealthy } from './provision-runtime'
 import { localHostingNodeSpec } from './hosting-node'
 import { patchEnvFileContents, readEnvValue } from './provision-env'
@@ -430,7 +431,8 @@ export async function restoreRegisteredEnvironment(
       uploadsDir: extractedUploadsDir(extractDir),
       registeredNames: registered,
     })
-    if (inspectRegisteredContainer(resolved.target.containerName, registered) === 'running') {
+    // Unknown counts as running: a running app must not go on with the replaced database open.
+    if (['running', 'unknown'].includes(inspectRegisteredContainer(resolved.target.containerName, registered))) {
       const restarted = spawnSync('docker', ['restart', resolved.target.containerName], {
         encoding: 'utf8',
         windowsHide: true,
@@ -588,6 +590,10 @@ function recreateApp(row: {
 
 export async function publishRunningIdentity(db: Database, id: string) {
   const row = requireEnvironment(await getRegisteredEnvironment(db, id))
+  return await startByOperator(db, row.id, () => pinRunningIdentity(db, row))
+}
+
+async function pinRunningIdentity(db: Database, row: ReturnType<typeof requireEnvironment>) {
   const runningId = dockerText(['inspect', '-f', '{{.Image}}', row.containerName])
   // Only the image itself can say which commit it came from. The checkout may have moved since it was built.
   const source = imageConfigReleaseId(runningId)
@@ -788,6 +794,10 @@ export async function revealLeadIntakeKey(db: Database, id: string) {
 /** New key, app recreated so it takes effect, shown once in the response. The old key stops working. */
 export async function rotateLeadIntakeKey(db: Database, id: string) {
   const row = await requireLeadIntakeEnvironment(db, id)
+  return await startByOperator(db, row.id, () => replaceLeadIntakeKey(db, row))
+}
+
+async function replaceLeadIntakeKey(db: Database, row: Awaited<ReturnType<typeof requireLeadIntakeEnvironment>>) {
   const envPath = absoluteEnvPath(row)
   if (!existsSync(envPath)) {
     throw new FleetBackupError(`Env file missing: ${envPath}`, 500)
