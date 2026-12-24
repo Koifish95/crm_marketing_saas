@@ -26,6 +26,8 @@
 
 html {
   scroll-behavior: smooth;
+  /* Keeps anchored sections and focused fields clear of the 4rem sticky header. */
+  scroll-padding-top: 5rem;
 }
 
 body {

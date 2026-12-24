@@ -3,10 +3,19 @@ import { nav } from '~~/shared/site'
 
 const route = useRoute()
 const open = ref(false)
+// The local-services home page books a call; the Martial Arts pages keep the demo request.
+const cta = computed(() => route.path === '/'
+  ? { label: 'Book a call', to: '#book-call' }
+  : { label: 'Request a Demo', to: '/demo' })
 
-watch(() => route.path, () => {
+// Watch the full path and hash: the home page CTA is an in-page link that does not change the path.
+watch(() => route.fullPath, () => {
   open.value = false
 })
+
+function closeMenu() {
+  open.value = false
+}
 </script>
 
 <template>
@@ -30,8 +39,8 @@ watch(() => route.path, () => {
         >
           {{ item.label }}
         </NuxtLink>
-        <PrimaryButton to="/demo">
-          Request a Demo
+        <PrimaryButton :to="cta.to">
+          {{ cta.label }}
         </PrimaryButton>
       </nav>
       <button
@@ -52,6 +61,7 @@ watch(() => route.path, () => {
       v-if="open"
       id="mobile-nav"
       class="border-t border-line md:hidden"
+      @keydown.esc="closeMenu"
     >
       <SiteContainer class="flex flex-col gap-1 py-3">
         <NuxtLink
@@ -59,14 +69,16 @@ watch(() => route.path, () => {
           :key="item.to"
           :to="item.to"
           class="min-h-11 py-2 text-base font-medium text-navy-900"
+          @click="closeMenu"
         >
           {{ item.label }}
         </NuxtLink>
         <PrimaryButton
-          to="/demo"
+          :to="cta.to"
           class="mt-2"
+          @click="closeMenu"
         >
-          Request a Demo
+          {{ cta.label }}
         </PrimaryButton>
       </SiteContainer>
     </div>
