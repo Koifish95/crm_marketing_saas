@@ -33,6 +33,7 @@ export const SCREENS = {
   dashboard: ['dashboard'],
   leads: ['leads'],
   lead: ['lead'],
+  convert: ['lead-convert', 'opportunity-from-lead'],
   prospects: ['prospects'],
   settings: ['settings'],
   proposal: ['proposal'],

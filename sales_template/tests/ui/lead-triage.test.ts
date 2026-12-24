@@ -152,13 +152,14 @@ describe('lead detail triage', () => {
   it('puts name, waiting time, the request, contact links and call results in that order at the top', () => {
     const template = detail.slice(detail.indexOf('<template>'))
     const order = [
-      'record-identity-name', 'data-testid="lead-contact-status"', 'data-testid="lead-asked-for"',
+      'record-identity-name', 'data-testid="lead-contact-status"', '<LeadAskedFor',
       ':href="telHref(lead.phone)"', ':href="smsHref(lead.phone)"', ':href="mailtoHref(lead.email)"',
       'data-testid="lead-call-result"', 'title="Stage"', 'title="Screening"', 'title="Details and assignment"', '<SalesHistory',
     ].map(part => template.indexOf(part))
     expect(order.every(index => index > 0)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    expect(detail).toContain('v-if="lead.websiteMessage || jobDetails.length"')
+    expect(read('app/components/LeadAskedFor.vue')).toContain('v-if="lead.websiteMessage || jobDetails.length"')
+    expect(detail).toContain('Converting creates ${makes}, and moves any open activities to the opportunity.')
     expect(detail).toContain('v-if="canManage"')
   })
 
