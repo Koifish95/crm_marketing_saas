@@ -142,6 +142,40 @@ Refresh runs `GET /api/status`.
 
 ---
 
+## Email alerts
+
+The Control Plane checks production every 5 minutes, also when no page is open, and emails you when something is wrong. It uses the same rules as **Needs attention**.
+
+**It cannot report that the whole server is down, because it runs on that server.** If the server or the Control Plane stops, no email arrives. Keep opening the Control Plane daily.
+
+Turn it on, on the VPS as root:
+
+1. Add `OPERATOR_ALERT_EMAIL=you@example.com` (one address) to `/etc/sic/control-plane.env`. The sender is the one already there: `RESEND_API_KEY`, and optionally `NOTIFY_FROM`.
+2. `systemctl restart sic-control-plane`
+3. Control Plane → **Settings** → **Send a test email**.
+
+To turn it off, remove the line and restart. Without a recipient or a sender nothing is sent, and the dashboard says why. Leave it unset on a laptop.
+
+| Subject | Meaning | Look at first |
+|---|---|---|
+| `{customer} site down` | The app was missing or unhealthy, or Docker did not answer, at two checks in a row | The environment page. Relaunch keeps the data |
+| `{customer} site not reachable` | The app is healthy, but its public address did not answer over HTTPS at two checks in a row | `sic-production-edge`, the certificate, DNS |
+| `{customer} has no backup` / `backup is old` / `backup failed` | No Control Plane backup, none for 7 days, or the app reports a failed backup | Backup tab: make a backup now |
+| `Nightly off-host copy failed` | The nightly job reported an error, or its last good result is more than 26 hours old | `/var/lib/sic/backups/offhost-status.txt`, then [Troubleshooting](14 - troubleshooting.md) |
+| `{customer} certificate problem` / `Certificate renewal problem` | A certificate expires within 21 days, is expired or missing, or the nightly renewal fails | [Certificate alerts](../crm_saas_vault/Production-Edge-Runbook.md) |
+| `Low disk space on the server` | Less than 15% or 2 GB free | Old backups, images, logs. Never prune |
+| `Still: …` | The daily reminder: the problem is not over | |
+| `Fixed: …` | It is over. The email says how long it lasted | Nothing |
+| `No longer checked: …` | You stopped or retired the environment while the problem was open | Nothing |
+
+- Problems found in the same check share one email; the subject then ends with `and 2 more`.
+- A failed send is tried again at the next check. Settings shows the last check, the last alert and a failed send.
+- Only on the page, never emailed: DEV and other non-PROD environments, release differences, failed provisioning, and a manual backup that has no off-host copy yet.
+- Nothing is raised for a stopped, archived or decommissioned environment, for an inactive customer, or during a provision, upgrade, restore, rollback or relaunch (and 2 minutes after it).
+- If no check has run for 15 minutes, the dashboard says so. Check `journalctl -u sic-control-plane -n 80`.
+
+---
+
 ## Start, Stop, Relaunch, Retry, Decommission, Archive
 
 | Action | What it runs | Use when |

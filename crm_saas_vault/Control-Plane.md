@@ -70,7 +70,7 @@ C2 **Successful** (2026-09-15): one account may own Martial Arts and Sales insta
 
 ## Implementation (S3 facts + S6)
 
-- Own SQLite: `control_plane/data/control-plane.sqlite`. Drizzle journal `0000`–`0009_previous_release`
+- Own SQLite: `control_plane/data/control-plane.sqlite`. Drizzle journal `0000`–`0010_operator_alerts`
 - Generated UUID ids. Slugs are attributes.
 - Runtime adapter: exact `docker inspect` + compose recreate (`up -d --force-recreate --no-deps app`)
 - Health GET only registered `127.0.0.1` lab URLs

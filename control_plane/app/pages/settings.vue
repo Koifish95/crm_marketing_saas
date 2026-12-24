@@ -1,11 +1,32 @@
 <script setup lang="ts">
 import { listenAddress } from '~~/shared/utils/listen'
+import type { OperatorAlertingStatus } from '~~/shared/utils/operator-alerts'
 
 useHead({ title: 'Settings' })
 
 const backingUp = ref(false)
 const notice = ref('')
 const errorMessage = ref('')
+
+const { data: alerting, refresh: refreshAlerting } = await useFetch<OperatorAlertingStatus>('/api/control-plane/alerts')
+const testing = ref(false)
+const testResult = ref<{ sent: boolean, text: string } | null>(null)
+
+async function sendTestEmail() {
+  testing.value = true
+  testResult.value = null
+  try {
+    const result = await $fetch<{ sent: boolean, reason?: string }>('/api/control-plane/alerts/test', { method: 'POST' })
+    testResult.value = result.sent
+      ? { sent: true, text: 'Test email sent. Check the inbox, and the spam folder.' }
+      : { sent: false, text: `Test email not sent: ${result.reason}` }
+  } catch (error) {
+    testResult.value = { sent: false, text: fetchMessage(error, 'Test email not sent.') }
+  } finally {
+    testing.value = false
+    await refreshAlerting()
+  }
+}
 
 async function backupRegistry() {
   backingUp.value = true
@@ -48,6 +69,41 @@ async function backupRegistry() {
       <dt>Docs</dt>
       <dd>See repository docs/11 - sic-operator-guide.md and docs/10 - safety.md.</dd>
     </dl>
+    <section
+      v-if="alerting"
+      class="card"
+    >
+      <h2>Email alerts</h2>
+      <p>
+        Checks production every 5 minutes and emails you when a site goes down, a backup fails, a certificate has a problem, or the disk is nearly full. It runs on this server, so it cannot report that the whole server is down.
+      </p>
+      <dl class="dl">
+        <dt>Status</dt>
+        <dd>{{ alerting.enabled ? `On. Sent to ${alerting.recipient}` : `Off: ${alerting.offReason}` }}</dd>
+        <dt>Last check</dt>
+        <dd>{{ alerting.lastCheckAt || 'None yet' }}</dd>
+        <dt>Last alert sent</dt>
+        <dd>{{ alerting.lastEmailAt || 'None yet' }}</dd>
+        <template v-if="alerting.lastSendError">
+          <dt>Last send failed</dt>
+          <dd>{{ alerting.lastSendError }}. It is tried again at the next check.</dd>
+        </template>
+      </dl>
+      <button
+        type="button"
+        :disabled="testing"
+        @click="sendTestEmail"
+      >
+        {{ testing ? 'Sending…' : 'Send a test email' }}
+      </button>
+      <p
+        v-if="testResult"
+        :class="testResult.sent ? 'action-status' : 'action-error'"
+        role="status"
+      >
+        {{ testResult.text }}
+      </p>
+    </section>
     <div class="card">
       <p>
         Snapshot the Control Plane sqlite registry (not customer CRM databases). Customer environment backups stay on each environment Backup tab.

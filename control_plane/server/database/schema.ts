@@ -285,3 +285,31 @@ export const findingTicketLinks = sqliteTable('finding_ticket_links', {
   uniqueIndex('finding_ticket_links_unique').on(table.findingId, table.ticketId),
   index('finding_ticket_links_ticket_id_idx').on(table.ticketId),
 ])
+
+/** One row per problem the alert check found. Deleted once its last email went out. */
+export const operatorAlertProblems = sqliteTable('operator_alert_problems', {
+  id: text('id').primaryKey(),
+  problemKey: text('problem_key').notNull(),
+  environmentId: text('environment_id'),
+  kind: text('kind').notNull(),
+  title: text('title').notNull(),
+  detail: text('detail').notNull(),
+  startedAt: text('started_at').notNull(),
+  failedChecks: integer('failed_checks').notNull(),
+  /** Set when the first email was tried, so a recovery is still reported if that email never got out. */
+  attemptedAt: text('attempted_at'),
+  announcedAt: text('announced_at'),
+  lastEmailAt: text('last_email_at'),
+  endedAt: text('ended_at'),
+  endReason: text('end_reason'),
+}, table => [
+  index('operator_alert_problems_key_idx').on(table.problemKey),
+])
+
+/** A single row: when the check last ran and what happened to the last email. */
+export const operatorAlertState = sqliteTable('operator_alert_state', {
+  id: text('id').primaryKey(),
+  lastCheckAt: text('last_check_at'),
+  lastEmailAt: text('last_email_at'),
+  lastSendError: text('last_send_error'),
+})

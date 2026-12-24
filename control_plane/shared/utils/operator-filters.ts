@@ -170,7 +170,11 @@ export type AttentionKind
     | 'disk'
     | 'certificate'
 
-export function environmentAttention(env: FleetEnvironment, instanceEnvs: readonly FleetEnvironment[] = []): OperatorAlert[] {
+export function environmentAttention(
+  env: FleetEnvironment,
+  instanceEnvs: readonly FleetEnvironment[] = [],
+  now = Date.now(),
+): OperatorAlert[] {
   if (isArchivedLifecycle(env.lifecycleStatus)) {
     return []
   }
@@ -196,7 +200,7 @@ export function environmentAttention(env: FleetEnvironment, instanceEnvs: readon
       environmentId: env.id,
       message: `${env.headline} has no Control Plane backup.`,
     })
-  } else if (env.lifecycleStatus === 'ready' && backupIsStale(env.lastBackup?.createdAt)) {
+  } else if (env.lifecycleStatus === 'ready' && backupIsStale(env.lastBackup?.createdAt, now)) {
     alerts.push({
       kind: 'backup',
       environmentId: env.id,
