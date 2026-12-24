@@ -204,12 +204,12 @@ describe('Sales staff shell', () => {
     expect(ids('VIEWER')).toEqual(['/dashboard'])
     expect(ids('STAFF')).toEqual(['/dashboard'])
     expect(ids('STAFF', ['VIEW_SALES'])).toEqual([
-      '/dashboard', '/prospects', '/companies', '/opportunities', '/activities',
-      '/contacts', '/leads', '/campaigns', '/offers', '/proposals',
+      '/dashboard', '/leads', '/prospects', '/companies', '/opportunities', '/activities',
+      '/contacts', '/campaigns', '/offers', '/proposals',
     ])
     expect(ids('ADMIN')).toEqual([
-      '/dashboard', '/prospects', '/companies', '/opportunities', '/activities',
-      '/contacts', '/leads', '/campaigns', '/offers', '/proposals',
+      '/dashboard', '/leads', '/prospects', '/companies', '/opportunities', '/activities',
+      '/contacts', '/campaigns', '/offers', '/proposals',
       '/users', '/security', '/settings',
     ])
     prospectDeskNavEnabled.value = false

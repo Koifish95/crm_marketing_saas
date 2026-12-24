@@ -130,7 +130,7 @@ const { data: eventsPayload } = await useFetch<{ events: { id: string, createdAt
         v-if="alerts.length === 0"
         class="muted"
       >
-        No provisioning failures, outages, backup gaps, off-host gaps, or DEV/PROD release mismatches from current data.
+        No provisioning failures, outages, backup gaps, off-host gaps, certificate problems, or DEV/PROD release mismatches from current data.
       </p>
       <ul
         v-else
@@ -140,7 +140,7 @@ const { data: eventsPayload } = await useFetch<{ events: { id: string, createdAt
           v-for="(alert, index) in alerts"
           :key="`${alert.kind}-${alert.environmentId || index}`"
         >
-          <strong>{{ alert.kind }}</strong>
+          <strong :class="{ critical: alert.severity === 'critical' }">{{ alert.kind }}{{ alert.severity === 'critical' ? ' (urgent)' : '' }}</strong>
           —
           <NuxtLink
             v-if="alert.environmentId"
