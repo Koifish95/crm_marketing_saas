@@ -287,6 +287,52 @@ describe('marketing hostname assignment', () => {
     }
   })
 
+  it('reports a restored nginx.conf as not written after hostname assignment', async () => {
+    process.env.HOSTING_NODE_NAME = 'vps-1'
+    process.env.HOSTING_NODE_KIND = 'vps'
+    const root = tmpRoot()
+    const edgeDir = join(root, 'edge')
+    process.env.EDGE_ROOT = edgeDir
+    mkdirSync(edgeDir, { recursive: true })
+    writeFileSync(join(edgeDir, 'nginx.conf'), 'previous-good-config\n', 'utf8')
+    setProductionEdgeDockerForTests({
+      containerRunning: () => true,
+      nginxTest: () => ({ ok: false, output: 'nginx: configuration file test failed' }),
+      nginxReload: () => ({ ok: true, output: '' }),
+    })
+    const url = `file:${join(root, 'control-plane.sqlite').replaceAll('\\', '/')}`
+    await migrateDatabase(url)
+    await seedRegistry(url)
+    const { client, db } = createDb(url)
+    try {
+      const account = await createCustomerAccount(db, {
+        displayName: 'Nova BJJ',
+        slug: 'nova-bjj',
+        adminEmail: 'admin@nova.local',
+        filesRoot: root,
+      })
+      const added = await addProductInstance(db, account.customerId, {
+        productId: 'sales',
+        filesRoot: root,
+      })
+      const prodId = added.environments.find(env => env.type === 'PROD')!.id
+      const assigned = await assignPublicHostname(db, prodId, 'nova.example.com', {
+        filesRoot: root,
+        edgeDir,
+        relaunch: true,
+        certificate: false,
+      })
+      expect(assigned.edge.written).toBe(false)
+      expect(assigned.edge.reloaded).toBe(false)
+      expect(assigned.edge.reason).toMatch(/configuration file test failed/)
+      expect(assigned.relaunch).toBeNull()
+      expect(assigned.certificate.status).toBe('skipped')
+      expect(readFileSync(join(edgeDir, 'nginx.conf'), 'utf8')).toBe('previous-good-config\n')
+    } finally {
+      client.close()
+    }
+  })
+
   it('keeps the site after a hostname change and decommission', async () => {
     process.env.HOSTING_NODE_NAME = 'vps-1'
     process.env.HOSTING_NODE_KIND = 'vps'

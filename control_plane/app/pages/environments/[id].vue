@@ -219,7 +219,13 @@ async function assignHostname() {
   actionNotice.value = 'Saving public hostname, regenerating the production edge, and requesting its certificate (up to a minute)…'
   try {
     const result = await $fetch<{
-      hostname: { hostname: string, publicOrigin: string, relaunchError?: string | null, certificate?: { status: string, message?: string } }
+      hostname: {
+        hostname: string
+        publicOrigin: string
+        relaunchError?: string | null
+        certificate?: { status: string, message?: string }
+        edge?: { written?: boolean, reason?: string }
+      }
       checkedAt: string
       environments: FleetStatusResponse['environments']
     }>(`/api/environments/${env.value.id}/hostname`, {
@@ -231,6 +237,11 @@ async function assignHostname() {
     }
     hostnameDraft.value = result.hostname.hostname
     const certificate = result.hostname.certificate
+    if (result.hostname.edge?.written === false) {
+      actionNotice.value = ''
+      actionError.value = `Hostname saved as ${result.hostname.publicOrigin}, but the edge configuration was not rewritten: ${result.hostname.edge.reason || 'nginx validation failed'}. The previous nginx.conf was restored. Save hostname again.`
+      return
+    }
     if (certificate?.status === 'failed') {
       actionError.value = `Hostname saved, but the certificate was not issued: ${certificate.message || 'unknown error'}. Check that DNS points at this node, then Save hostname again.`
     }

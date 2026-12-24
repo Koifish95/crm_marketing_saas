@@ -153,7 +153,10 @@ shift
 case \$cmd in
   fetch) exit 0 ;;
   rev-parse) printf '%s\\n' '${SHA}'; exit 0 ;;
-  merge-base) exit 0 ;;
+  merge-base)
+    if [[ \${MERGE_BASE_FAIL:-} == 1 ]]; then exit 1; fi
+    exit 0
+    ;;
   worktree)
     if [[ \$1 == add ]]; then
       dest=\${@: -2:1}
@@ -230,7 +233,7 @@ exit 0
   writeExec(join(bin, 'stat'), `#!/usr/bin/env bash
 set -euo pipefail
 if [[ \${1:-} == -c && \${2:-} == %a ]]; then
-  printf '600\\n'
+  printf '%s\\n' "\${STAT_MODE:-600}"
   exit 0
 fi
 exec /usr/bin/stat "$@"
@@ -319,6 +322,22 @@ test('candidate health failure leaves the running site unchanged', () => {
   assert.equal(readFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'utf8').split('\n')[0], 'nuxxion-marketing:oldoldoldold')
 })
 
+test('deploy refuses a commit that is not on origin/working', () => {
+  const box = sandbox()
+  const result = runSite(box, ['deploy', SHA], { MERGE_BASE_FAIL: '1' })
+  assert.equal(result.status, 1)
+  assert.match(result.output, /is not on origin\/working/)
+  assert.equal(dockerLog(box).includes('pull '), false)
+})
+
+test('deploy refuses marketing-site.env that is not mode 0600', () => {
+  const box = sandbox()
+  const result = runSite(box, ['deploy', SHA], { STAT_MODE: '644' })
+  assert.equal(result.status, 1)
+  assert.match(result.output, /must be mode 0600 \(currently 644\)/)
+  assert.equal(dockerLog(box).includes('pull '), false)
+})
+
 test('replacement start failure restores the previous image', () => {
   const box = sandbox()
   writeFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'nuxxion-marketing:oldoldoldold\n52050\ntrue\n')
@@ -328,6 +347,19 @@ test('replacement start failure restores the previous image', () => {
   const restored = readFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'utf8')
   assert.match(restored, /nuxxion-marketing:oldoldoldold/)
   assert.equal(readFileSync(join(box.state, 'nuxxion-marketing.previous'), 'utf8').trim(), 'nuxxion-marketing:oldoldoldold')
+})
+
+test('replacement health failure after swap restores the previous image', () => {
+  const box = sandbox()
+  writeFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'nuxxion-marketing:oldoldoldold\n52050\ntrue\n')
+  const result = runSite(box, ['deploy', SHA], { FAIL_HEALTH_PORT: '52050' })
+  assert.equal(result.status, 1)
+  assert.match(result.output, /The swapped container did not answer 200/)
+  assert.match(result.output, /Returning to the previous image/)
+  const restored = readFileSync(join(box.state, 'containers', 'nuxxion-marketing'), 'utf8')
+  assert.match(restored, /nuxxion-marketing:oldoldoldold/)
+  assert.equal(readFileSync(join(box.state, 'nuxxion-marketing.previous'), 'utf8').trim(), 'nuxxion-marketing:oldoldoldold')
+  assert.equal(existsSync(join(box.state, 'containers', 'nuxxion-marketing-candidate')), false)
 })
 
 test('deploy fails when edge sync does not reload nginx', () => {
