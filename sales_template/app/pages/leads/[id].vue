@@ -772,7 +772,7 @@ function companyName(accountId: number | null) {
               <select
                 v-model="ownerUserId"
                 class="control"
-                :disabled="converted || deleted"
+                :disabled="deleted"
               >
                 <option
                   value=""
@@ -832,14 +832,14 @@ function companyName(accountId: number | null) {
               <input
                 v-model="intakeCompanyName"
                 class="control"
-                :disabled="converted || deleted"
+                :disabled="deleted"
               >
             </AppField>
             <AppField label="Current source">
               <select
                 v-model="sourceId"
                 class="control"
-                :disabled="converted || deleted"
+                :disabled="deleted"
               >
                 <option value="">
                   None
@@ -857,7 +857,7 @@ function companyName(accountId: number | null) {
               <select
                 v-model="campaignId"
                 class="control"
-                :disabled="converted || deleted"
+                :disabled="deleted"
               >
                 <option value="">
                   None
@@ -878,7 +878,7 @@ function companyName(accountId: number | null) {
               <input
                 v-model="sourceDetail"
                 class="control"
-                :disabled="converted || deleted"
+                :disabled="deleted"
               >
             </AppField>
             <p

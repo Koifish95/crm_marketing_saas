@@ -202,6 +202,22 @@ describe('lead detail triage', () => {
     expect(detail).toContain('v-if="lead?.convertedOpportunityId && formError.includes(\'became an opportunity\')"')
   })
 
+  it('a converted lead can still correct owner, company, source, campaign and source detail', () => {
+    const details = detail.slice(detail.indexOf('title="Details and assignment"'), detail.indexOf('Original captured:'))
+    const field = (label: string) => {
+      const start = details.indexOf(`label="${label}"`)
+      const next = details.indexOf('<AppField', start + 1)
+      return details.slice(start, next === -1 ? undefined : next)
+    }
+    for (const label of ['Owner', 'Submitted company name', 'Current source', 'Current campaign', 'Source detail']) {
+      expect(field(label), label).toContain(':disabled="deleted"')
+      expect(field(label), label).not.toContain('converted')
+    }
+    for (const label of ['Display name', 'Email', 'Phone', 'Reachability note']) {
+      expect(field(label), label).toContain(':disabled="converted || deleted"')
+    }
+  })
+
   it('a deleted lead says Deleted, offers Restore, and locks history notes', () => {
     expect(detail).toContain('data-testid="lead-deleted-status"')
     expect(detail).toContain('Restore')
