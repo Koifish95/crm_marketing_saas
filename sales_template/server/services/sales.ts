@@ -19,6 +19,8 @@ import {
   isLossReason,
   isNoteRecordKind,
   isOpportunityStage,
+  leadCallResultLabel,
+  leadStageLabel,
   splitDisplayName,
   type ActivityOutcome,
   type ActivityStatus,
@@ -1245,6 +1247,38 @@ export async function updateActivity(db: Database, id: number, input: {
     })
   }
   return { ...activity, nextActivity }
+}
+
+/**
+ * One-press call result on a lead: a completed call activity dated now, a history note, and
+ * New -> Contacted. All of it is saved, or none of it.
+ */
+export async function recordLeadCall(db: Database, leadId: number, outcome: string, actorUserId: number) {
+  const label = leadCallResultLabel(outcome)
+  if (!label || !isActivityOutcome(outcome)) {
+    throw new DomainError('Choose Reached them, Left a message, or No answer.')
+  }
+  return db.transaction(async (tx) => {
+    const writer = tx as unknown as Database
+    const lead = await getLead(writer, leadId)
+    const created = await createActivity(writer, {
+      leadId,
+      ownerUserId: actorUserId,
+      type: 'call',
+      description: `Call to ${lead.displayName}`,
+      dueAt: utcNowMs(),
+    })
+    const activity = await updateActivity(writer, created.id, { completed: true, outcome })
+    const moved = lead.stage === 'new'
+    const updated = moved ? await updateLead(writer, leadId, { stage: 'contacted' }, actorUserId) : lead
+    await createNote(writer, {
+      recordKind: 'lead',
+      recordId: leadId,
+      body: `Call: ${label}.${moved ? ` Moved from ${leadStageLabel('new')} to ${leadStageLabel('contacted')}.` : ''}`,
+      authorUserId: actorUserId,
+    })
+    return { activity, lead: updated }
+  })
 }
 
 async function assertNoteRecord(db: Database, kind: NoteRecordKind, recordId: number) {

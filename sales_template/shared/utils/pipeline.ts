@@ -78,6 +78,18 @@ export const ACTIVITY_OUTCOME_LABELS: Record<ActivityOutcome, string> = {
   other: 'Other',
 }
 
+/** One-press results after calling a lead. Each saves an existing activity outcome. */
+export const LEAD_CALL_RESULTS = [
+  { outcome: 'reached', label: 'Reached them' },
+  { outcome: 'left_message', label: 'Left a message' },
+  { outcome: 'no_answer', label: 'No answer' },
+] as const satisfies readonly { outcome: ActivityOutcome, label: string }[]
+export type LeadCallOutcome = (typeof LEAD_CALL_RESULTS)[number]['outcome']
+
+export function leadCallResultLabel(outcome: string) {
+  return LEAD_CALL_RESULTS.find(result => result.outcome === outcome)?.label
+}
+
 export const OUTCOME_REQUIRED_ACTIVITY_TYPES: readonly ActivityType[] = ['call', 'email', 'meeting']
 
 export const NOTE_RECORD_KINDS = ['lead', 'company', 'contact', 'opportunity'] as const
