@@ -9,6 +9,7 @@ import {
   mailboxReady,
   nextSequenceStep,
   publicProspectDeskConfig,
+  qualificationFailure,
   renderProspectTouch,
   reviewProspect,
   REJECTION_REASONS,
@@ -24,6 +25,9 @@ import { denverYmd, utcNowMs } from '../../shared/utils/time'
 import { readProspectDeskConfig, saveProspectDeskInternal } from './prospect-desk-settings'
 import { createSmtpImapMailbox, SmtpSendError, type InboundMail, type ProspectMailbox, type SendOutcome } from './prospect-mailbox'
 import { markProspectDoNotContact, requalifyStoredProspects } from './prospects'
+
+type ProspectRow = typeof salesProspects.$inferSelect
+type MessageRow = typeof salesProspectMessages.$inferSelect
 
 function nowDate(nowMs: number) {
   return new Date(nowMs)
@@ -74,16 +78,23 @@ export async function startProspectSending(db: Database, actorUserId: number | n
 
 export async function prospectSendingHold(db: Database): Promise<SendingHold> {
   const config = await readProspectDeskConfig(db)
-  return sendingHoldFor(config, await db.select().from(salesProspects))
+  return sendingHoldFor(config, await db.select().from(salesProspects), await db.select().from(salesProspectMessages))
 }
 
-function sendingHoldFor(config: ProspectDeskConfig, prospects: Array<typeof salesProspects.$inferSelect>): SendingHold {
-  const open = prospects.filter(row => row.status !== 'promoted' && row.status !== 'do_not_contact')
-  return {
-    held: sendingIsHeld(config),
-    approved: open.filter(row => (row.outreachStatus === 'ready' || row.outreachStatus === 'queued') && !reviewProspect(config, row).blockedReason).length,
-    inSequence: open.filter(row => row.outreachStatus === 'active').length,
+// Counts with the sender's own check, so the confirm never leaves out a business that would be emailed.
+function sendingHoldFor(config: ProspectDeskConfig, prospects: ProspectRow[], messages: MessageRow[]): SendingHold {
+  let approved = 0
+  let inSequence = 0
+  for (const row of prospects) {
+    const step = sendableStep(config, row, messages, Number.POSITIVE_INFINITY)
+    if (step === 1) {
+      // The tick rechecks unsent ready rows against the email rules before it sends.
+      approved += row.outreachStatus === 'ready' && qualificationFailure(row) ? 0 : 1
+    } else if (step) {
+      inSequence += 1
+    }
   }
+  return { held: sendingIsHeld(config), approved, inSequence }
 }
 
 export async function recordProspectOpen(db: Database, token: string) {
@@ -156,35 +167,40 @@ async function nextSendable(db: Database, config: ProspectDeskConfig, nowMs: num
   const rows = await db.select().from(salesProspects).orderBy(asc(salesProspects.id))
   const messages = await db.select().from(salesProspectMessages)
   for (const row of rows) {
-    if (row.status === 'promoted' || row.status === 'do_not_contact') {
-      continue
+    const step = sendableStep(config, row, messages, nowMs)
+    if (step) {
+      return { row, step }
     }
-    if (row.outreachStatus !== 'ready' && row.outreachStatus !== 'active' && row.outreachStatus !== 'queued') {
-      continue
-    }
-    const own = messages.filter(message => message.prospectId === row.id)
-    if (own.some(message => message.replyAt || message.bouncedAt)) {
-      continue
-    }
-    const step = nextSequenceStep({
-      sentSteps: own.filter(message => message.sentAt).map(message => message.step),
-      sequenceStartedAtMs: row.sequenceStartedAt?.getTime() ?? null,
-      nowMs,
-      secondTouchDays: config.secondTouchDays,
-      thirdTouchDays: config.thirdTouchDays,
-    })
-    if (!step) {
-      continue
-    }
-    if (!renderTouch(config, row, step)) {
-      continue
-    }
-    if (step > 1 && row.nextTouchAt && row.nextTouchAt.getTime() > nowMs) {
-      continue
-    }
-    return { row, step }
   }
   return null
+}
+
+// The touch the sender would mail this business at nowMs, or null. Infinity asks which touch goes next, whenever it is due.
+function sendableStep(config: ProspectDeskConfig, row: ProspectRow, messages: MessageRow[], nowMs: number) {
+  if (row.status === 'promoted' || row.status === 'do_not_contact' || !row.email) {
+    return null
+  }
+  if (row.outreachStatus !== 'ready' && row.outreachStatus !== 'active' && row.outreachStatus !== 'queued') {
+    return null
+  }
+  const own = messages.filter(message => message.prospectId === row.id)
+  if (own.some(message => message.replyAt || message.bouncedAt)) {
+    return null
+  }
+  const step = nextSequenceStep({
+    sentSteps: own.filter(message => message.sentAt).map(message => message.step),
+    sequenceStartedAtMs: row.sequenceStartedAt?.getTime() ?? null,
+    nowMs,
+    secondTouchDays: config.secondTouchDays,
+    thirdTouchDays: config.thirdTouchDays,
+  })
+  if (!step || !renderTouch(config, row, step)) {
+    return null
+  }
+  if (step > 1 && row.nextTouchAt && row.nextTouchAt.getTime() > nowMs) {
+    return null
+  }
+  return step
 }
 
 // Null when the touch must not go out as it would read.
@@ -374,7 +390,7 @@ export async function prospectDeskSummary(db: Database, nowMs = utcNowMs()) {
     senderPaused: config.senderPaused,
     senderPausedReason: config.senderPausedReason,
     mailboxReady: mailboxReady(config),
-    sending: sendingHoldFor(config, prospects),
+    sending: sendingHoldFor(config, prospects, messages),
     mailboxMissing: mailboxMissing(config),
     capReached: sentToday >= config.dailyCap,
     blockReason: senderBlockReason(config, nowMs, sentToday, null),

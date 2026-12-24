@@ -148,6 +148,41 @@ describe('start-sending hold', () => {
     expect((await tick(mailbox)).sent).toBe(1)
   })
 
+  it('counts exactly the businesses the sender will email, even when a later touch cannot be filled in', async () => {
+    await save(READY)
+    await approved('Later Token Lawn')
+    const rejected = await approved('Fails Rules Lawn')
+    await dbHandle!.db.update(salesProspects).set({ email: 'info@elsewhere.example' }).where(eq(salesProspects.id, rejected))
+    const templates = baseProspectDeskConfig().templates
+    templates[2] = { subject: 'Bye', body: 'Hi {{owner}} {{address}}' }
+    await legacyRow({ templates, senderPaused: true })
+    await resumeProspectSending(dbHandle!.db, null)
+    const hold = () => prospectSendingHold(dbHandle!.db)
+    expect(await hold()).toEqual({ held: true, approved: 1, inSequence: 0 })
+
+    await startProspectSending(dbHandle!.db, null)
+    const mailbox = createFixtureMailbox()
+    expect((await tick(mailbox)).sent).toBe(1)
+    expect((await tick(mailbox, MONDAY + 3_600_000)).sent).toBe(0)
+    expect(mailbox.sent.map(mail => mail.to)).toEqual(['info@later-token-lawn.example'])
+    expect(await hold()).toMatchObject({ approved: 0, inSequence: 1 })
+
+    // Touch 3 cannot be filled in, so after touch 2 nothing more goes out and nothing is counted.
+    expect((await tick(mailbox, MONDAY + 3 * DAY)).sent).toBe(1)
+    expect(await hold()).toMatchObject({ approved: 0, inSequence: 0 })
+    expect((await tick(mailbox, MONDAY + 9 * DAY)).sent).toBe(0)
+  })
+
+  it('leaves out an approved business whose first touch cannot be filled in', async () => {
+    await save(READY)
+    await approved('First Token Lawn')
+    const templates = baseProspectDeskConfig().templates
+    templates[0] = { subject: 'Hello', body: 'Hi {{owner}} {{address}}' }
+    await legacyRow({ templates })
+    expect((await prospectSendingHold(dbHandle!.db)).approved).toBe(0)
+    expect((await tick()).sent).toBe(0)
+  })
+
   it('holds again after a pause is resumed, and after the desk is turned off and on', async () => {
     await save(READY)
     await startProspectSending(dbHandle!.db, null)
