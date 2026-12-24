@@ -18,7 +18,8 @@
     "backup:local": "tsx scripts/backup-local-sqlite.ts",
     "backup:restore": "tsx scripts/backup-local-sqlite.ts restore",
     "db:studio": "drizzle-kit studio",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:screens": "node scripts/test-screens.mjs"
   },
   "packageManager": "pnpm@10.34.4",
   "engines": {
